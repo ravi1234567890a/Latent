@@ -967,6 +967,7 @@ export class Engine {
         ang: (cr.a * Math.PI) / 180,
         proj: m.proj,
         pl: l ? [l.a, l.b, l.c, l.n] : [0, 0, 0, 1],
+        ls: l?.s || 1,
         lm: l ? l.m : 0,
         man: m.man,
         ori: m.A,
