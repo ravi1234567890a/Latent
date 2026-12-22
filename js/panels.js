@@ -31,7 +31,9 @@ import {
   merge,
   changedGroups,
   lin,
+  setVigCenter,
 } from './params.js';
+import { mapping } from './geometry.js';
 import { autoWB, matchLook, ADAPTIVE } from './recipes.js';
 import { connectColor, mixerUI, gradeUI, clearViz } from './color-panels.js';
 import { isOldLight, updateLight } from './light-tone.js';
@@ -277,9 +279,53 @@ const BODY = {
       : [
           k.slice(0, 3).map((x) => sl(x)),
           sub('Vignette'),
-          k.slice(3, 8).map((x) => sl(x)),
+          chips(
+            [
+              ['light', 'Light'],
+              ['color', 'Rich color'],
+              ['paint', 'Paint'],
+            ],
+            () => P().vigStyle || 'light',
+            (v) => {
+              P().vigStyle = v;
+              if (!P().vig) P().vig = -40;
+              sync();
+              draw();
+              changed('Vignette style', ['effects']);
+            },
+          ),
+          k.filter((x) => /^vig(?![XY])/.test(x)).map((x) => sl(x)),
+          row(
+            tbtn(
+              'Tap to center',
+              () => {
+                if (!P().vig) P().vig = -40;
+                sync();
+                draw();
+                startPick({ type: 'vigCenter' }, 'Tap where the vignette should be centered');
+              },
+              D.pick?.type === 'vigCenter' ? '.pri' : '',
+              'focus',
+            ),
+            tbtn('Center on subject', vignetteSubject, '', 'user'),
+          ),
+          ['vigX', 'vigY'].map((x) => sl(x)),
           sub('Film grain'),
-          k.slice(8).map((x) => sl(x)),
+          k.filter((x) => /^grain/.test(x)).map((x) => sl(x)),
+          P().grain > 0 &&
+            P().grainV < 2 && [
+              hint(
+                'This photo uses the earlier film grain and still looks the same. The new grain looks right at every zoom level and in every export.',
+              ),
+              row(
+                tbtn('Update grain', () => {
+                  P().grainV = 2;
+                  draw();
+                  changed('Update grain', ['effects']);
+                  build();
+                }),
+              ),
+            ],
         ];
   },
   glow: () => [SECTIONS.glow.sliders.map((s) => sl(s.key))],
@@ -622,6 +668,35 @@ async function pickLens() {
   f();
   const d = dialog('Choose a lens profile', [q, l]);
   q.focus();
+}
+async function vignetteSubject() {
+  setBusy('Finding the subject');
+  try {
+    const p = D.rec.p,
+      s = D.s,
+      m = await AI.subject(engine(), s);
+    let sum = 0,
+      x = 0,
+      y = 0;
+    for (let j = 0; j < m.h; j += 2)
+      for (let i = 0; i < m.w; i += 2) {
+        const v = m.data[j * m.w + i];
+        if (v < 128) continue;
+        sum += v;
+        x += v * i;
+        y += v * j;
+      }
+    if (!sum) return toast('No clear subject in this photo. Use Tap to center.');
+    setVigCenter(p, ...mapping(p, s.w, s.h, s.lens).toOut(x / sum / m.w, y / sum / m.h));
+    if (!p.vig) p.vig = -40;
+    changed('Vignette center', ['effects']);
+    sync();
+    draw();
+  } catch (e) {
+    toast(e.message);
+  } finally {
+    setBusy('');
+  }
 }
 export async function focusSubject() {
   setBusy('Finding the subject');

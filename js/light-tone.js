@@ -7,12 +7,14 @@ const uses = (p, keys) => keys.some((k) => p?.[k]);
 export const versionsOf = (p) => ({
   lightV: p?.lightV ?? (uses(p, LIGHT_KEYS) ? 1 : 2),
   curveV: p?.curveV ?? (uses(p, REGION_KEYS) ? 1 : 2),
+  grainV: p?.grainV ?? (p?.grain ? 1 : 2),
 });
 // Presets store only some settings. Add a version only where the preset sets something that depends on it.
 export function stampPreset(p, builtin) {
   const o = { ...p };
   if (o.lightV == null && uses(o, LIGHT_KEYS)) o.lightV = builtin ? 2 : 1;
   if (o.curveV == null && uses(o, REGION_KEYS)) o.curveV = builtin ? 2 : 1;
+  if (o.grainV == null && o.grain) o.grainV = builtin ? 2 : 1;
   return o;
 }
 const old = (p) => ((p.lightV ?? 1) < 2 && uses(p, LIGHT_KEYS)) || ((p.curveV ?? 1) < 2 && uses(p, REGION_KEYS));

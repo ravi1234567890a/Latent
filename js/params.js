@@ -86,9 +86,12 @@ export const SECTIONS = {
       S('vigRound', 'Roundness', -100, 100),
       S('vigFeather', 'Feather', 0, 100, 50),
       S('vigHi', 'Keep highlights', 0, 100),
+      S('vigX', 'Center left or right', -100, 100),
+      S('vigY', 'Center up or down', -100, 100),
       S('grain', 'Grain', 0, 100),
       S('grainSize', 'Grain size', 0, 100, 25),
       S('grainRough', 'Roughness', 0, 100, 50),
+      S('grainColor', 'Color grain', 0, 100),
     ],
   },
   glow: {
@@ -183,9 +186,12 @@ export const MASK_KEYS_SKIP = new Set([
   'vigRound',
   'vigFeather',
   'vigHi',
+  'vigX',
+  'vigY',
   'grain',
   'grainSize',
   'grainRough',
+  'grainColor',
   'nr',
   'nrD',
   'cnr',
@@ -199,6 +205,16 @@ export const lin = () => [
   [1, 1],
 ];
 export const DEF = Object.fromEntries(Object.values(SLIDER).map((s) => [s.key, s.def]));
+// How the vignette changes the photo: its light, its light with the color kept strong, or plain black and white paint.
+export const VIG_STYLES = ['light', 'color', 'paint'];
+// How far the center can move, as a part of the way to the edge.
+export const VIG_REACH = 0.9;
+// Put the vignette center at a point in the cropped photo, from 0 to 1 in each direction.
+export function setVigCenter(p, u, v) {
+  const to = (t) => Math.round(Math.max(-1, Math.min(1, ((t - 0.5) * 2) / VIG_REACH)) * 100);
+  p.vigX = to(u);
+  p.vigY = to(v);
+}
 export const defaults = () => ({
   ...DEF,
   curves: { l: lin(), r: lin(), g: lin(), b: lin(), y: lin() },
@@ -222,6 +238,8 @@ export const defaults = () => ({
   guides: [],
   lightV: 2,
   curveV: 2,
+  grainV: 2,
+  vigStyle: 'light',
 });
 export const maskDefaults = () => ({
   ...DEF,
@@ -281,6 +299,7 @@ export const GROUPS = {
 };
 GROUPS.light.keys.push('lightV');
 GROUPS.curve.keys.push('curves', 'curveV');
+GROUPS.effects.keys.push('grainV', 'vigStyle');
 GROUPS.mixer.keys.push('points');
 GROUPS.blur.keys.push('bokeh');
 GROUPS.optics.keys.push('lens', 'lensOn');
@@ -310,7 +329,7 @@ export const isEdited = (p) => !!p && changedGroups(p).length > 0;
 export function mixRecipe(a, b, t) {
   const o = clone(a);
   for (const k in b) {
-    if (k === 'lightV' || k === 'curveV') o[k] = b[k];
+    if (k === 'lightV' || k === 'curveV' || k === 'grainV') o[k] = b[k];
     else if (typeof b[k] === 'number' && typeof a[k] === 'number' && k !== 'orient') {
       let v = lerp(a[k], b[k], t);
       if (/^g[smhg]H$/.test(k)) v = b[k];
