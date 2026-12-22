@@ -138,6 +138,8 @@ if (!part || part === 'files') {
         const d = fs.readFileSync(f);
         ok(n + ' index first', d.indexOf('moov') < d.indexOf('mdat'));
       }
+      if (v && o.w % 8 === 0 && o.format !== 'gif')
+        ok(n + ' standard video range', v.color_range === 'tv', v.color_range);
       execFileSync('ffmpeg', ['-v', 'error', '-xerror', '-i', f, '-f', 'null', '-']);
       if (v)
         execFileSync('ffmpeg', [
