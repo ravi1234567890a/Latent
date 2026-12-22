@@ -146,9 +146,11 @@ export const FS = {
     H +
     LAB +
     `uniform sampler2D t,glowA,glowB,maskT,grainT; uniform sampler3D lut; uniform vec4 rect,view; uniform mat3 hm; uniform vec4 crop; uniform vec2 dims; uniform float ang; uniform float proj; uniform vec4 pl; uniform int lm; uniform float ls; uniform float man; uniform mat2 ori; uniform vec2 odims;
-  uniform float lutAmt; uniform float vig,vMid,vRound,vFea,vHi; uniform float gr,gSize,gRough; uniform vec3 glow; uniform int out_; uniform int show; uniform vec3 ovc; uniform float seed; uniform vec2 opx; uniform float gScale; uniform bool srcMask;
+  uniform float lutAmt; uniform float vig,vMid,vRound,vFea,vHi; uniform float gr,gSize,gRough,gColor; uniform int grainV,vStyle; uniform vec2 vCen; uniform sampler2D grain2T; uniform vec3 glow; uniform int out_; uniform int show; uniform vec3 ovc; uniform float seed; uniform vec2 opx; uniform float gScale; uniform bool srcMask;
   uniform float hdrW,peak; uniform vec3 sdr;
   ${SDR_GLSL}
+  // Change brightness by the vignette and keep the strength of the color. Falls back toward gray where a color would not fit.
+  vec3 vigColor(vec3 v,float y,float a){ float y2=a<0.?enc(dec(vec3(y))*exp2(a*3.2)).x:1.-(1.-y)*(1.-a*.85); vec3 d=(v-y)*(a<0.?.5+.5*y2/max(y,1e-4):1.+.3*min(y2/max(y,1e-4)-1.,1.)); float m=max(max(d.r,d.g),d.b), l=-min(min(d.r,d.g),d.b); float f=min(1.,min(m>0.?max(1.-y2,0.)/m:1.,l>0.?y2/l:1.)); return y2+d*f; }
   vec2 lens(vec2 p){ float r=length(p); if(proj>0.){ float R=1.2; float a=atan(r/R)/max(r/R,1e-5); float f=2.*tan(.5*atan(r/R))/max(r/R,1e-5); p*=mix(1.,1./f/(1./(2.*tan(.5*atan(1./R))*R)),proj); r=length(p);} 
     float k=1.; if(lm==1) { float d=1.-pl.x-pl.y-pl.z; float q=r*pl.w; k=pl.x*q*q*q+pl.y*q*q+pl.z*q+d; } else if(lm==2){ float q=r*pl.w; k=1.+pl.x*q*q+pl.y*q*q*q*q; } k*=ls; k*=1.+man*(r*r-.35); return p*k; }
   void main(){ vec2 u=view.xy+vec2(uv.x,1.-uv.y)*view.zw; vec2 q=(u-.5)*crop.zw*odims; float ca=cos(ang),sa=sin(ang); q=vec2(ca*q.x-sa*q.y,sa*q.x+ca*q.y); vec2 p=q+(crop.xy-.5)*odims; float Lh=.5*max(odims.x,odims.y); p/=Lh; vec3 h=hm*vec3(p,1.); if(h.z<=.02){o=vec4(0.);return;} p=h.xy/h.z; p=lens(p); vec2 s=ori*p*Lh/dims+.5;
@@ -157,9 +159,14 @@ export const FS = {
    if(glow.x+glow.y+glow.z>0.){ vec3 a=texture(glowA,s).rgb,b=texture(glowB,s).rgb; c=c+a*glow.x*.9*(1.-.5*sat(dot(c,LW))); c+=vec3(1.,.28,.07)*dot(b,LW)*glow.y*1.5; vec3 df=mix(texture(glowB,s).rgb,a,.5); c=mix(c,1.-(1.-min(c,1.))*(1.-min(texture(glowA,s).rgb+.0,1.)*.8),glow.z*.6); }
    vec3 v=enc(max(c,0.)); 
    vec2 e=(u-.5)*2.; 
-   if(vig!=0.){ vec2 a=vec2(crop.z*odims.x,crop.w*odims.y); a/=max(a.x,a.y); vec2 z=vRound>=0.?mix(e,e*a/min(a.x,a.y)*.86,vRound):e; float n=vRound<0.?mix(2.,7.,-vRound):2.; float r=pow(pow(abs(z.x),n)+pow(abs(z.y),n),1./n); float m0=mix(.25,1.15,vMid), f=mix(.04,1.1,vFea); float k=smoothstep(m0-f*.35,m0+f,r); float y=dot(v,LW); float am=vig; if(am<0.) { am*=1.-vHi*smoothstep(.5,.95,y); v=enc(dec(v)*exp2(am*3.2*k)); } else v=mix(v,vec3(1.),am*k); }
+   if(vig!=0.){ vec2 a=vec2(crop.z*odims.x,crop.w*odims.y); a/=max(a.x,a.y); if(vCen.x!=0.||vCen.y!=0.){ vec2 d=e-vCen; e=d/(1.-.5*vCen*sign(d)); } vec2 z=vRound>=0.?mix(e,e*a/min(a.x,a.y)*.86,vRound):e; float n=vRound<0.?mix(2.,7.,-vRound):2.; float r=pow(pow(abs(z.x),n)+pow(abs(z.y),n),1./n); float m0=mix(.25,1.15,vMid), f=mix(.04,1.1,vFea); float k=smoothstep(m0-f*.35,m0+f,r); float y=dot(v,LW); float am=vig; if(am<0.) am*=1.-vHi*smoothstep(.5,.95,y);
+    if(vStyle==1) v=vigColor(v,y,am*k); else if(vStyle==2) v=mix(v,vec3(step(0.,am)),abs(am)*k); else if(am<0.) v=enc(dec(v)*exp2(am*3.2*k)); else v=mix(v,vec3(1.),am*k); }
    if(lutAmt>0.){ vec3 z=clamp(v,0.,1.); vec3 l=texture(lut,z*31./32.+.5/32.).rgb; v=mix(v,l+(v-z),lutAmt); }
-   if(gr>0.){ vec2 gp=u*crop.zw*odims/gScale; float sz=mix(.7,3.4,gSize); vec2 g1=gp/(256.*sz); float n=texture(grainT,g1).r*(1.-gRough*.5)+texture(grainT,g1*.43+.31).g*gRough*.9+texture(grainT,g1*2.3+.7).b*.25; float y=sat(dot(v,LW)); n=(n-(.5*(1.-gRough*.5)+.45*gRough+.125)); v+=n*gr*.62*(.35+1.3*y*(1.-y)*2.)*(1.-smoothstep(.85,1.,y)*.6); }
+   if(gr>0.&&grainV>1){ // Version 2: glued to the photo, and averaged by the texture's smaller copies when the photo is shown small.
+    vec2 gp=(crop.xy+(u-.5)*crop.zw)*odims/(gScale*512.*mix(.55,2.6,gSize)); vec4 n1=texture(grain2T,mat2(.8,.6,-.6,.8)*gp)-.5, n2=texture(grain2T,mat2(.28,-.96,.96,.28)*gp*.41+.37)-.5; float big=texture(grain2T,gp*.13+.71).b-.5;
+    vec2 w=vec2(1.-.5*gRough,.9*gRough); vec4 n=(n1*w.x+n2.gbar*w.y)/length(w)*(1.+2.*gRough*big);
+    float y=sat(dot(v,LW)); v+=mix(vec3(n.r),n.gba,gColor)*gr*.5*(.35+2.6*y*(1.-y))*(1.-smoothstep(.85,1.,y)*.6); }
+   else if(gr>0.){ vec2 gp=u*crop.zw*odims/gScale; float sz=mix(.7,3.4,gSize); vec2 g1=gp/(256.*sz); float n=texture(grainT,g1).r*(1.-gRough*.5)+texture(grainT,g1*.43+.31).g*gRough*.9+texture(grainT,g1*2.3+.7).b*.25; float y=sat(dot(v,LW)); n=(n-(.5*(1.-gRough*.5)+.45*gRough+.125)); v+=n*gr*.62*(.35+1.3*y*(1.-y)*2.)*(1.-smoothstep(.85,1.,y)*.6); }
    if(hdrW>1.){ float m=max(max(v.r,v.g),v.b), M=enc1(hdrW); if(m>M) v*=M/m; if(show==8) v=hdrMapColor(v); else if(show==3||show==6) v/=M; else if(out_==0||out_==1||out_==4) v=toSdr(v,peak,sdr); }
    if(show==1){ float mk=texture(maskT,s).r; v=mix(v,ovc,mk*.55); } else if(show==2){ float mk=texture(maskT,s).r; v=vec3(mk); } else if(show==5){ float mk=texture(maskT,s).r; v=mix(vec3(dot(v,LW)),v,mk); }
    else if(show==3){ if(max(max(v.r,v.g),v.b)>=.997) v=vec3(1.,.12,.12); else if(min(min(v.r,v.g),v.b)<=.003) v=vec3(.15,.35,1.); }

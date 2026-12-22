@@ -1,7 +1,8 @@
 // WebGL2 editing engine. Works in tiles, so phones can zoom to 1:1 and export full size without running out of memory.
 import { VS, FS } from './shaders.js';
-import { HUE_DEG, isLin } from './params.js';
+import { HUE_DEG, isLin, VIG_REACH, VIG_STYLES } from './params.js';
 import { regionCurve } from './light-tone.js';
+import { grainNoise, random } from './grain.js';
 import { mapping } from './geometry.js';
 import { canvas, clamp } from './util.js';
 import { buildMask, changesPhoto, tileBox, sweepMasks } from './mask-build.js';
@@ -244,9 +245,12 @@ export class Engine {
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
     gl.pixelStorei(gl.PACK_ALIGNMENT, 1);
     gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
-    const n = new Uint8Array(256 * 256 * 4);
-    for (let i = 0; i < n.length; i++) n[i] = 127.5 + (Math.random() + Math.random() + Math.random() - 1.5) * 85;
+    const n = new Uint8Array(256 * 256 * 4),
+      rnd = random(7);
+    for (let i = 0; i < n.length; i++) n[i] = 127.5 + (rnd() + rnd() + rnd() - 1.5) * 85;
     this.grain = this.tex(256, 256, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, n, gl.LINEAR, gl.REPEAT);
+    this.grain2 = this.tex(512, 512, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, grainNoise(512), gl.LINEAR_MIPMAP_LINEAR, gl.REPEAT);
+    gl.generateMipmap(gl.TEXTURE_2D);
     this.black = this.tex(1, 1, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]));
     this.crv = this.tex(1024, 2, gl.RGBA16F, gl.RGBA, gl.FLOAT, null);
   }
@@ -998,6 +1002,7 @@ export class Engine {
         glowB: gb?.t || this.black,
         maskT: mt || this.black,
         grainT: this.grain,
+        grain2T: this.grain2,
         lut: lut || this.idLut(),
         rect,
         view,
@@ -1018,9 +1023,13 @@ export class Engine {
         vRound: p.vigRound / 100,
         vFea: p.vigFeather / 100,
         vHi: p.vigHi / 100,
+        vStyle: Math.max(0, VIG_STYLES.indexOf(p.vigStyle)),
+        vCen: [((p.vigX || 0) / 100) * VIG_REACH, ((p.vigY || 0) / 100) * VIG_REACH],
         gr: p.grain / 100,
         gSize: p.grainSize / 100,
         gRough: p.grainRough / 100,
+        gColor: (p.grainColor || 0) / 100,
+        grainV: p.grainV ?? 1,
         glow: [p.bloom / 100, p.halation / 100, p.diffusion / 100],
         out_: out,
         show: (show === 1 || show === 2 || show === 5) && !mt ? 0 : show,

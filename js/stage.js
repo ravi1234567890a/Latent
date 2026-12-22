@@ -1,6 +1,6 @@
 // The photo on screen: zoom, pan, compare, overlays and every tool that works directly on the picture.
 import { app, engine, load, prepare, commit, AI, bmpKey, ensureComp } from './core.js';
-import { effective, defaults, HUE_DEG } from './params.js';
+import { effective, defaults, HUE_DEG, setVigCenter } from './params.js';
 import { mapping, cropInside, refit } from './geometry.js';
 import { h, $, clamp, canvas, toast, uid, icon, debounce } from './util.js';
 import { rgb2lab, spline } from './engine.js';
@@ -1361,6 +1361,22 @@ function pickAct(x, y, S) {
     done('Luminance range');
     emit('masks');
     return {};
+  }
+  if (k.type === 'vigCenter') {
+    const set = (a, b) => {
+      setVigCenter(D.rec.p, ...fromScr(a, b));
+      draw(true);
+      emit('values');
+    };
+    set(x, y);
+    return {
+      move: set,
+      up() {
+        endPick();
+        draw();
+        done('Vignette center');
+      },
+    };
   }
   if (k.type === 'focus') {
     const b = D.s.bitmaps.depth;
