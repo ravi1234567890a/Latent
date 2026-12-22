@@ -329,15 +329,18 @@ export function virtualCopy(rec) {
   return c;
 }
 // Batch jobs run one photo at a time with progress, cancel and resume.
-export async function batch(label, recs, fn) {
+// `after` runs when a run ends, also a resumed one: { done, bad, stopped }. Put saving and other finishing work there.
+export async function batch(label, recs, fn, after) {
   const j = job(`${label} 0 of ${recs.length}`);
   let n = 0,
     bad = [];
   const left = [...recs];
   while (left.length) {
     if (j.signal.aborted) {
-      toast(`${label} stopped after ${n} of ${recs.length}.`, 6000, { label: 'Resume', fn: () => batch(label, left, fn) });
-      return { done: n, bad };
+      toast(`${label} stopped after ${n} of ${recs.length}.`, 6000, { label: 'Resume', fn: () => batch(label, left, fn, after) });
+      const res = { done: n - bad.length, bad, stopped: true };
+      await after?.(res);
+      return res;
     }
     const r = left[0];
     try {
@@ -353,6 +356,8 @@ export async function batch(label, recs, fn) {
   }
   j.done();
   if (bad.length) toast(`${bad.length} of ${recs.length} could not be finished: ${bad[0][1]}`, 7000);
-  return { done: n - bad.length, bad };
+  const res = { done: n - bad.length, bad, stopped: false };
+  await after?.(res);
+  return res;
 }
 export { AI, constrainCrop };
