@@ -371,7 +371,9 @@ export function mount(A, P) {
     const base = m.name.replace(/\.[^.]+$/, '').replace(/ part \d+$/, ''),
       n = A.p.media.filter(o => o.name.startsWith(base + ' part ')).length + 1;
     const s = { ...structuredClone(m), id: uid(), file: MD.fileId(m), name: `${base} part ${n}` };
-    delete s.thumb;
+    const st = MD.strip(m),
+      pic = st?.img[Math.min(st.img.length - 1, Math.ceil((m.mi ?? 0) / st.every))];
+    pic ? (s.thumb = MD.shrink(pic, pic.width, pic.height)) : delete s.thumb;
     A.edit('Make subclip', () => {
       A.p.media.push(s);
       delete m.mi;

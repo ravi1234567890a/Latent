@@ -125,10 +125,9 @@ const tests = {
     const tc = await p.$eval('#src .mono', e => e.textContent); await p.keyboard.press('Space');
     ok('ProRes plays in the viewer', tc > '00:00:00;20', tc);
     await wait(1500);
-    ok(
-      'cards get pictures',
-      await p.$$eval('.own .card .im', e => e.length === 3 && e.every(x => x.style.backgroundImage)),
-    );
+    // pictures, waveforms and the frame rate check run one after another in the background
+    const later = (f, ...a) => p.waitForFunction(f, { timeout: 40000 }, ...a).then(() => true, () => false);
+    ok('cards get pictures', await later(() => { const e = [...document.querySelectorAll('.own .card .im')]; return e.length === 3 && e.every(x => x.style.backgroundImage); }));
     ok(
       'program controls fit',
       await p.$eval('#transport', t => {
@@ -139,7 +138,7 @@ const tests = {
       }),
     );
     if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT + '/viewer2.png' });
- ok('late frame rate change is found', await p.evaluate(i => latentVideo.media(i).vfr === true, a.id), a.vfr);
+ ok('late frame rate change is found', await later(i => latentVideo.media(i).vfr === true, a.id));
     ok('no page errors', !p.errs.length, p.errs);
   },
   async phone() {

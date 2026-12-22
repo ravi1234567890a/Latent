@@ -535,6 +535,13 @@ export class Compositor {
     return t;
   }
 
+  srcProg() {
+    return this.prog('src', SRC);
+  }
+  showProg() {
+    return this.prog('show', SHOW);
+  }
+
   // Draws one frame of a sequence into a texture. env supplies media: env.frame(clip, srcTime) -> {tex,w,h,turn}|null, env.text(clip,...) , env.seq(id)
   renderSeq(q, f, env, depth = 0) {
     let acc = this.fbo(true);

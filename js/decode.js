@@ -1,6 +1,8 @@
 // Opens anything a photographer is likely to have: camera RAW, DNG, HEIC, TIFF, Radiance HDR and the web formats.
 import { canvas, loadScript, clamp } from './util.js';
-import { toHalf, encS, decS } from './engine.js';
+import { toHalf, decS } from './engine.js';
+import { decodeRaw, rawExif } from './raw.js';
+export { rawThumb } from './raw.js';
 export const RAW_EXT =
   /\.(3fr|ari|arw|bay|cap|cr2|cr3|crw|dcr|dcs|dng|erf|fff|gpr|iiq|k25|kdc|mdc|mef|mos|mrw|nef|nrw|orf|pef|ptx|raf|raw|rw2|rwl|sr2|srf|srw|x3f)$/i;
 export const IMG_EXT = /\.(jpe?g|jfif|png|webp|avif|gif|bmp|svg|heic|heif|hif|tiff?|hdr)$/i;
@@ -12,6 +14,14 @@ export const MAXDIM = phone ? 4096 : 8192;
 const vendor = (p) => new URL('../vendor/' + p, import.meta.url).href;
 
 export async function readExif(blob) {
+  const e = await readTags(blob);
+  if (!RAW_EXT.test(blob.name || '') || (e.model && e.lens && e.iso && e.taken)) return e;
+  // Several RAW formats keep their details where only the RAW decoder looks.
+  const r = await rawExif(blob).catch(() => ({}));
+  for (const k in r) if (r[k] !== undefined && (e[k] === undefined || e[k] === '' || /[^\x20-\x7e]/.test(k === 'make' || k === 'model' || k === 'lens' ? e[k] : ''))) e[k] = r[k];
+  return e;
+}
+async function readTags(blob) {
   await loadScript(vendor('exifr.js'));
   try {
     const e = await exifr.parse(blob, { tiff: true, exif: true, gps: true, xmp: true, iptc: true, icc: false, mergeOutput: true });
@@ -39,111 +49,6 @@ export async function readExif(blob) {
   } catch {
     return {};
   }
-}
-async function rawLib() {
-  const L = (await import(vendor('libraw/index.js'))).default;
-  return new L();
-}
-export async function rawThumb(blob) {
-  const r = await rawLib();
-  try {
-    await r.open(new Uint8Array(await blob.arrayBuffer()), { halfSize: true });
-    const t = await r.thumbnailData();
-    const d = t?.data || t;
-    if (!d?.length || d[0] !== 0xff) return null;
-    return new Blob([d], { type: 'image/jpeg' });
-  } catch {
-    return null;
-  } finally {
-    r.dispose();
-  }
-}
-
-async function decodeRaw(blob, name) {
-  const lib = await rawLib();
-  let im, meta, th;
-  try {
-    await lib.open(new Uint8Array(await blob.arrayBuffer()), {
-      useCameraWb: true,
-      outputBps: 16,
-      gamm: [1, 1],
-      noAutoBright: true,
-      outputColor: 1,
-      highlight: 2,
-      userQual: 3,
-      halfSize: phone,
-    });
-    meta = await lib.metadata().catch(() => ({}));
-    im = await lib.imageData();
-    try {
-      const t = await lib.thumbnailData();
-      const d = t?.data || t;
-      if (d?.[0] === 0xff) th = await createImageBitmap(new Blob([d], { type: 'image/jpeg' }), { imageOrientation: 'none' });
-    } catch {}
-  } catch (e) {
-    lib.dispose();
-    const t = await rawThumb(blob);
-    if (t) {
-      const b = await createImageBitmap(t);
-      return {
-        img: b,
-        w: b.width,
-        h: b.height,
-        note: `This camera's RAW data could not be decoded, so the embedded preview of ${name} is open instead.`,
-      };
-    }
-    throw new Error(`${name} uses a RAW format this decoder cannot read.`);
-  }
-  lib.dispose();
-  const { width: w, height: h } = im,
-    d = im.data,
-    ch = im.colors || (d.length / (w * h)) | 0,
-    u = d instanceof Uint16Array ? d : new Uint16Array(d.buffer, d.byteOffset, d.byteLength >> 1);
-  // Match brightness to the camera's own preview, then fit a tone curve to it (the "camera match" starting point).
-  const N = 4096,
-    st = Math.max(1, Math.floor((w * h) / 60000)),
-    ys = [];
-  for (let i = 0; i < w * h; i += st) {
-    const k = i * ch;
-    ys.push((0.2126 * u[k] + 0.7152 * u[k + 1] + 0.0722 * u[k + 2]) / 65535);
-  }
-  ys.sort((a, b) => a - b);
-  const q = (t) => ys[Math.min(ys.length - 1, (t * ys.length) | 0)];
-  let gain = clamp(0.92 / Math.max(q(0.995), 0.02), 1, 8),
-    curve = null;
-  if (th) {
-    const c = canvas(256, (256 * th.height) / th.width),
-      x = c.getContext('2d', { willReadFrequently: true });
-    x.drawImage(th, 0, 0, c.width, c.height);
-    const t = x.getImageData(0, 0, c.width, c.height).data,
-      ts = [];
-    for (let i = 0; i < t.length; i += 4)
-      ts.push(0.2126 * decS(t[i] / 255) + 0.7152 * decS(t[i + 1] / 255) + 0.0722 * decS(t[i + 2] / 255));
-    ts.sort((a, b) => a - b);
-    const tq = (z) => ts[Math.min(ts.length - 1, (z * ts.length) | 0)];
-    const g = [0.5, 0.7, 0.85].map((z) => tq(z) / Math.max(q(z), 1e-4)).sort((a, b) => a - b)[1];
-    gain = clamp(g, 0.8, 8);
-    const pts = [[0, 0]];
-    for (const z of [0.12, 0.35, 0.6, 0.82, 0.94]) {
-      const a = encS(Math.min(1, q(z) * gain)),
-        b = encS(tq(z));
-      if (a > pts.at(-1)[0] + 0.09 && a < 0.93) pts.push([+a.toFixed(3), +clamp(b, pts.at(-1)[1] + 0.01, 0.985).toFixed(3)]);
-    }
-    pts.push([1, 1]);
-    if (pts.length > 2) curve = pts;
-    th.close();
-  }
-  const o = new Uint16Array(w * h * 4),
-    lut = new Uint16Array(65536);
-  for (let i = 0; i < 65536; i++) lut[i] = toHalf((i / 65535) * gain);
-  for (let i = 0, j = 0, k = 0; k < o.length; i += ch, k += 4) {
-    o[k] = lut[u[i]];
-    o[k + 1] = lut[u[i + 1]];
-    o[k + 2] = lut[u[i + 2]];
-    o[k + 3] = 0x3c00;
-  }
-  const full = phone ? 2 : 1;
-  return { img: { data: o, w, h }, w: w * full, h: h * full, headroom: Math.max(1, gain), curve, raw: true };
 }
 async function decodeTiff(blob) {
   await loadScript(vendor('fflate.js'));
@@ -267,10 +172,11 @@ export function encodeHdr(f, w, h) {
   return new Blob([o], { type: 'image/vnd.radiance' });
 }
 
-export async function decode(blob, name, max = MAXDIM) {
+// old: develop a RAW file the way the first version of the app did, for photos edited back then.
+export async function decode(blob, name, max = MAXDIM, old = false) {
   const k = kindOf(name);
   let r;
-  if (k === 'raw') r = await decodeRaw(blob, name);
+  if (k === 'raw') r = await decodeRaw(blob, name, max, old, phone);
   else if (k === 'hdr') r = decodeHdr(new Uint8Array(await blob.arrayBuffer()));
   else if (k === 'tiff') r = await decodeTiff(blob);
   else if (k === 'heic') r = await decodeHeic(blob);

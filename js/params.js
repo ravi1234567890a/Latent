@@ -134,6 +134,7 @@ export const SECTIONS = {
       S('sharpR', 'Radius', 0.5, 3, 1, { step: 0.1 }),
       S('sharpD', 'Detail', 0, 100, 25),
       S('sharpM', 'Masking', 0, 100),
+      S('dn', 'AI denoise', 0, 100),
       S('nr', 'Luminance noise', 0, 100),
       S('nrD', 'Keep detail', 0, 100, 50),
       S('cnr', 'Color noise', 0, 100),
@@ -207,6 +208,7 @@ export const MASK_KEYS_SKIP = new Set([
   'grainSize',
   'grainRough',
   'grainColor',
+  'dn',
   'nr',
   'nrD',
   'cnr',
@@ -240,6 +242,7 @@ export const defaults = () => ({
   lens: null,
   lensOn: true,
   deepNR: false,
+  dv: 2, // version of the detail tools; photos edited before it was added keep 1 so they look the same
   orient: 0,
   flipH: false,
   flipV: false,
@@ -280,6 +283,9 @@ export const complete = (p) => {
   return {
     ...d,
     ...(p || {}),
+    dv:
+      p?.dv ??
+      (p && 'orient' in p && [p, ...(p.masks || []).map((m) => m.p)].some((q) => q.sharp || q.texture || q.moire || q.dehaze > 0) ? 1 : 2),
     ...versionsOf(p),
     curves: { ...d.curves, ...(p?.curves || {}) },
     crop: { ...d.crop, ...(p?.crop || {}) },
@@ -352,7 +358,7 @@ export const isEdited = (p) => !!p && changedGroups(p).length > 0;
 export function mixRecipe(a, b, t) {
   const o = clone(a);
   for (const k in b) {
-    if (k === 'lightV' || k === 'curveV' || k === 'mixV' || k === 'grainV') o[k] = b[k];
+    if (k === 'lightV' || k === 'curveV' || k === 'mixV' || k === 'grainV' || k === 'dv') o[k] = b[k];
     else if (typeof b[k] === 'number' && typeof a[k] === 'number' && k !== 'orient') {
       let v = lerp(a[k], b[k], t);
       if (/^g[smhg]H$/.test(k)) v = b[k];

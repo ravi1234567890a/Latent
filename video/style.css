@@ -1794,6 +1794,8 @@ body.big #stage {
 /* beside the source viewer the picture's own controls keep to what fits */
 #app.src #transport [aria-label='Export frame'],
 #app.src #transport [aria-label='Loop'],
+#app.src #transport [aria-label='Back one frame'],
+#app.src #transport [aria-label='Forward one frame'],
 #app.src #transport .dur,
 #app.src #transport .only-d:has(> select) {
   display: none;
