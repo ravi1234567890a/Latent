@@ -5,10 +5,12 @@ import * as workspace from './workspace.js';
 import * as previews from './previews.js';
 import * as keys from './keys.js';
 import * as titles from './titles.js';
+import * as sound from './sound.js';
 
 export const MODS = [
   workspace.mount,
   previews.mount,
   keys.mount,
   titles.mount,
+  sound.mount,
 ];

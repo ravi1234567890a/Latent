@@ -882,51 +882,6 @@ export const A = (window.latentVideo = {
       this.tl.draw();
     } else this.edit('Cut to angle ' + (n + 1), () => M.cutToAngle(this.q, this.S.f, n));
   },
-  async syncClips() {
-    const q = this.q,
-      cs = this.sel.filter(c => M.track(q, c.tr).kind === 'audio' && c.type === 'av');
-    if (cs.length < 2) return toast('Select two or more clips with sound to line them up.');
-    const p = progress('Lining up clips by sound');
-    try {
-      const pk = [];
-      for (const c of cs) {
-        const m = this.media(c.m);
-        await MD.makePeaks(m, () => {});
-        const P = MD.getPeaks(m);
-        await P?.p;
-        const a = Math.floor(c.in * MD.PPS);
-        pk.push(P.d.slice(a, a + Math.ceil(M.srcSpan(c, q.fps) * MD.PPS)));
-      }
-      const off = [0];
-      for (let i = 1; i < cs.length; i++) {
-        const r = await dsp('xcorr', { a: pk[0], b: pk[i] });
-        off.push(r.offset / MD.PPS);
-      }
-      this.edit('Synchronize', () => {
-        const s0 = cs[0].s;
-        const mv = cs.map((c, i) => Math.round(s0 + off[i] * q.fps) - c.s),
-          low = Math.min(0, ...cs.map((c, i) => c.s + mv[i]));
-        cs.forEach((c, i) => {
-          const n = M.audioTracks(q);
-          for (const o of [...M.linked(q, new Set([c.id]))].map(id => q.clips.find(x => x.id === id))) {
-            o.s += mv[i] - low;
-            if (i) {
-              const k = M.track(q, o.tr).kind,
-                l = k === 'audio' ? n : M.videoTracks(q);
-              while ((k === 'audio' ? M.audioTracks(q) : M.videoTracks(q)).length <= i) M.addTrack(q, k);
-              o.tr = (k === 'audio' ? M.audioTracks(q) : M.videoTracks(q))[i].id;
-              void l;
-            }
-          }
-        });
-      });
-      toast('Clips lined up. Press 1 to 9 during playback to cut between angles.');
-    } catch (e) {
-      toast(e.message);
-    }
-    p.close();
-  },
-
   // ---- files
   async importFiles(list, at) {
     const added = [];

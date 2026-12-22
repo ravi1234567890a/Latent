@@ -62,6 +62,7 @@ export const DEF = {
   dn: 0,
   fadeIn: 0,
   fadeOut: 0,
+  dk: 0,
 };
 export const ANIM = new Set([
   'x',
@@ -144,6 +145,8 @@ export function val(o, name, t, def) {
   const v = o.p?.[name];
   return v === undefined ? (def === undefined ? DEF[name] : def) : v;
 }
+// Volume in dB with ducking on top. Ducking has its own keys (dk), so it never touches volume keyframes.
+export const volAt = (c, t) => val(c, 'vol', t) + (c.k?.dk?.length ? evalKeys(c.k.dk, t) : 0);
 export function setKey(o, name, t, v, e = 'ease') {
   o.k ??= {};
   const ks = (o.k[name] ??= []);
