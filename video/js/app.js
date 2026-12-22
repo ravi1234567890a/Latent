@@ -178,7 +178,8 @@ export const A = (window.latentVideo = {
         const f = this.S.f;
         const t = setTimeout(() => $('#stage').classList.add('wait'), 250);
         try {
-          await this.frame(this.look ?? f, true);
+          const s = this.look == null && performance.now() < (this.scrubbing || 0);
+          await (s ? this.scrubTo(f) : this.frame(this.look ?? f, true));
           this.paint(this.look ?? f);
         } catch (e) {
           console.error(e);
@@ -188,6 +189,16 @@ export const A = (window.latentVideo = {
       } while (this.again);
       this.busy = false;
     })();
+  },
+  // While a finger or the mouse drags the playhead: show the nearest frame now, then the right one.
+  async scrubTo(f) {
+    const vis = visibleClips(this.q, f, this.seqOf),
+      miss = vis.filter(v => !this.scrub.show(v));
+    if (!miss.length) return;
+    const got = Promise.all(miss.map(v => this.scrub.fetch(v)));
+    if (await Promise.race([got.then(() => 0), new Promise(r => setTimeout(r, 30, 1))])) this.paint(f);
+    await got;
+    for (const v of miss) this.scrub.show(v);
   },
   peekAt(f) {
     this.look = f;
@@ -241,7 +252,7 @@ export const A = (window.latentVideo = {
     if (!E) return;
     if (!restart && this.S.f >= (this.S.out ?? E) - 1) this.S.f = this.S.in ?? 0;
     const tok = (this.tok = {});
-    this.S.playing = true;
+    this.S.playing = this.F.playing = true;
     this.transport();
     const t0 = this.S.f / q.fps;
     if (this.S.rate === 1) {
@@ -323,7 +334,7 @@ export const A = (window.latentVideo = {
     if (!this.S.playing) return;
     this.tok = null;
     cancelAnimationFrame(this.raf);
-    this.S.playing = false;
+    this.S.playing = this.F.playing = false;
     this.S.rate = 1;
     this.S.playOut = false;
     this.au.stop();
@@ -350,6 +361,9 @@ export const A = (window.latentVideo = {
     this.S.f = f;
     this.tc();
     this.tl.draw();
+    clearTimeout(this.settle);
+    this.scrubbing = scrub ? performance.now() + 140 : 0;
+    if (scrub) this.settle = setTimeout(() => this.request(), 150); // full quality once it rests
     this.request();
     if (ch) {
       clearTimeout(this.pu);
@@ -2285,6 +2299,7 @@ async function boot() {
     toast('This browser cannot decode video for editing. Chrome, Edge, or Safari 26 and later will work.', null, 15000);
   A.seqOf = id => A.p.seqs.find(s => s.id === id);
   A.F = new MD.Frames(A.C, id => A.media(id));
+  A.scrub = new MD.Scrubber(A.F);
   A.T = new TextLayer(A.C);
   A.au = new LiveAudio();
   A.env = {
