@@ -45,7 +45,7 @@ for f in sorted(glob.glob(os.path.join(src, '*.dcp'))):
         # Both tables as 16-bit differences between neighbors, low bytes first and then high bytes, deflated.
         v = []
         for tag in (50938, 50939):
-            v += [round(x * (100 if i % 3 == 0 else 10000)) for i, x in enumerate(t.get(tag, []))]
+            v += [max(-32768, min(32767, round(x * (100 if i % 3 == 0 else 10000)))) for i, x in enumerate(t.get(tag, []))]
         d = [(x - (v[i - 3] if i > 2 else 0)) & 65535 for i, x in enumerate(v)]
         r['z'] = base64.b64encode(zlib.compress(bytes(x & 255 for x in d) + bytes(x >> 8 for x in d), 9)).decode()
     name = k.replace(' ', '-')
