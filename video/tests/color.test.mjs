@@ -386,6 +386,32 @@ const T = {
 const [only] = process.argv.slice(2),
   E = await open();
 for (const k in T) if (!only || only === k) await T[k](E).catch(e => ok(k, false, e.stack));
+const F = await open({ w: 390, h: 844, phone: true }),
+  seen = async n => F.p.locator('#right').getByRole('button', { name: n, exact: true }).isVisible();
+await F.p.evaluate(() => {
+  const A = latentVideo;
+  A.select([A.q.clips.find(c => c.type === 'av' && c.s === 0).id]);
+  A.panels.ph.open('adjust');
+});
+ok('the phone has Auto, Match and Scopes', (await seen('Auto')) && (await seen('Match')) && (await seen('Scopes')));
+await F.p.getByRole('button', { name: 'Scopes', exact: true }).tap();
+await F.p.waitForTimeout(400);
+ok(
+  'the phone draws a scope',
+  await F.p.evaluate(() => {
+    const c = document.querySelector('#right #scope');
+    return (
+      !!c &&
+      c
+        .getContext('2d')
+        .getImageData(0, 0, c.width, c.height)
+        .data.some((v, i) => i % 4 < 3 && v > 120)
+    );
+  }),
+);
+if (process.env.SHOT) await F.p.screenshot({ path: process.env.SHOT });
+E.errors.push(...F.errors);
+await F.b.close();
 const bad = E.errors.filter(e => !/GPU stall|404/.test(e));
 ok('no page errors', !bad.length, bad.join('\n'));
 await E.b.close();

@@ -1101,6 +1101,28 @@ export function mount(A, P, kit) {
       icon('blend'),
       'Match',
     );
+  // the phone's Adjust sheet takes the buttons from the top of the panel, and the scope when it is switched on
+  let bar = null,
+    view = null;
+  P.colorBar = () => {
+    if (!bar || !view) return null;
+    bar.append(
+      h(
+        'button',
+        {
+          class: 'b' + (st.scope ? ' on' : ''),
+          'aria-pressed': String(!!st.scope),
+          onclick: () => {
+            st.scope = !st.scope;
+            P.right();
+          },
+        },
+        icon('activity'),
+        'Scopes',
+      ),
+    );
+    return h('div', null, st.scope && view, bar);
+  };
   const base = P.views.color;
   P.views.color = b => {
     A.C.matte = null;
@@ -1116,6 +1138,8 @@ export function mount(A, P, kit) {
       };
       sc.nextElementSibling.after((clipNote = h('p', { class: 'note', style: { margin: '6px 0 10px' } })));
     }
+    bar = b.querySelector(':scope > .bar');
+    view = sc && [sc, sc.nextElementSibling, clipNote];
     if (!c || S.source) return;
     b.querySelector('[data-k="c-curves"]')?.append(hueUI(c));
     b.querySelector('[data-k="c-hsl"]')?.append(rangeUI(c));
