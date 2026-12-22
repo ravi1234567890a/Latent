@@ -10,8 +10,8 @@ for (const id of ['s-lake-meadow', 's-grand-canyon']) {
   for (const tool of ['edit', 'presets', 'crop', 'retouch', 'masks', 'quick', 'history', 'info']) {
     await ev(async (t) => (await import('./js/panels.js')).setTool(t), tool);
     await w(150);
-    const width = await ev(() => [document.body.scrollWidth, innerWidth, document.querySelector('#bar .tb.pri').getBoundingClientRect().right]);
-    check(`${id} ${tool} fits the screen ${width}`, width[0] <= width[1] && width[2] <= width[1]);
+    const width = await ev(() => [document.body.scrollWidth, innerWidth, document.querySelector('#bar .tb.pri').getBoundingClientRect().right, document.querySelector('#bar .tb.pri').offsetWidth]);
+    check(`${id} ${tool} fits the screen ${width}`, width[0] <= width[1] && width[2] <= width[1] && width[3] >= 44);
   }
 }
 await ev(async () => (await import('./js/panels.js')).setTool('edit'));

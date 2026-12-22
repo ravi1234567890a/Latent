@@ -136,6 +136,12 @@ small {
   background: var(--panel);
   border-bottom: 1px solid #000;
 }
+#bar .tb {
+  flex: none;
+}
+#bar .nm {
+  flex: 0 1 auto;
+}
 #bar .ws {
   display: flex;
   background: var(--bg);
