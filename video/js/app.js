@@ -388,7 +388,8 @@ export const A = (window.latentVideo = {
   },
   vu() {
     const c = $('#meters');
-    if (!c.offsetParent) return;
+    // phones have no meter beside the timeline, only the ones in the mixer sheet
+    if (!c.offsetParent) return this.panels?.meters(this.au.levels());
     const x = c.getContext('2d'),
       d = devicePixelRatio || 1,
       W = 46,

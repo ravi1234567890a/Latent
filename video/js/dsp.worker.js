@@ -219,6 +219,19 @@ function loud(ch) {
   g = g.filter(v => L(v) > r);
   let pk = 0;
   for (const x of ch) for (let i = 0; i < x.length; i++) pk = Math.max(pk, Math.abs(x[i]));
+  // between the samples too: four times oversampled around everything close to the peak
+  const near = pk * 0.7;
+  for (const x of ch)
+    for (let i = 8; i < x.length - 9; i++)
+      if (Math.abs(x[i]) >= near)
+        for (const f of [0.25, 0.5, 0.75]) {
+          let s = 0;
+          for (let j = -7; j <= 8; j++) {
+            const t = f - j;
+            s += (x[i + j] * Math.sin(Math.PI * t) * (0.5 + 0.5 * Math.cos((Math.PI * t) / 8.5))) / (Math.PI * t);
+          }
+          pk = Math.max(pk, Math.abs(s));
+        }
   return { lufs: L(m(g)), peak: 20 * Math.log10(pk || 1e-9) };
 }
 function xcorr(a, b) {

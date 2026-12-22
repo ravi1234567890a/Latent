@@ -57,7 +57,8 @@ export function audible(p, q, depth = 0) {
           const off = v.s - c.in,
             a = Math.max(x.a + off, v.a),
             b = Math.min(x.b + off, v.b);
-          if (b > a) out.push({ ...x, a, b, s: x.s + off, outer: [...(x.outer || []), v] });
+          const at = o => ({ ...o, a: o.a + off, b: o.b + off, s: o.s + off });
+          if (b > a) out.push({ ...x, a, b, s: x.s + off, outer: [...(x.outer || []).map(at), v] });
         }
     }
   }
@@ -163,8 +164,22 @@ export class Mixer {
       const c = this.ctx,
         g = c.createGain(),
         p = c.createStereoPanner();
-      g.connect(p).connect(this.master);
-      b = { g, p, meter: this.live ? this.split(p) : null };
+      const eq = [
+        ['lowshelf', 200],
+        ['peaking', 1800],
+        ['highshelf', 6000],
+      ].map(([type, f]) => {
+        const n = c.createBiquadFilter();
+        n.type = type;
+        n.frequency.value = f;
+        if (type === 'peaking') n.Q.value = 0.8;
+        return n;
+      });
+      let last = g;
+      for (const n of eq) last = last.connect(n);
+      if (t.comp > 0) last = this.squeeze(last, t.comp);
+      last.connect(p).connect(this.master);
+      b = { g, p, eq, meter: this.live ? this.split(p) : null };
       this.bus.set(t.id, b);
       this.setBus(t);
     }
@@ -175,7 +190,21 @@ export class Mixer {
     if (b) {
       b.g.gain.value = db(t.vol || 0);
       b.p.pan.value = (t.pan || 0) / 100;
+      ['eqL', 'eqM', 'eqH'].forEach((k, i) => (b.eq[i].gain.value = t[k] || 0));
     }
+  }
+  // "Even out": a compressor whose threshold and ratio follow one amount
+  squeeze(from, amt) {
+    const k = amt / 100,
+      d = this.ctx.createDynamicsCompressor(),
+      m = this.ctx.createGain();
+    d.threshold.value = -12 - 24 * k;
+    d.ratio.value = 1.5 + 5 * k;
+    d.knee.value = 12;
+    d.attack.value = 0.006;
+    d.release.value = 0.16;
+    m.gain.value = 10 ** (-k / 20);
+    return from.connect(d).connect(m);
   }
   chain(v) {
     const x = this.ctx,
@@ -200,19 +229,7 @@ export class Mixer {
     go(add('eqL', 'lowshelf', 200, p('eqL') || 0));
     go(add('eqM', 'peaking', 1800, p('eqM') || 0));
     go(add('eqH', 'highshelf', 6000, p('eqH') || 0));
-    if (p('comp') > 0) {
-      const k = p('comp') / 100,
-        d = (n.comp = x.createDynamicsCompressor());
-      d.threshold.value = -12 - 24 * k;
-      d.ratio.value = 1.5 + 5 * k;
-      d.knee.value = 12;
-      d.attack.value = 0.006;
-      d.release.value = 0.16;
-      const m = x.createGain();
-      m.gain.value = 10 ** ((k * -1) / 20);
-      go(d);
-      go(m);
-    }
+    if (p('comp') > 0) last = this.squeeze(last, p('comp'));
     n.gain = x.createGain();
     n.gain.gain.value = 0;
     go(n.gain);
@@ -231,6 +248,7 @@ export class Mixer {
     for (const o of v.outer || []) {
       const g = x.createGain();
       g.gain.value = db(val(o.c, 'vol', 0));
+      (n.outer ??= []).push([o, g.gain]);
       g.connect(this.trackBus(o.q, o.t).g);
       dest = g;
     }
@@ -311,16 +329,16 @@ export class Mixer {
         v.src = v.src?.filter(o => o !== s);
       };
     }
-    const g = n.gain.gain,
-      pn = n.pan.pan,
+    const pn = n.pan.pan,
       A = Math.max(zero + a, now),
       Z = zero + b;
     if (Z <= A) return;
-    if (this.moving(v)) {
-      g.setValueAtTime(this.level(v, A - zero), A);
-      for (let t = A; t < Z; t += 0.02)
-        g.linearRampToValueAtTime(this.level(v, Math.min(t + 0.02, Z) - zero), Math.min(t + 0.02, Z));
-    } else g.setValueAtTime(this.level(v, a), A);
+    for (const [o, g] of [[v, n.gain.gain], ...(n.outer || [])])
+      if (this.moving(o)) {
+        g.setValueAtTime(this.level(o, A - zero), A);
+        for (let t = A; t < Z; t += 0.02)
+          g.linearRampToValueAtTime(this.level(o, Math.min(t + 0.02, Z) - zero), Math.min(t + 0.02, Z));
+      } else g.setValueAtTime(this.level(o, a), A);
     if (c.k?.pan?.length) for (let t = A; t < Z; t += 0.05) pn.setValueAtTime(val(c, 'pan', t - zero - v.s) / 100, t);
     else pn.setValueAtTime((c.p?.pan || 0) / 100, A);
   }

@@ -2868,16 +2868,11 @@ export function buildPanels(A) {
                       list = kindSel(true),
                       res = [];
                     for (const x of list) {
-                      const v0 = x.p?.vol || 0,
-                        r = await AI.loudness(A.p, q, x.s / q.fps, end(x) / q.fps, k => k.id === x.id);
-                      if (r.lufs > -70)
-                        res.push([x, clamp(Math.round((v0 + (T[x.role] ?? -16) - r.lufs) * 2) / 2, -60, 24)]);
+                      const l = await AI.clipLoudness(A.p, q, x);
+                      if (l > -70) res.push([x, Math.round(((T[x.role] ?? -16) - l) * 2) / 2]);
                     }
                     A.edit('Match loudness', () => {
-                      for (const [x, v] of res) {
-                        (x.p ??= {}).vol = v;
-                        if (x.k) delete x.k.vol;
-                      }
+                      for (const [x, by] of res) AI.shiftVol(x, by);
                     });
                     toast(res.length ? 'Loudness matched for this type of sound' : 'That clip is silent.');
                   } catch (e) {
@@ -2961,6 +2956,27 @@ export function buildPanels(A) {
       );
     } else
       b.append(h('p', { class: 'note' }, 'Select a clip to shape its sound. The mixer below is for whole tracks.'));
+    const trackTone = () => {
+      const t = q.tracks.find(t => t.id === V.tt && t.kind === 'audio');
+      if (!t) return [h('p', { class: 'note' }, 'Tap a track name to shape the whole track.')];
+      const sl = (k, l, a, z, s) =>
+        slider(
+          l,
+          () => t[k] || 0,
+          v => (t[k] = v),
+          a,
+          z,
+          s,
+          0,
+        );
+      return [
+        h('h4', null, t.name + ', whole track'),
+        sl('comp', 'Even out', 0, 100, 1),
+        sl('eqL', 'Bass dB', -18, 18, 0.5),
+        sl('eqM', 'Mid dB', -18, 18, 0.5),
+        sl('eqH', 'Treble dB', -18, 18, 0.5),
+      ];
+    };
     const strip = (t, name, isM) => {
       let bf;
       const v = h('input', {
@@ -2995,7 +3011,22 @@ export function buildPanels(A) {
       return h(
         'div',
         { class: 'ch' },
-        h('b', null, name),
+        isM
+          ? h('b', null, name)
+          : h(
+              'button',
+              {
+                class: 'nm',
+                title: 'Tone and evening out for ' + name,
+                'aria-pressed': String(V.tt === t.id),
+                onclick: () => {
+                  V.tt = V.tt === t.id ? null : t.id;
+                  right();
+                },
+              },
+              name,
+            ),
+        h('output', { 'data-pk': isM ? 'master' : t.id, 'aria-label': name + ' peak in dB' }, '-∞'),
         h('div', { class: 'fd' }, v, h('canvas', { width: 18, height: 120, 'data-vu': isM ? 'master' : t.id })),
         n,
         isM
@@ -3038,10 +3069,16 @@ export function buildPanels(A) {
               'aria-label': name + ' pan',
               title: 'Pan',
               style: { writingMode: 'horizontal-tb', direction: 'ltr', width: '100%', height: '24px' },
-              onchange: e =>
-                A.edit('Pan', () => {
-                  t.pan = +e.target.value;
-                }),
+              oninput: e => {
+                bf ??= A.view();
+                t.pan = Math.abs(e.target.value) < 6 ? 0 : +e.target.value;
+                A.live();
+              },
+              onchange: () => {
+                const b = bf || A.view();
+                bf = null;
+                A.commit(name + ' pan', b);
+              },
             }),
       );
     };
@@ -3056,6 +3093,7 @@ export function buildPanels(A) {
             M.audioTracks(q).map(t => strip(t, t.name)),
             strip((q.master ??= { vol: 0 }), 'Master', true),
           ),
+          ...trackTone(),
           h(
             'div',
             { class: 'bar', style: { marginTop: '10px' } },
@@ -3079,7 +3117,7 @@ export function buildPanels(A) {
                         h(
                           'p',
                           null,
-                          `The mix measures ${r.lufs.toFixed(1)} LUFS with peaks at ${r.peak.toFixed(1)} dB.`,
+                          `The mix measures ${r.lufs.toFixed(1)} LUFS with true peaks at ${r.peak.toFixed(1)} dB.`,
                         ),
                         h(
                           'p',
@@ -3097,9 +3135,7 @@ export function buildPanels(A) {
                             class: 'b',
                             onclick: e => {
                               e.target.closest('.dlg').querySelector('[aria-label=Close]').click();
-                              A.edit('Mix loudness', () => {
-                                q.master.vol = clamp(Math.round(((q.master.vol || 0) + t - r.lufs) * 2) / 2, -60, 12);
-                              });
+                              P.mixTo(t, r.lufs);
                             },
                           },
                           'Set to ' + l,
@@ -3133,17 +3169,35 @@ export function buildPanels(A) {
       ),
     );
   };
+  // Meters keep the highest peak since playback started, and turn red when a track reaches full scale.
+  const hold = {};
   P.meters = L2 => {
-    for (const c of R.querySelectorAll('canvas[data-vu]')) {
-      const x = c.getContext('2d'),
-        v = L2 ? (c.dataset.vu === 'master' ? L2.master : L2.tracks[c.dataset.vu]) || [0, 0] : [0, 0];
+    const cs = R.querySelectorAll('canvas[data-vu]');
+    if (L2 && !hold.on) for (const k in hold) delete hold[k];
+    hold.on = !!L2;
+    for (const c of cs) {
+      const k = c.dataset.vu,
+        x = c.getContext('2d'),
+        v = L2 ? (k === 'master' ? L2.master : L2.tracks[k]) || [0, 0] : [0, 0],
+        top = (hold['p' + k] = Math.max(hold['p' + k] || 0, ...v)),
+        Y = a => clamp(1 + (20 * Math.log10(a || 1e-6)) / 60, 0, 1);
       x.fillStyle = '#2f2f31';
       x.fillRect(0, 0, 18, 120);
       v.forEach((a, i) => {
-        const d = clamp(1 + (20 * Math.log10(a || 1e-6)) / 60, 0, 1);
+        const d = Y(a);
         x.fillStyle = d > 0.93 ? '#ff5a3c' : d > 0.8 ? '#e0b34a' : '#8fae6b';
         x.fillRect(1 + i * 9, 120 - d * 120, 7, d * 120);
       });
+      if (top > 0.001) {
+        x.fillStyle = '#ededee';
+        x.fillRect(1, 119 - Y(top) * 119, 16, 1.5);
+      }
+      const o = R.querySelector(`[data-pk="${k}"]`),
+        dB = 20 * Math.log10(top || 1e-9);
+      if (o) {
+        o.textContent = dB < -60 ? '-∞' : dB.toFixed(1);
+        o.classList.toggle('hot', dB > -0.3);
+      }
     }
   };
   V.history = b => {

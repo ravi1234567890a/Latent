@@ -216,7 +216,11 @@ export function buildPhone(A, P) {
         H.chips = chips;
         H.sync();
         setTimeout(() => chips.children[at]?.scrollIntoView({ inline: 'center', block: 'nearest' }));
-      } else rows.forEach(r => r.classList.add('big'));
+      } else
+        rows.forEach(r => {
+          r.classList.add('big');
+          r.classList.toggle('named', rows.length > 1);
+        });
     }
   };
   H.sync = () => {
