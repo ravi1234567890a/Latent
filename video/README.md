@@ -11,6 +11,7 @@ Chrome, Edge, or Safari 26 and later. Format with `prettier --print-width 120 --
 | `js/model.js` | Pure functions on the sequence: trim, split, ripple, place, keyframes, history |
 | `js/timeline.js` | Desktop timeline |
 | `js/edit-ops.js` | Trim, ripple, roll, slip, slide and sync repair, as pure functions (tests in `tests/`) |
+| `js/timeline-tools.js` | Trim mode, extend edit, marker list, camera angle view |
 | `js/touch.js`, `js/phone.js` | Phone timeline, toolbar, focused sheets, start screen |
 | `js/panels.js` | Library, inspector and dialogs |
 | `js/mods.js` | List of feature modules |
@@ -36,6 +37,7 @@ that key, and turn several `.row` sliders in one section into chips with one lar
 ## Data
 
 Project `{ v, app, id, name, media[], seqs[], active, cubes }`.
+Marker `{ id, f, name, d (length), color, note }`. Clip markers are `clip.marks[] { id, t (seconds in the source), name, color }`.
 Sequence `{ id, name, w, h, fps, tracks[], clips[], markers[], caps: { on, style, items[] }, master }`. Times are whole frames.
 Track `{ id, kind: video|audio, name, vol, pan, mute, solo, lock, hide, nosync (stays put when other tracks ripple) }`. Video tracks run bottom to top.
 Clip `{ id, tr, s, d, type: av|title|color|adjust|seq, m, in (seconds in the source), name, link, role, p, k, fx[], masks[], tin, tout, text, curves, hsl, lut, stab, hold, reverse, off }`.
