@@ -1359,15 +1359,19 @@ export const A = (window.latentVideo = {
         re: btn('redo-2', 'Redo', () => this.undo(1), { title: 'Redo (Ctrl+Shift+Z)' }),
       };
       t.append(
-        btn('house', 'All projects', () => this.home()),
-        btn('folder', 'Project files and versions', () => this.projects(), { class: 'only-d' }),
-        nm,
-        h('span', { class: 'ur only-d' }, this.tb.un, this.tb.re),
-        h('span', { id: 'save' }),
-        h('span', { class: 'sp' }),
-        btn('wand-sparkles', 'Assistant', () => this.panels.assistant(), { class: 'only-d', text: true }),
-        btn('keyboard', 'Shortcuts', () => this.keys(), { class: 'only-d' }),
-        btn('download', 'Export', () => this.exportDialog(), { class: 'go', text: true }),
+        ...[
+          btn('house', 'All projects', () => this.home()),
+          btn('folder', 'Project files and versions', () => this.projects(), { class: 'only-d' }),
+          nm,
+          h('span', { class: 'ur only-d' }, this.tb.un, this.tb.re),
+          h('span', { id: 'save' }),
+          h('span', { class: 'sp' }),
+          this.spaceBar?.(),
+          h('span', { class: 'sp' }),
+          btn('wand-sparkles', 'Assistant', () => this.panels.assistant(), { class: 'only-d', text: true }),
+          btn('keyboard', 'Shortcuts', () => this.keys(), { class: 'only-d' }),
+          btn('download', 'Export', () => this.exportDialog(), { class: 'go', text: true }),
+        ].filter(Boolean),
       );
       if (!embedded)
         t.insertBefore(
@@ -2495,11 +2499,11 @@ async function boot() {
   const sp = $('#hsplit');
   sp.onpointerdown = e => {
     sp.setPointerCapture(e.pointerId);
-    sp.onpointermove = m =>
-      document.documentElement.style.setProperty(
-        '--tlh',
-        clamp(innerHeight - m.clientY, 140, innerHeight - 260) + 'px',
-      );
+    sp.onpointermove = m => {
+      const px = clamp(innerHeight - m.clientY, 150, innerHeight - 280);
+      document.documentElement.style.setProperty('--tlh', px + 'px');
+      A.spaceHeight?.(px);
+    };
     sp.onpointerup = () => {
       sp.onpointermove = null;
     };
@@ -2518,7 +2522,23 @@ async function boot() {
   };
   await A.open(p);
   await A.home();
+  // Inside the shell's iframe the browser reports no safe area, so the top inset is measured in the
+  // shell and only used when nothing of the shell sits above the editor.
+  const inset = () => {
+    const f = embedded && window.frameElement;
+    if (!f) return;
+    const d = f.ownerDocument,
+      b = d.createElement('div');
+    b.style.cssText = 'position:fixed;top:0;visibility:hidden;height:env(safe-area-inset-top,0px)';
+    d.body.append(b);
+    const n = Math.max(0, b.offsetHeight - f.getBoundingClientRect().top);
+    b.remove();
+    document.documentElement.style.setProperty('--sat', n + 'px');
+  };
+  inset();
+  addEventListener('resize', inset);
   window.studioShown = () => {
+    inset();
     A.panels.sharedList();
     A.layout();
   };
