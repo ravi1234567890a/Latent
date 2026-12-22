@@ -325,7 +325,16 @@ export const TITLES = [
   ],
   [
     'Tumble',
-    { text: 'Hello there', size: 170, weight: 700, anim: 'tumbleIn', animOut: 'fade', unit: 'char', stagger: 0.09, animD: 0.9 },
+    {
+      text: 'Hello there',
+      size: 170,
+      weight: 700,
+      anim: 'tumbleIn',
+      animOut: 'fade',
+      unit: 'char',
+      stagger: 0.09,
+      animD: 0.9,
+    },
     0,
     0,
     'Letters',
@@ -350,7 +359,18 @@ export const TITLES = [
   ],
   [
     'Flip board',
-    { text: 'DEPARTURES', font: 'Oswald', size: 180, weight: 600, ls: 6, anim: 'flipInX', animOut: 'flipOutX', unit: 'char', stagger: 0.07, animD: 0.8 },
+    {
+      text: 'DEPARTURES',
+      font: 'Oswald',
+      size: 180,
+      weight: 600,
+      ls: 6,
+      anim: 'flipInX',
+      animOut: 'flipOutX',
+      unit: 'char',
+      stagger: 0.07,
+      animD: 0.8,
+    },
     0,
     0,
     'Letters',
@@ -380,14 +400,34 @@ export const TITLES = [
   ],
   [
     'Word zoom',
-    { text: 'ONE WORD AT A TIME', font: 'Archivo Black', size: 120, weight: 400, anim: 'zoomIn', animOut: 'zoomOut', unit: 'word', stagger: 0.16, animD: 0.5 },
+    {
+      text: 'ONE WORD AT A TIME',
+      font: 'Archivo Black',
+      size: 120,
+      weight: 400,
+      anim: 'zoomIn',
+      animOut: 'zoomOut',
+      unit: 'word',
+      stagger: 0.16,
+      animD: 0.5,
+    },
     0,
     0,
     'Words',
   ],
   [
     'Light speed',
-    { text: 'FAST FORWARD', font: 'Oswald', size: 180, weight: 700, anim: 'lightSpeedIn', animOut: 'lightSpeedOut', unit: 'word', stagger: 0.12, animD: 0.7 },
+    {
+      text: 'FAST FORWARD',
+      font: 'Oswald',
+      size: 180,
+      weight: 700,
+      anim: 'lightSpeedIn',
+      animOut: 'lightSpeedOut',
+      unit: 'word',
+      stagger: 0.12,
+      animD: 0.7,
+    },
     0,
     0,
     'Words',
@@ -414,14 +454,34 @@ export const TITLES = [
   ],
   [
     'Pulse',
-    { text: 'Pulse', size: 190, weight: 700, anim: 'bounceIn', animOut: 'bounceOut', unit: 'char', stagger: 0.1, animD: 0.75, loop: 'heartBeat' },
+    {
+      text: 'Pulse',
+      size: 190,
+      weight: 700,
+      anim: 'bounceIn',
+      animOut: 'bounceOut',
+      unit: 'char',
+      stagger: 0.1,
+      animD: 0.75,
+      loop: 'heartBeat',
+    },
     0,
     0,
     'Social',
   ],
   [
     'Look here',
-    { text: 'LOOK HERE', font: 'Permanent Marker', size: 170, weight: 400, color: '#ffd23c', anim: 'jackInTheBox', animOut: 'hinge', animD: 1, loop: 'tada' },
+    {
+      text: 'LOOK HERE',
+      font: 'Permanent Marker',
+      size: 170,
+      weight: 400,
+      color: '#ffd23c',
+      anim: 'jackInTheBox',
+      animOut: 'hinge',
+      animD: 1,
+      loop: 'tada',
+    },
     0,
     0,
     'Social',
@@ -449,7 +509,15 @@ export const TITLES = [
   ],
   [
     'Countdown',
-    { text: '{n}', font: 'Inter', size: 360, weight: 700, count: { from: 5, to: 1, step: 0.8 }, anim: 'none', animOut: 'fade' },
+    {
+      text: '{n}',
+      font: 'Inter',
+      size: 360,
+      weight: 700,
+      count: { from: 5, to: 1, step: 0.8 },
+      anim: 'none',
+      animOut: 'fade',
+    },
     0,
     0,
     'Social',
@@ -503,13 +571,30 @@ export const CAPS = {
   mode: 'word',
   y: 80,
   single: false,
+  lines: 2,
   upper: false,
   strokeW: 8,
   stroke: '#000000',
   bg: '',
   max: 28,
+  maxw: 0,
+  hl: '#ffd23c',
 };
-export const CAPSTYLES = [
+// What only some styles use. Choosing a style puts these back first, so nothing is left over from the one before.
+const PLAIN = {
+  before: '', // color of words not spoken yet
+  after: '', // color of words already spoken
+  glow: '', // glow around every word
+  glowOn: '', // glow around the spoken word
+  split: null, // two colors behind the letters, one on each side
+  wbg: '', // box behind every word
+  wbgOn: '', // box behind the spoken word
+  wline: '', // border around every word
+  pop: 0, // size a word grows from when it is spoken
+  enter: '', // how a caption comes in: fade, left, up
+  nopunct: false,
+};
+const STYLES = [
   [
     'Word highlight',
     { mode: 'word', hi: '#ffd23c', bg: '', font: 'Montserrat', weight: 800, strokeW: 8, upper: false, size: 64 },
@@ -534,7 +619,145 @@ export const CAPSTYLES = [
     'Classic subtitle',
     { mode: 'plain', font: 'Inter', weight: 500, strokeW: 0, bg: '#000000a8', upper: false, size: 46 },
   ],
+  // From here on: after the templates in pycaps (MIT), with fonts this editor has
+  [
+    'Hype',
+    {
+      mode: 'word',
+      color: '#dddddd',
+      after: '#ffffff',
+      hi: '#ffff00',
+      font: 'Permanent Marker',
+      weight: 400,
+      strokeW: 10,
+      size: 76,
+      pop: 0.8,
+      enter: 'fade',
+      max: 15,
+      nopunct: true,
+    },
+  ],
+  [
+    'Explosive',
+    {
+      mode: 'word',
+      color: '#ffdd00',
+      before: '#ccaa00',
+      hi: '#ffffff',
+      glow: '#ff6a00',
+      glowOn: '#ff0000',
+      font: 'Archivo Black',
+      weight: 400,
+      strokeW: 2,
+      size: 78,
+      pop: 0.5,
+      enter: 'left',
+      max: 25,
+    },
+  ],
+  [
+    'Vibrant',
+    {
+      mode: 'word',
+      color: '#ffffff',
+      before: '#ffffff73',
+      hi: '#ffffff',
+      split: ['#ff00ff', '#00ffff'],
+      font: 'Archivo Black',
+      weight: 400,
+      strokeW: 3,
+      size: 78,
+      pop: 0.9,
+      enter: 'fade',
+      max: 20,
+      nopunct: true,
+    },
+  ],
+  [
+    'Word focus',
+    {
+      mode: 'box',
+      hi: '#f76f00',
+      font: 'Archivo Black',
+      weight: 400,
+      strokeW: 7,
+      size: 72,
+      upper: true,
+      max: 20,
+      nopunct: true,
+    },
+  ],
+  [
+    'Line focus',
+    {
+      mode: 'line',
+      hi: '#0000ff',
+      font: 'Archivo Black',
+      weight: 400,
+      strokeW: 7,
+      size: 68,
+      upper: true,
+      max: 36,
+      nopunct: true,
+    },
+  ],
+  ['Fast', { mode: 'plain', font: 'Caveat', weight: 700, strokeW: 12, size: 110, max: 8, single: true }],
+  [
+    'Retro game',
+    {
+      mode: 'build',
+      color: '#ffffff',
+      hi: '#ffff88',
+      wbg: '#141450d9',
+      wline: '#ffffff',
+      font: 'Press Start 2P',
+      weight: 400,
+      strokeW: 0,
+      size: 40,
+      lines: 3,
+      enter: 'up',
+      max: 40,
+    },
+  ],
+  [
+    'Code',
+    {
+      mode: 'word',
+      color: '#d4d4d4',
+      before: '#808080',
+      hi: '#569cd6',
+      wbg: '#1e1e1e',
+      wbgOn: '#252526',
+      font: 'Space Mono',
+      weight: 700,
+      strokeW: 0,
+      size: 44,
+      enter: 'fade',
+      max: 40,
+    },
+  ],
+  [
+    'Minimal',
+    {
+      mode: 'word',
+      color: '#ffffffb3',
+      after: '#ffffffe6',
+      hi: '#ffffff',
+      wbg: '#00000099',
+      font: 'Inter',
+      weight: 500,
+      strokeW: 0,
+      size: 44,
+      enter: 'fade',
+      max: 40,
+    },
+  ],
+  ['Clean bold', { mode: 'plain', font: 'Archivo Black', weight: 400, strokeW: 5, size: 62, enter: 'fade', max: 32 }],
 ];
+export const CAPSTYLES = STYLES.map(([n, s]) => [
+  n,
+  { ...PLAIN, single: false, lines: 2, color: '#ffffff', hi: '#ffffff', stroke: '#000000', bg: '', upper: false, ...s },
+]);
 
 const rr = (x, X, Y, W, H, r) => {
   x.beginPath();
@@ -630,7 +853,16 @@ export function titleLayout(x, T, num) {
     for (const l of wrap(x, para, T.w))
       L.push({ t: l, s, w: x.measureText(l).width, f, ls, o, h: s * (o.lh || T.lh || 1.15) });
     if (T.rule && T.rule.after === pi)
-      L.push({ rule: T.rule, t: '', s, w: T.rule.w * T.size, f, ls, o, h: Math.max(T.rule.h * T.size * 4, T.size * 0.2) });
+      L.push({
+        rule: T.rule,
+        t: '',
+        s,
+        w: T.rule.w * T.size,
+        f,
+        ls,
+        o,
+        h: Math.max(T.rule.h * T.size * 4, T.size * 0.2),
+      });
   });
   const W = Math.max(1, ...L.map(l => l.w)),
     H = L.reduce((a, l) => a + l.h, 0);
@@ -934,6 +1166,64 @@ function paintTitle(x, c, lt, q, k, ox = 0) {
   x.globalAlpha = 1;
 }
 export const capAt = (q, t) => q.caps.items.find(i => t >= i.s && t < i.e);
+// The words of a caption with their times, as they will be drawn.
+const capWords = (S, i) => {
+  const w = i.words?.length
+    ? i.words
+    : i.text
+        .split(/\s+/)
+        .filter(Boolean)
+        .map((w, n, a) => ({
+          w,
+          s: i.s + ((i.e - i.s) * n) / a.length,
+          e: i.s + ((i.e - i.s) * (n + 1)) / a.length,
+        }));
+  return w.map(o => {
+    let t = S.upper ? o.w.toUpperCase() : o.w;
+    if (S.nopunct && !t.endsWith('...')) t = t.replace(/[.,;:]+$/, '');
+    return { ...o, w: t };
+  });
+};
+const ENTER = 0.18;
+const capStill = (S, i, t) => S.mode === 'plain' && (!S.enter || (t > i.s + ENTER && t < i.e - ENTER));
+// Puts words on lines. Never more lines than asked for: the text gets smaller instead. Lines come out about equally long.
+function capLines(x, list, setF, size, maxW, max) {
+  const lay = (s, W) => {
+    const gap = x.measureText(' ').width * 1.15,
+      lines = [[]];
+    let X = 0;
+    for (const o of list) {
+      const m = x.measureText(o.w).width;
+      if (lines.at(-1).length && X + m > W) {
+        lines.push([]);
+        X = 0;
+      }
+      lines.at(-1).push({ o, X, m });
+      X += m + gap;
+    }
+    return lines;
+  };
+  const wide = L => Math.max(...L.map(l => l.at(-1).X + l.at(-1).m));
+  let lines;
+  for (let n = 0; n < 40; n++) {
+    setF(size);
+    lines = lay(size, maxW);
+    if (lines.length <= max && wide(lines) <= maxW + 0.5) break;
+    size *= 0.95;
+  }
+  if (lines.length > 1) {
+    let lo = wide(lines) / 2,
+      hi = maxW;
+    for (let n = 0; n < 12; n++) {
+      const W = (lo + hi) / 2,
+        L = lay(size, W);
+      if (L.length <= lines.length && wide(L) <= W + 0.5) hi = W;
+      else lo = W;
+    }
+    lines = lay(size, hi);
+  }
+  return { lines, size, W: wide(lines) };
+}
 export function drawCaption(x, q, i, t, w, h) {
   const S = { ...CAPS, ...q.caps.style, ...i.style },
     k = w / q.w,
@@ -942,120 +1232,142 @@ export function drawCaption(x, q, i, t, w, h) {
     fs = S.size * (vert ? (q.w / 1080) * 1.15 : u);
   x.setTransform(k, 0, 0, k, 0, 0);
   x.clearRect(0, 0, q.w, q.h);
+  const ws = capWords(S, i);
+  if (!ws.length) return x.setTransform(1, 0, 0, 1, 0, 0);
+  x.save();
   x.lineJoin = 'round';
   x.textBaseline = 'middle';
   x.textAlign = 'left';
-  const up = s => (S.upper ? s.toUpperCase() : s),
-    ws = (
-      i.words?.length
-        ? i.words
-        : i.text
-            .split(/\s+/)
-            .map((w, n, a) => ({
-              w,
-              s: i.s + ((i.e - i.s) * n) / a.length,
-              e: i.s + ((i.e - i.s) * (n + 1)) / a.length,
-            }))
-    ).map(o => ({ ...o, w: up(o.w) }));
   let act = -1;
   ws.forEach((o, n) => {
     if (t >= o.s - 0.02) act = n;
   });
-  let size = fs;
-  const setF = () => {
-    x.font = `${S.weight} ${size}px "${S.font}", sans-serif`;
+  const setF = s => {
+    x.font = `${S.weight} ${s}px "${S.font}", sans-serif`;
     x.letterSpacing = '0px';
   };
-  setF();
-  const maxW = q.w * 0.86;
   let list = ws;
   if (S.mode === 'one') {
     list = [ws[Math.max(0, act)]];
     act = 0;
   }
-  const sp = () => x.measureText(' ').width * 1.15;
-  const lay = () => {
-    const s = sp(),
-      lines = [[]];
-    let X = 0;
-    for (const o of list) {
-      const m = x.measureText(o.w).width,
-        l = lines[lines.length - 1];
-      if (l.length && X + m > maxW && !S.single) {
-        lines.push([]);
-        X = 0;
-      }
-      lines[lines.length - 1].push({ o, X, m });
-      X += m + s;
-    }
-    return lines;
-  };
-  let lines = lay();
-  if (S.single || S.mode === 'one') {
-    const l = lines[0],
-      W = l[l.length - 1].X + l[l.length - 1].m;
-    if (W > maxW) {
-      size *= maxW / W;
-      setF();
-      lines = lay();
-    }
-  }
-  const lh = size * 1.28,
+  const { lines, size, W } = capLines(
+      x,
+      list,
+      setF,
+      fs,
+      q.w * (S.wbg ? 0.82 : 0.86),
+      S.single || S.mode === 'one' ? 1 : Math.max(1, S.lines || 2),
+    ),
+    lh = size * (S.wbg ? 1.5 : 1.28),
     H = lines.length * lh,
     y0 = clamp((q.h * S.y) / 100 - H / 2, 0, q.h - H);
-  let n = 0;
+  if (S.enter) {
+    const a = ez((t - i.s) / ENTER),
+      b = ez((i.e - t) / ENTER),
+      far = size * 1.4;
+    x.globalAlpha = Math.max(0, Math.min(a, b));
+    if (S.enter === 'left') x.translate((a - 1) * far + (1 - b) * far, 0);
+    if (S.enter === 'up') x.translate(0, (1 - a) * far * 0.7 + (1 - b) * far * 0.7);
+  }
   if (S.bg) {
-    const W = Math.max(...lines.map(l => l[l.length - 1].X + l[l.length - 1].m));
     x.fillStyle = S.bg;
     rr(x, q.w / 2 - W / 2 - size * 0.4, y0 - size * 0.15, W + size * 0.8, H + size * 0.3, size * 0.16);
     x.fill();
   }
-  lines.forEach((l, li) => {
-    const W = l[l.length - 1].X + l[l.length - 1].m,
-      X0 = q.w / 2 - W / 2,
-      Y = y0 + lh * (li + 0.5);
-    for (const { o, X, m } of l) {
-      const on = n === act,
-        past = n <= act;
-      let col = S.color,
-        sc = 1;
-      if (S.mode === 'build' && !past) {
-        n++;
-        continue;
+  // boxes go under every word, so a neighbor's letters are never covered
+  const each = f => {
+    let n = 0;
+    lines.forEach((l, li) => {
+      const lw = l.at(-1).X + l.at(-1).m,
+        X0 = q.w / 2 - lw / 2,
+        Y = y0 + lh * (li + 0.5),
+        first = n;
+      for (const [wi, { o, X, m }] of l.entries()) f({ o, m, n: n++, x: X0 + X + m / 2, y: Y, l, lw, wi, first });
+    });
+  };
+  const shown = n => S.mode !== 'build' || n <= act;
+  each(({ m, n, x: X, y: Y, l, lw, wi, first }) => {
+    const on = n === act;
+    if (S.mode === 'line' && !wi && act >= first && act < first + l.length) {
+      x.fillStyle = S.hi;
+      rr(x, q.w / 2 - lw / 2 - size * 0.25, Y - lh * 0.5, lw + size * 0.5, lh, size * 0.12);
+      x.fill();
+    }
+    if (S.wbg && shown(n)) {
+      // the boxes of a line join up, with round ends
+      const g = x.measureText(' ').width * 0.58,
+        r = size * 0.16,
+        L = wi ? 0 : r,
+        R = wi === l.length - 1 ? r : 0,
+        pl = wi ? g : size * 0.25,
+        pr = wi === l.length - 1 ? size * 0.25 : g;
+      x.fillStyle = (on && S.wbgOn) || S.wbg;
+      x.beginPath();
+      x.roundRect(X - m / 2 - pl, Y - lh * 0.46, m + pl + pr, lh * 0.92, S.wline ? 0 : [L, R, R, L]);
+      x.fill();
+      if (S.wline) {
+        x.lineWidth = size * 0.1;
+        x.strokeStyle = S.wline;
+        x.stroke();
       }
-      if (S.mode === 'word' && on) col = S.hi;
-      if (S.mode === 'one') {
-        col = S.hi;
-        sc = 0.82 + 0.18 * back((t - o.s) / 0.14);
-      }
-      if (S.mode === 'word' && on) sc = 1 + 0.07 * Math.sin(clamp((t - o.s) / 0.16, 0, 1) * Math.PI);
-      x.save();
-      x.translate(X0 + X + m / 2, Y);
-      x.scale(sc, sc);
-      if (S.mode === 'box' && on) {
-        x.fillStyle = S.hi;
-        rr(x, -m / 2 - size * 0.14, -size * 0.58, m + size * 0.28, size * 1.14, size * 0.16);
-        x.fill();
-      }
-      if (S.strokeW) {
-        x.lineWidth = ((S.strokeW * size) / 64) * 1.4;
-        x.strokeStyle = S.stroke;
-        x.strokeText(o.w, -m / 2, 0);
-      }
-      x.fillStyle = col;
-      x.fillText(o.w, -m / 2, 0);
-      if (S.mode === 'fill' && past) {
-        const f = on ? clamp((t - o.s) / Math.max(0.05, o.e - o.s), 0, 1) : 1;
-        x.beginPath();
-        x.rect(-m / 2, -size, m * f, size * 2);
-        x.clip();
-        x.fillStyle = S.hi;
-        x.fillText(o.w, -m / 2, 0);
-      }
-      x.restore();
-      n++;
+    }
+    if (S.mode === 'box' && on) {
+      x.fillStyle = S.hi;
+      rr(x, X - m / 2 - size * 0.14, Y - size * 0.58, m + size * 0.28, size * 1.14, size * 0.16);
+      x.fill();
     }
   });
+  each(({ o, m, n, x: X, y: Y }) => {
+    if (!shown(n)) return;
+    const on = n === act,
+      past = n <= act;
+    let col = past ? (on ? S.color : S.after || S.color) : S.before || S.color,
+      sc = 1;
+    if ((S.mode === 'word' || (S.mode === 'build' && S.wbg)) && on) col = S.hi;
+    if (S.mode === 'one') {
+      col = S.hi;
+      sc = 0.82 + 0.18 * back((t - o.s) / 0.14);
+    } else if (S.pop && on) sc = S.pop + (1 - S.pop) * back((t - o.s) / 0.18);
+    else if (S.mode === 'word' && on) sc = 1 + 0.07 * Math.sin(clamp((t - o.s) / 0.16, 0, 1) * Math.PI);
+    if (o.hl && !(S.mode === 'box' && on)) col = S.hl;
+    x.save();
+    x.translate(X, Y);
+    x.scale(sc, sc);
+    if (S.split) {
+      const d = size * 0.075;
+      x.fillStyle = S.split[0];
+      if (past) x.fillText(o.w, -m / 2 + d, d);
+      x.fillStyle = S.split[1];
+      if (past) x.fillText(o.w, -m / 2 - d, -d);
+    }
+    const glow = (on && S.glowOn) || S.glow;
+    if (glow) {
+      x.shadowColor = glow;
+      x.shadowBlur = size * (on ? 0.5 : 0.28) * k;
+      x.fillStyle = col;
+      x.fillText(o.w, -m / 2, 0);
+      x.fillText(o.w, -m / 2, 0);
+      x.shadowColor = 'transparent';
+    }
+    if (S.strokeW) {
+      x.lineWidth = ((S.strokeW * size) / 64) * 1.4;
+      x.strokeStyle = S.stroke;
+      x.strokeText(o.w, -m / 2, 0);
+    }
+    x.fillStyle = col;
+    x.fillText(o.w, -m / 2, 0);
+    if (S.mode === 'fill' && past) {
+      const f = on ? clamp((t - o.s) / Math.max(0.05, o.e - o.s), 0, 1) : 1;
+      x.beginPath();
+      x.rect(-m / 2, -size, m * f, size * 2);
+      x.clip();
+      x.fillStyle = S.hi;
+      x.fillText(o.w, -m / 2, 0);
+    }
+    x.restore();
+  });
+  x.restore();
   x.setTransform(1, 0, 0, 1, 0, 0);
 }
 export class TextLayer {
@@ -1102,9 +1414,19 @@ export class TextLayer {
   caption(q, t, w, h) {
     const i = capAt(q, t);
     if (!i) return null;
-    const m = { ...CAPS, ...q.caps.style, ...i.style }.mode;
-    return this.slot('cap', JSON.stringify([i, q.caps.style, q.w, q.h, w, m === 'plain' ? 0 : t.toFixed(3)]), w, h, x =>
-      drawCaption(x, q, i, t, w, h),
+    return this.slot(
+      'cap',
+      JSON.stringify([
+        i,
+        q.caps.style,
+        q.w,
+        q.h,
+        w,
+        capStill({ ...CAPS, ...q.caps.style, ...i.style }, i, t) ? 0 : t.toFixed(3),
+      ]),
+      w,
+      h,
+      x => drawCaption(x, q, i, t, w, h),
     );
   }
 }

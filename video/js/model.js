@@ -589,9 +589,10 @@ export function switchAngle(q, f, n) {
 }
 export function makeClips(p, q, m, at, o = {}) {
   // clips for a media item: a linked video + audio pair where it has both
+  // without a range of its own, a clip uses the in and out points marked on the media item
   const fps = q.fps,
-    i = o.in ?? 0,
-    dur = m.kind === 'image' ? (o.dur ?? 5) : (o.out ?? m.duration) - i,
+    i = o.in ?? (o.out == null ? m.mi : null) ?? 0,
+    dur = m.kind === 'image' ? (o.dur ?? 5) : (o.out ?? (o.in == null ? m.mo : null) ?? m.duration) - i,
     d = Math.max(1, Math.round(dur * fps)),
     link = uid(),
     out = [];

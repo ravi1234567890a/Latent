@@ -1,9 +1,10 @@
 // HDR merge, panorama and focus stacking.
-import { canvas, clamp, toBlob, lerp } from './util.js';
+import { canvas, clamp } from './util.js';
 import { defaults } from './params.js';
 import { encodeHdr } from './decode.js';
 import { decS } from './engine.js';
 import { mul3, inv3, vec3 } from './geometry.js';
+import { stitch } from './pano.js';
 let w,
   n = 0;
 const pend = new Map();
@@ -188,319 +189,33 @@ export async function mergeHDR(E, items, { deghost = true, align = true, onp } =
   return { blob: encodeHdr(oc, cw, ch), w: cw, h: ch, aligned: !!al, stops: +Math.log2(Math.max(...g) / Math.min(...g)).toFixed(1) };
 }
 
-const cyl = (c, f) => {
-  const W = c.width,
-    H = c.height,
-    t = canvas(W, H),
-    x = t.getContext('2d');
-  for (let u = 0; u < W; u++) {
-    const th = (u - W / 2) / f;
-    if (Math.abs(th) > 1.45) continue;
-    const sx = Math.tan(th) * f + W / 2;
-    if (sx < 0 || sx >= W - 1) continue;
-    const hh = H * Math.cos(th);
-    x.drawImage(c, sx, 0, 1, H, u, (H - hh) / 2, 1, hh);
+// load(i, long) gives photo i with its edits as { canvas, size }, where size is its full [width, height].
+export async function mergePano(n, load, { projection = 'auto', warp = 100, focal, onp, signal, side = 8192, area = 6e7 } = {}) {
+  const px = (c) => c.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, c.width, c.height),
+    small = [],
+    sizes = [];
+  for (let i = 0; i < n; i++) {
+    signal?.throwIfAborted();
+    const r = await load(i, 1000);
+    small.push(px(r.canvas));
+    sizes.push(r.size);
+    onp?.((0.15 * (i + 1)) / n);
   }
-  return t;
-};
-export async function mergePano(cvs, { projection = 'cylindrical', warp = 100, focal, onp, max = 20e6 } = {}) {
-  let im = cvs;
-  if (projection === 'cylindrical')
-    im = cvs.map((c) => cyl(c, focal ? focal * Math.max(c.width, c.height) : Math.max(c.width, c.height) * 1.05));
-  const sm = im.map((c) => smallOf(c, 900));
-  onp?.(0.1);
-  const pr = await cvRun('pairs', { images: sm.map((s) => s.im) });
-  onp?.(0.35);
-  if (!pr.length) throw new Error('These photos do not overlap enough to stitch.');
-  const N = im.length,
-    deg = Array(N).fill(0);
-  pr.forEach((p) => {
-    deg[p.i] += p.inl;
-    deg[p.j] += p.inl;
+  const r = await stitch({
+    small,
+    sizes,
+    focal,
+    warp: warp / 100,
+    shape: projection,
+    max: { side, area },
+    onp,
+    signal,
+    match: (images) => cvRun('pairs', { images }),
+    full: async (i, k) => px((await load(i, Math.ceil(Math.max(...sizes[i]) * k))).canvas),
   });
-  const adj = pr.sort((a, b) => b.inl - a.inl);
-  let root = 0,
-    bestE = 1e9;
-  for (let r = 0; r < N; r++) {
-    const d = Array(N).fill(99);
-    d[r] = 0;
-    for (let k = 0; k < N; k++)
-      for (const e of adj) {
-        d[e.j] = Math.min(d[e.j], d[e.i] + 1);
-        d[e.i] = Math.min(d[e.i], d[e.j] + 1);
-      }
-    const m = Math.max(...d.filter((x) => x < 99));
-    if (deg[r] && m < bestE) {
-      bestE = m;
-      root = r;
-    }
-  }
-  const Hs = Array(N).fill(null);
-  Hs[root] = [1, 0, 0, 0, 1, 0, 0, 0, 1];
-  let go = true;
-  while (go) {
-    go = false;
-    for (const e of adj) {
-      const H = scaleH(e.H, sm[0].k);
-      if (Hs[e.i] && !Hs[e.j]) {
-        Hs[e.j] = mul3(Hs[e.i], H);
-        go = true;
-        break;
-      }
-      if (Hs[e.j] && !Hs[e.i]) {
-        Hs[e.i] = mul3(Hs[e.j], inv3(H));
-        go = true;
-        break;
-      }
-    }
-  }
-  const used = Hs.map((h, i) => (h ? i : -1)).filter((i) => i >= 0);
-  if (used.length < 2) throw new Error('Only one photo could be placed. Try photos with more overlap.');
-  let x0 = 1e9,
-    y0 = 1e9,
-    x1 = -1e9,
-    y1 = -1e9;
-  for (const i of used)
-    for (const [a, b] of [
-      [0, 0],
-      [1, 0],
-      [0, 1],
-      [1, 1],
-      [0.5, 0],
-      [0.5, 1],
-    ]) {
-      const [x, y] = vec3(Hs[i], a * im[i].width, b * im[i].height);
-      x0 = Math.min(x0, x);
-      x1 = Math.max(x1, x);
-      y0 = Math.min(y0, y);
-      y1 = Math.max(y1, y);
-    }
-  const k = Math.min(1, Math.sqrt(max / ((x1 - x0) * (y1 - y0)))),
-    W = Math.round((x1 - x0) * k),
-    H = Math.round((y1 - y0) * k);
-  if (W * H > 9e7 || x1 - x0 > 12 * im[0].width) throw new Error('The photos could not be aligned reliably.');
-  const src = used.map((i) => {
-    const c = im[i],
-      x = c.getContext('2d', { willReadFrequently: true }),
-      d = x.getImageData(0, 0, c.width, c.height),
-      l = canvas(Math.max(8, c.width / 24), Math.max(8, c.height / 24)),
-      y = l.getContext('2d', { willReadFrequently: true });
-    y.imageSmoothingQuality = 'high';
-    y.drawImage(c, 0, 0, l.width, l.height);
-    return {
-      d: d.data,
-      w: c.width,
-      h: c.height,
-      l: y.getImageData(0, 0, l.width, l.height),
-      Hi: inv3(mul3([k, 0, -x0 * k, 0, k, -y0 * k, 0, 0, 1], Hs[i])),
-      g: [1, 1, 1],
-    };
-  });
-  // gain match on overlaps
-  const st = Math.max(4, (W / 260) | 0),
-    ov = src.map(() => src.map(() => [0, 0, 0, 0]));
-  const samp = (s, x, y) => {
-    const [u, v] = vec3(s.Hi, x, y);
-    if (u < 2 || v < 2 || u >= s.w - 3 || v >= s.h - 3) return null;
-    const q = ((v | 0) * s.w + (u | 0)) * 4;
-    return s.d[q + 3] > 250 ? q : null;
-  };
-  for (let y = 0; y < H; y += st)
-    for (let x = 0; x < W; x += st) {
-      const q = src.map((s) => samp(s, x, y));
-      for (let a = 0; a < q.length; a++)
-        if (q[a] != null)
-          for (let b = 0; b < q.length; b++)
-            if (b !== a && q[b] != null) {
-              for (let c = 0; c < 3; c++) ov[a][b][c] += src[a].d[q[a] + c];
-              ov[a][b][3]++;
-            }
-    }
-  const r0 = used.indexOf(root);
-  for (let it = 0; it < 30; it++)
-    for (let a = 0; a < src.length; a++) {
-      if (a === r0) continue;
-      for (let c = 0; c < 3; c++) {
-        let nu = 0,
-          de = 0;
-        for (let b = 0; b < src.length; b++)
-          if (ov[a][b][3] > 5) {
-            nu += ov[b][a][c] * src[b].g[c];
-            de += ov[a][b][c];
-          }
-        if (de) src[a].g[c] = clamp(nu / de, 0.5, 2);
-      }
-    }
-  const out = new ImageData(W, H),
-    o = out.data;
-  for (let y = 0; y < H; y++) {
-    for (let x = 0; x < W; x++) {
-      let tw = 0,
-        best = 0,
-        hb = null;
-      const lo = [0, 0, 0],
-        hi = [0, 0, 0];
-      for (const s of src) {
-        const [u, v, ww] = vec3(s.Hi, x, y);
-        if (ww <= 0 || u < 1 || v < 1 || u >= s.w - 2 || v >= s.h - 2) continue;
-        const a = u | 0,
-          b = v | 0,
-          q = (b * s.w + a) * 4;
-        if (s.d[q + 3] < 250 || s.d[q + s.w * 4 + 7] < 250) continue;
-        const wt = ((Math.min(u, s.w - u) / s.w) * Math.min(v, s.h - v)) / s.h + 1e-5,
-          lx = clamp((u / s.w) * s.l.width - 0.5, 0, s.l.width - 1.01),
-          ly = clamp((v / s.h) * s.l.height - 0.5, 0, s.l.height - 1.01),
-          A = lx | 0,
-          B = ly | 0,
-          fx = lx - A,
-          fy = ly - B,
-          Q = (B * s.l.width + A) * 4,
-          ld = s.l.data,
-          lw = s.l.width * 4;
-        const L = [0, 0, 0];
-        for (let c = 0; c < 3; c++) {
-          L[c] =
-            ((ld[Q + c] * (1 - fx) + ld[Q + 4 + c] * fx) * (1 - fy) + (ld[Q + lw + c] * (1 - fx) + ld[Q + lw + 4 + c] * fx) * fy) * s.g[c];
-          lo[c] += L[c] * wt;
-        }
-        tw += wt;
-        if (wt > best) {
-          best = wt;
-          const p = u - a,
-            r = v - b,
-            z = s.w * 4;
-          for (let c = 0; c < 3; c++)
-            hi[c] =
-              ((s.d[q + c] * (1 - p) + s.d[q + 4 + c] * p) * (1 - r) + (s.d[q + z + c] * (1 - p) + s.d[q + z + 4 + c] * p) * r) * s.g[c] -
-              L[c];
-        }
-      }
-      if (tw) {
-        const q = (y * W + x) * 4;
-        for (let c = 0; c < 3; c++) o[q + c] = lo[c] / tw + hi[c];
-        o[q + 3] = 255;
-      }
-    }
-    if (y % 64 === 0) {
-      onp?.(0.4 + (0.5 * y) / H);
-      await tick();
-    }
-  }
-  let c = canvas(W, H);
-  c.getContext('2d').putImageData(out, 0, 0);
-  c = warp > 0 ? boundaryWarp(c, warp / 100) : c;
-  c = trim(c);
-  return { canvas: c, used: used.length, total: N };
-}
-// Stretch each column, then each row, so an irregular stitched edge meets the frame.
-// Drops thin slivers at the sides, where stretching to the frame would smear.
-function dropSlivers(c) {
-  const W = c.width,
-    H = c.height,
-    d = c.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, W, H).data;
-  const span = (n, m, at) => {
-    const o = new Array(n).fill(0);
-    for (let i = 0; i < n; i++) for (let j = 0; j < m; j += 4) o[i] += at(i, j) ? 4 : 0;
-    return o;
-  };
-  const keep = (v) => {
-    const t = Math.max(...v) * 0.82;
-    let a = 0,
-      b = v.length;
-    while (a < b && v[a] < t) a++;
-    while (b > a && v[b - 1] < t) b--;
-    return [a, b];
-  };
-  const al = (x, y) => d[(y * W + x) * 4 + 3] > 200,
-    [l, r] = keep(span(W, H, al)),
-    [t, b] = keep(span(H, W, (y, x) => al(x, y)));
-  if (r - l < W * 0.4 || b - t < H * 0.4) return c;
-  const o = canvas(r - l, b - t);
-  o.getContext('2d').drawImage(c, -l, -t);
-  return o;
-}
-function boundaryWarp(c0, amt) {
-  let c = dropSlivers(c0);
-  for (const vert of [true, false]) {
-    const W = c.width,
-      H = c.height,
-      d = c.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, W, H).data,
-      n = vert ? W : H,
-      m = vert ? H : W,
-      al = (i, j) => d[((vert ? j : i) * W + (vert ? i : j)) * 4 + 3] > 200;
-    let a = [],
-      b = [];
-    for (let i = 0; i < n; i++) {
-      let s = 0,
-        e = m - 1;
-      while (s < m && !al(i, s)) s++;
-      while (e > s && !al(i, e)) e--;
-      a.push(s >= m ? null : s);
-      b.push(s >= m ? null : e + 1);
-    }
-    const fill = (v, def) => {
-      let last = v.find((x) => x != null) ?? def;
-      return v.map((x) => (x == null ? last : (last = x)));
-    };
-    a = fill(a, 0);
-    b = fill(b, m);
-    const r = Math.max(4, (n / 60) | 0),
-      mx = (v, f) =>
-        v.map((_, i) => {
-          let q = v[i];
-          for (let k = -r; k <= r; k++) q = f(q, v[clamp(i + k, 0, n - 1)]);
-          return q;
-        }),
-      sm = (v) =>
-        v.map((_, i) => {
-          let s = 0;
-          for (let k = -r; k <= r; k++) s += v[clamp(i + k, 0, n - 1)];
-          return s / (2 * r + 1);
-        });
-    a = sm(mx(a, Math.max));
-    b = sm(mx(b, Math.min));
-    const t = canvas(W, H),
-      x = t.getContext('2d');
-    for (let i = 0; i < n; i++) {
-      const s = lerp(0, a[i], amt),
-        e = lerp(m, b[i], amt),
-        h2 = e - s;
-      vert ? x.drawImage(c, i, s, 1, h2, i, 0, 1, H) : x.drawImage(c, s, i, h2, 1, 0, i, W, 1);
-    }
-    c = t;
-  }
-  return c;
-}
-function trim(c) {
-  const W = c.width,
-    H = c.height,
-    d = c.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, W, H).data;
-  let l = 0,
-    t = 0,
-    r = W,
-    b = H;
-  const bad = (x, y) => d[(y * W + x) * 4 + 3] < 250;
-  const cnt = (side) => {
-    let n = 0;
-    const S = 160;
-    for (let i = 0; i <= S; i++) {
-      const x = side < 2 ? clamp(Math.round(lerp(l, r - 1, i / S)), l, r - 1) : side === 2 ? l : r - 1,
-        y = side >= 2 ? clamp(Math.round(lerp(t, b - 1, i / S)), t, b - 1) : side ? b - 1 : t;
-      n += bad(x, y);
-    }
-    return n / S;
-  };
-  for (let i = 0; i < W + H; i++) {
-    const q = [0, 1, 2, 3].map(cnt),
-      m = Math.max(...q);
-    if (m === 0 || r - l < 40 || b - t < 40) break;
-    const k = q.indexOf(m),
-      st = Math.max(1, Math.round((k < 2 ? H : W) / 500));
-    k === 0 ? (t += st) : k === 1 ? (b -= st) : k === 2 ? (l += st) : (r -= st);
-  }
-  const o = canvas(r - l, b - t);
-  o.getContext('2d').drawImage(c, -l, -t);
-  return o;
+  const c = canvas(r.image.width, r.image.height);
+  c.getContext('2d').putImageData(r.image, 0, 0);
+  return { ...r, image: null, canvas: c };
 }
 
 export async function mergeFocus(cvs, { onp } = {}) {

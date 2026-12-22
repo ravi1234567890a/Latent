@@ -2,10 +2,6 @@
 import { h, btn, icon, ask, toast, check } from './ui.js';
 import { TITLE, TITLES, drawTitle, titleLayout, fontSet } from './text.js';
 
-document.head.append(
-  h('link', { rel: 'stylesheet', href: new URL('../css/text.css', import.meta.url).href }),
-);
-
 // ----- moving previews: only the ones on screen play, and they wait while the video plays
 const still = matchMedia('(prefers-reduced-motion: reduce)');
 const live = new Set();
@@ -181,7 +177,9 @@ export function mount(A, P) {
     const grid = h('div', { class: 'reels' });
     const fill = () => {
       const list =
-        group === 'Mine' ? own : [...TITLES.filter(t => group === 'All' || groupOf(t) === group), ...(group === 'All' ? own : [])];
+        group === 'Mine'
+          ? own
+          : [...TITLES.filter(t => group === 'All' || groupOf(t) === group), ...(group === 'All' ? own : [])];
       grid.replaceChildren(
         ...list.map(t => {
           const card = h(
@@ -245,7 +243,11 @@ export function mount(A, P) {
     );
     if (miss.size)
       b.append(
-        h('p', { class: 'note' }, `Missing fonts: ${[...miss].join(', ')}. Add the font files to bring those titles back.`),
+        h(
+          'p',
+          { class: 'note' },
+          `Missing fonts: ${[...miss].join(', ')}. Add the font files to bring those titles back.`,
+        ),
       );
   };
 }
