@@ -1,0 +1,67 @@
+/* Light and Curve sections */
+.csplit {
+  position: relative;
+  height: 44px;
+  margin: -6px 0 0;
+  touch-action: none;
+}
+.csplit::before {
+  content: '';
+  position: absolute;
+  inset: 21px 0 auto;
+  height: 2px;
+  background: linear-gradient(90deg, #111, #999);
+}
+.csplit button {
+  position: absolute;
+  top: 0;
+  width: 44px;
+  height: 44px;
+  margin-left: -22px;
+  padding: 0;
+  border: 0;
+  background: none;
+  touch-action: none;
+  cursor: ew-resize;
+}
+.csplit button::before {
+  content: '';
+  position: absolute;
+  left: 16px;
+  top: 14px;
+  border: 6px solid transparent;
+  border-top: 0;
+  border-bottom: 11px solid var(--ink);
+}
+.cio {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  color: var(--dim);
+  font-size: 13px;
+}
+.cio label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.cio label[hidden],
+.cio [hidden] {
+  display: none;
+}
+.cio .v {
+  width: 44px;
+  min-height: 32px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.cio .tb {
+  margin-left: auto;
+}
+@media (max-width: 899px) {
+  .csplit {
+    max-width: 300px;
+    margin: -6px auto 0;
+  }
+}

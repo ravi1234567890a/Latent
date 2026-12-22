@@ -32,13 +32,15 @@ import {
   pick,
   merge,
   changedGroups,
-  isLin,
   lin,
   mixRecipe,
 } from './params.js';
-import { autoTone, autoWB, matchLook, BUILTIN, ADAPTIVE, parsePreset, parseCube, toXMP, wheelHue } from './recipes.js';
-import { spline, paramCurve, hueDir } from './engine.js';
+import { autoWB, matchLook, BUILTIN, ADAPTIVE, parsePreset, parseCube, toXMP, wheelHue } from './recipes.js';
+import { hueDir } from './engine.js';
 import { stampPreset, isOldLight, updateLight } from './light-tone.js';
+import { autoLight, AUTO_KEYS } from './light-auto.js';
+import { curveEditor } from './light-curve.js';
+import { peekFor } from './light-peek.js';
 import { h, icon, btn, tbtn, toast, dialog, promptDlg, confirmDlg, menu, clamp, clone, uid, loadJSON, canvas, sleep, $ } from './util.js';
 import { lib, saveKV, emit, on } from './store.js';
 import { cvRun, solveUpright } from './merge.js';
@@ -123,15 +125,17 @@ export function slider(def, obj, opt = {}) {
     obj()[key] = v;
     show();
     opt.input?.(v);
+    opt.peek?.(fin);
     if (opt.live !== false) draw(!fin);
     if (fin) (opt.done || (() => changed(label, [KEY_SECTION[key]].filter(Boolean))))();
   };
   r.oninput = () => set(+r.value);
   r.onchange = () => set(+r.value, true);
-  r.ondblclick = () => set(d, true);
+  const again = (e) => (e.shiftKey && opt.auto ? opt.auto() : set(d, true));
+  r.ondblclick = again;
   row.firstChild.ondblclick = (e) => {
     e.preventDefault();
-    set(d, true);
+    again(e);
   };
   val.onfocus = () => val.select();
   val.onkeydown = (e) => {
@@ -206,6 +210,7 @@ const BODY = {
     !inMask() && oldLightNote(),
     row(
       tbtn('Auto', auto, '', 'wand'),
+      !inMask() && tbtn('Auto one', autoOneMenu, '', 'sliders-horizontal'),
       !inMask() &&
         tbtn(
           'Clipping',
@@ -217,7 +222,7 @@ const BODY = {
           'triangle-alert',
         ),
     ),
-    SECTIONS.light.sliders.map((s) => sl(s.key)),
+    SECTIONS.light.sliders.map((s) => sl(s.key, { auto: () => autoOne(s.key), peek: peekFor(s.key) })),
     !inMask() &&
       (D.s?.headroom > 1.05
         ? hint('This photo holds highlight detail beyond normal white. Export it as an HDR JPEG to show it on HDR screens.')
@@ -263,7 +268,7 @@ const BODY = {
     ],
     lookRow(),
   ],
-  curve: () => [curveUI(), sub('Regions'), SECTIONS.curve.sliders.map((s) => sl(s.key))],
+  curve: () => [curveUI(), sl('cSat'), sub('Regions'), ['pHi', 'pLi', 'pDa', 'pSh'].map((k) => sl(k))],
   mixer: mixerUI,
   grade: gradeUI,
   effects: () => {
@@ -423,6 +428,18 @@ const wbPresets = () => {
   f();
   return h('label.sel', h('span', 'White balance'), s);
 };
+function autoOne(k) {
+  if (inMask()) return toast('Auto works on the whole photo.');
+  Object.assign(P(), autoLight(D.s, P(), k));
+  draw();
+  sync();
+  changed('Auto ' + SLIDER[k].label.toLowerCase(), ['light']);
+}
+const autoOneMenu = (e) =>
+  menu(
+    e.currentTarget,
+    AUTO_KEYS.map((k) => ({ label: SLIDER[k].label, fn: () => autoOne(k) })),
+  );
 const oldLightNote = () =>
   isOldLight(D.rec.p) && [
     hint(
@@ -443,7 +460,7 @@ async function auto() {
     toast('Auto works on the whole photo.');
     return;
   }
-  Object.assign(p, autoTone(D.s));
+  Object.assign(p, autoLight(D.s, p));
   draw();
   sync();
   changed('Auto light', ['light', 'color']);
@@ -494,197 +511,7 @@ async function lookMenu() {
 export const looks = async () => (lib.looks ||= await loadJSON('data/luts.json'));
 
 // --- curve
-let chan = 'l';
-function curveUI() {
-  const N = 256,
-    cv = h('canvas.curve', { width: 560, height: 560, tabIndex: 0, 'aria-label': 'Tone curve' });
-  const COL = { l: '#eee', r: '#ff6a60', g: '#5ad47a', b: '#5c97ff', y: '#d6d6a0' };
-  let drag = -1;
-  const pts = () => P().curves[chan];
-  const paint = () => {
-    const x = cv.getContext('2d'),
-      S = 560;
-    x.clearRect(0, 0, S, S);
-    x.strokeStyle = '#ffffff1c';
-    x.lineWidth = 2;
-    for (let i = 1; i < 4; i++) {
-      x.beginPath();
-      x.moveTo((S * i) / 4, 0);
-      x.lineTo((S * i) / 4, S);
-      x.moveTo(0, (S * i) / 4);
-      x.lineTo(S, (S * i) / 4);
-      x.stroke();
-    }
-    if (D.stats) {
-      const b = new Float32Array(64),
-        o = { r: 0, g: 1, b: 2 }[chan];
-      for (let i = 0; i < D.stats.length; i += 4)
-        b[(o != null ? D.stats[i + o] : D.stats[i] * 0.3 + D.stats[i + 1] * 0.59 + D.stats[i + 2] * 0.11) >> 2]++;
-      const m = Math.max(...b.slice(1, 63)) || 1;
-      x.fillStyle = '#ffffff16';
-      b.forEach((v, i) => x.fillRect((i * S) / 64, S - Math.min(1, v / m) * S * 0.7, S / 64 + 1, S));
-    }
-    x.strokeStyle = '#ffffff30';
-    x.beginPath();
-    x.moveTo(0, S);
-    x.lineTo(S, 0);
-    x.stroke();
-    for (const c of chan === 'l' ? ['r', 'g', 'b', 'l'] : [chan]) {
-      if (c !== chan && isLin(P().curves[c])) continue;
-      const f = spline(P().curves[c]),
-        q = c === 'l' ? paramCurve(P()) : (v) => v;
-      x.strokeStyle = COL[c] + (c === chan ? '' : '88');
-      x.lineWidth = c === chan ? 4 : 2;
-      x.beginPath();
-      for (let i = 0; i <= N; i++) {
-        const v = clamp(f(q(i / N)));
-        i ? x.lineTo((i / N) * S, S - v * S) : x.moveTo(0, S - v * S);
-      }
-      x.stroke();
-    }
-    pts().forEach((p, i) => {
-      x.fillStyle = i === drag ? '#ff5a3c' : '#fff';
-      x.beginPath();
-      x.arc(p[0] * S, S - p[1] * S, 9, 0, 7);
-      x.fill();
-    });
-  };
-  const at = (e) => {
-    const r = cv.getBoundingClientRect();
-    return [clamp((e.clientX - r.left) / r.width), clamp(1 - (e.clientY - r.top) / r.height)];
-  };
-  cv.onpointerdown = (e) => {
-    e.preventDefault();
-    cv.setPointerCapture(e.pointerId);
-    const [x, y] = at(e),
-      c = pts();
-    let i = c.findIndex((q) => Math.hypot(q[0] - x, q[1] - y) < 0.07);
-    if (i < 0) {
-      const n = [x, spline(c)(x)];
-      if (Math.abs(n[1] - y) > 0.16) n[1] = y;
-      c.push(n);
-      c.sort((a, b) => a[0] - b[0]);
-      i = c.indexOf(n);
-    }
-    drag = i;
-    paint();
-  };
-  cv.onpointermove = (e) => {
-    if (drag < 0) return;
-    const [x, y] = at(e),
-      c = pts(),
-      n = c.length;
-    const r = cv.getBoundingClientRect(),
-      out = e.clientY < r.top - 40 || e.clientY > r.bottom + 40;
-    if (out && drag > 0 && drag < n - 1) {
-      c.splice(drag, 1);
-      drag = -1;
-    } else {
-      c[drag][1] = +y.toFixed(3);
-      c[drag][0] = +clamp(x, drag ? c[drag - 1][0] + 0.01 : 0, drag < n - 1 ? c[drag + 1][0] - 0.01 : 1).toFixed(3);
-    }
-    paint();
-    draw(true);
-  };
-  cv.onpointerup = () => {
-    if (drag < 0 && !pts()) return;
-    drag = -1;
-    paint();
-    draw();
-    changed('Curve', ['curve']);
-  };
-  cv.ondblclick = (e) => {
-    const [x, y] = at(e),
-      c = pts(),
-      i = c.findIndex((q) => Math.hypot(q[0] - x, q[1] - y) < 0.07);
-    if (i > 0 && i < c.length - 1) {
-      c.splice(i, 1);
-      paint();
-      draw();
-      changed('Curve', ['curve']);
-    }
-  };
-  binds.push(paint);
-  paint();
-  const SH = {
-    Linear: lin(),
-    'Soft contrast': [
-      [0, 0],
-      [0.25, 0.22],
-      [0.75, 0.79],
-      [1, 1],
-    ],
-    'Strong contrast': [
-      [0, 0],
-      [0.25, 0.17],
-      [0.75, 0.84],
-      [1, 1],
-    ],
-    'Lifted blacks': [
-      [0, 0.08],
-      [0.3, 0.28],
-      [1, 1],
-    ],
-    Fade: [
-      [0, 0.1],
-      [0.25, 0.25],
-      [0.75, 0.76],
-      [1, 0.94],
-    ],
-    Invert: [
-      [0, 1],
-      [1, 0],
-    ],
-  };
-  return [
-    chips(
-      [
-        ['l', 'All'],
-        ['r', 'Red'],
-        ['g', 'Green'],
-        ['b', 'Blue'],
-        ['y', 'Luma'],
-      ],
-      () => chan,
-      (v) => {
-        chan = v;
-        paint();
-      },
-      '.ch',
-    ),
-    cv,
-    row(
-      tbtn(
-        'Shape',
-        (e) =>
-          menu(
-            e.currentTarget,
-            Object.entries(SH).map(([k, v]) => ({
-              label: k,
-              fn: () => {
-                P().curves[chan] = clone(v);
-                paint();
-                draw();
-                changed('Curve', ['curve']);
-              },
-            })),
-          ),
-        '',
-        'chart-spline',
-      ),
-      !inMask() &&
-        tbtn(
-          'Drag on photo',
-          () => {
-            chan = 'l';
-            startPick({ type: 'curve' }, 'Drag up or down on the photo');
-          },
-          D.pick?.type === 'curve' ? '.pri' : '',
-          'move-vertical',
-        ),
-    ),
-  ];
-}
+const curveUI = () => curveEditor({ P, changed, chips, row, bind: (f) => binds.push(f) });
 // --- mixer + point colour
 let mxTab = 'hue',
   mxBand = 0;
@@ -2429,7 +2256,8 @@ function quickTool() {
           'wand-sparkles',
           async () => {
             const p = D.rec.p;
-            Object.assign(p, autoTone(D.s), autoWB(D.s));
+            Object.assign(p, autoWB(D.s));
+            Object.assign(p, autoLight(D.s, p));
             draw();
             changed('Auto everything', ['light', 'color']);
           },
