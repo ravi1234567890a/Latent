@@ -5,7 +5,7 @@ import { mapping, cropInside } from './geometry.js';
 import { h, $, clamp, canvas, toast, uid, icon, debounce } from './util.js';
 import { rgb2lab, decS } from './engine.js';
 import { wbFrom } from './recipes.js';
-import { emit, lib } from './store.js';
+import { emit, lib, on } from './store.js';
 
 export const D = {
   rec: null,
@@ -69,6 +69,7 @@ export function mountStage(el) {
   wrap.append(engine().cv, bcv, svg, splitBar, cur, busy, info);
   engine().cv.classList.add('main');
   new ResizeObserver(() => draw()).observe(wrap);
+  on((t, d) => t === 'denoised' && d === D.s && draw());
   gestures();
   engine().onlost = () => toast('The graphics chip was reset by the browser. Your edits are saved. Reload to continue.', 9000);
 }
@@ -233,6 +234,7 @@ function paint() {
       show: D.before ? 0 : D.clip ? 3 : D.proof ? 4 : mk ? [0, 1, 2, 5][D.showMask] : 0,
       maskId: D.mask?.id,
       ov: D.ov,
+      edges: !!D.edges,
     });
     emit('drawn', g);
   } catch (e) {

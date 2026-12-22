@@ -116,6 +116,7 @@ export const SECTIONS = {
       S('sharpR', 'Radius', 0.5, 3, 1, { step: 0.1 }),
       S('sharpD', 'Detail', 0, 100, 25),
       S('sharpM', 'Masking', 0, 100),
+      S('dn', 'AI denoise', 0, 100),
       S('nr', 'Luminance noise', 0, 100),
       S('nrD', 'Keep detail', 0, 100, 50),
       S('cnr', 'Color noise', 0, 100),
@@ -181,6 +182,7 @@ export const MASK_KEYS_SKIP = new Set([
   'grain',
   'grainSize',
   'grainRough',
+  'dn',
   'nr',
   'nrD',
   'cnr',
@@ -204,6 +206,7 @@ export const defaults = () => ({
   lens: null,
   lensOn: true,
   deepNR: false,
+  dv: 2, // version of the detail tools; photos edited before it was added keep 1 so they look the same
   orient: 0,
   flipH: false,
   flipV: false,
@@ -235,6 +238,9 @@ export const complete = (p) => {
   return {
     ...d,
     ...(p || {}),
+    dv:
+      p?.dv ??
+      (p && 'orient' in p && [p, ...(p.masks || []).map((m) => m.p)].some((q) => q.sharp || q.texture || q.moire || q.dehaze > 0) ? 1 : 2),
     curves: { ...d.curves, ...(p?.curves || {}) },
     crop: { ...d.crop, ...(p?.crop || {}) },
     off: { ...(p?.off || {}) },

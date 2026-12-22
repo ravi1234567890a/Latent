@@ -1,5 +1,6 @@
 // Rendering and file writing: JPEG, HDR JPEG, PNG, WebP, 16-bit TIFF, linear DNG, Radiance HDR and originals.
-import { engine, withPhoto, prepare, AI } from './core.js';
+import { upscale as enlarge } from './detail-enlarge.js';
+import { engine, withPhoto, prepare } from './core.js';
 import { effective, defaults } from './params.js';
 import { canvas, clamp, toBlob, loadScript, toast, fmtShutter } from './util.js';
 import { encodeHdr } from './decode.js';
@@ -489,7 +490,7 @@ export async function exportOne(rec, o, i = 0, onp, signal) {
   return withPhoto(rec, async (s) => {
     const E = engine(),
       p = effective(rec.p);
-    await prepare(s, rec.p);
+    await prepare(s, rec.p, null, true);
     let [w, h] = E.size(s, p);
     if (s.lin && s.tw < s.w && !(o.up > 1)) {
       const k = s.tw / s.w;
@@ -533,7 +534,7 @@ export async function exportOne(rec, o, i = 0, onp, signal) {
     }
     let c = await fullCanvas(s, p, W, H, sp, (v) => onp?.(v * (up > 1 ? 0.2 : 0.8)));
     if (up > 1) {
-      const u = await AI.upscale(c, up === 2 ? 2 : 4, (v) => onp?.(0.2 + v * 0.75), signal);
+      const u = await enlarge(c, up === 2 ? 2 : 4, (v) => onp?.(0.2 + v * 0.75), signal);
       if (up === 3) {
         const t = canvas(W * 3, H * 3),
           x = t.getContext('2d');

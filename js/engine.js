@@ -450,6 +450,10 @@ export class Engine {
     const gl = this.gl;
     gl.deleteTexture(s.t);
     gl.deleteTexture(s.guide);
+    if (s.dn) {
+      gl.deleteTexture(s.dn.t);
+      gl.deleteFramebuffer(s.dn.fb);
+    }
     for (const t of Object.values(s.bmpTex)) gl.deleteTexture(t);
     for (const [k, m] of this.maskCache)
       if (k.startsWith(id + ':')) {
@@ -461,6 +465,9 @@ export class Engine {
     this.sources.delete(id);
   }
   patchSource(s, x, y, cvs) {
+    const r = [x, y, cvs.width, cvs.height]; // the denoised copy has to redo this area
+    (s.patched ||= []).push(r);
+    (s.dirty ||= []).push(r);
     const gl = this.gl;
     gl.activeTexture(gl.TEXTURE15);
     gl.bindTexture(gl.TEXTURE_2D, s.t);
@@ -478,6 +485,8 @@ export class Engine {
     gl.generateMipmap(gl.TEXTURE_2D);
   }
   resetSource(s) {
+    if (s.patched?.length) s.dirty = [...(s.dirty || []), ...s.patched];
+    s.patched = [];
     const gl = this.gl;
     gl.activeTexture(gl.TEXTURE15);
     gl.bindTexture(gl.TEXTURE_2D, s.t);
@@ -539,6 +548,8 @@ export class Engine {
       dims: [s.w / d, s.h / d],
       lod: Math.max(0, lod - 0.2),
       linearSrc: s.lin,
+      dn: s.dn?.t || this.black,
+      dnA: s.dn && !s.dirty?.length ? (p?.dn || 0) / 100 : 0,
       px: [rect[2] / w, rect[3] / h],
       ca: [(lens?.ca?.[0] || 1) + (p?.caR || 0) * 0.00003, (lens?.ca?.[1] || 1) + (p?.caB || 0) * 0.00003],
       vg: lens?.vig || [0, 0, 0],
@@ -578,6 +589,8 @@ export class Engine {
       texa: p.texture / 100,
       cla: p.clarity / 100,
       deh: p.dehaze / 100,
+      dv: p.dv || 1,
+      edges: false,
       sharp: p.sharp / 100,
       sharpD: p.sharpD / 100,
       sharpM: p.sharpM / 100,
@@ -633,6 +646,48 @@ export class Engine {
     gl.bindTexture(gl.TEXTURE_2D, this.crv);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 1024, 2, gl.RGBA, gl.FLOAT, d);
   }
+  // Fast noise reduction in n rounds, fine to coarse. Takes T back.
+  wavelet(T, p, sc, n, keep) {
+    const { w, h } = T;
+    for (let i = 0; i < n; i++) {
+      const a = this.run(
+        'nr',
+        {
+          t: T.t,
+          px: [1 / w, 1 / h],
+          st: 2 ** i * Math.max(0.5, Math.min(1, sc * 1.2)),
+          kl: (((p.nr / 100) * 0.13 * (1.25 - p.nrD / 100)) / 2 ** (i * 0.5)) * Math.min(1, sc + 0.3),
+          kc: ((p.cnr / 100) * 0.22) / 2 ** (i * 0.3),
+        },
+        this.get(w, h),
+      );
+      if (T !== keep) this.put(T);
+      T = a;
+    }
+    return T;
+  }
+  moire(T, amt, sc, own) {
+    const { w, h } = T,
+      sg = Math.max(1, 9 * sc),
+      a = this.run('moire', { t: T.t, src: T.t, dir: [1 / w, 0], sg, amt, last: false }, this.get(w, h)),
+      b = this.run('moire', { t: a.t, src: T.t, dir: [0, 1 / h], sg, amt, last: true }, this.get(w, h));
+    this.put(a);
+    if (own) this.put(T);
+    return b;
+  }
+  // Noise and moiré removal inside one mask.
+  cleanMask(s, T, m, rect, sc) {
+    const q = m.p;
+    if (!(q.nr || q.cnr || q.moire)) return T;
+    const mt = this.maskTex(s, m);
+    if (!mt) return T;
+    let C = T;
+    if (q.nr || q.cnr) C = this.wavelet(C, q, sc, 4, T);
+    if (q.moire) C = this.moire(C, q.moire / 100, sc, C !== T);
+    const R = this.run('through', { a: T.t, b: C.t, mask: mt, rect, opac: m.opacity / 100 }, this.get(T.w, T.h));
+    this.put(C, T);
+    return R;
+  }
   // Develop a window of the source. Returns a pooled target.
   stage(s, p, rect, w, h, o = {}) {
     const px = [rect[2] / w, rect[3] / h],
@@ -648,25 +703,15 @@ export class Engine {
       this.put(T);
       T = a;
     } else if (p.nr || p.cnr) {
-      const n = o.fast ? 2 : 4;
-      for (let i = 0; i < n; i++) {
-        const a = this.run(
-          'nr',
-          {
-            t: T.t,
-            px: dpx,
-            st: 2 ** i * Math.max(0.5, Math.min(1, sc * 1.2)),
-            kl: (((p.nr / 100) * 0.13 * (1.25 - p.nrD / 100)) / 2 ** (i * 0.5)) * Math.min(1, sc + 0.3),
-            kc: ((p.cnr / 100) * 0.22) / 2 ** (i * 0.3),
-          },
-          this.get(w, h),
-        );
-        this.put(T);
-        T = a;
-      }
+      T = this.wavelet(T, p, sc, o.fast ? 2 : 4);
     }
-    const need = (q) => q.texture || q.clarity || q.sharp || q.moire,
-      masks = (p.masks || []).filter((m) => m.on !== false && m.opacity > 0);
+    const masks = (p.masks || []).filter((m) => m.on !== false && m.opacity > 0),
+      v2 = p.dv > 1,
+      need = (q) => q.texture || q.clarity || q.sharp || (q.moire && !v2) || o.edges;
+    if (v2) {
+      if (p.moire) T = this.moire(T, p.moire / 100, sc, true);
+      for (const m of masks) T = this.cleanMask(s, T, m, rect, sc);
+    }
     let B = null;
     if (need(p) || masks.some((m) => need(m.p))) {
       const sg = [Math.max(0.45, p.sharpR * sc), Math.max(0.8, Math.max(s.w, s.h) * 0.0016 * sc)];
@@ -678,6 +723,8 @@ export class Engine {
       'color',
       {
         ...this.colorU(p, s, false, 0),
+        dsc: sc,
+        edges: !!o.edges,
         t: T.t,
         orig: T.t,
         bl: B?.t || this.black,
@@ -690,13 +737,14 @@ export class Engine {
       },
       this.get(w, h),
     );
-    for (const m of masks) {
+    for (const m of o.edges ? [] : masks) {
       const mt = this.maskTex(s, m);
       if (!mt) continue;
       const D = this.run(
         'color',
         {
-          ...this.colorU({ ...m.p, sharpD: p.sharpD, sharpM: p.sharpM }, s, true, p.exposure),
+          ...this.colorU({ ...m.p, sharpD: p.sharpD, sharpM: p.sharpM, dv: p.dv }, s, true, p.exposure),
+          dsc: sc,
           t: C.t,
           orig: T.t,
           bl: B?.t || this.black,
@@ -825,8 +873,21 @@ export class Engine {
   render(
     s,
     p,
-    { view = [0, 0, 1, 1], W, H, show = 0, maskId = null, ov = [1, 0.2, 0.15], out = 0, target = null, fast = false, noGeo = false } = {},
+    {
+      view = [0, 0, 1, 1],
+      W,
+      H,
+      show = 0,
+      maskId = null,
+      ov = [1, 0.2, 0.15],
+      out = 0,
+      target = null,
+      fast = false,
+      noGeo = false,
+      edges = false,
+    } = {},
   ) {
+    if (edges) p = { ...p, look: null, grain: 0, vig: 0, bloom: 0, halation: 0, diffusion: 0, lbAmount: 0 }; // the sharpening mask on its own
     if (this.lost) throw new Error('The graphics context was lost. Reload to continue.');
     const m = mapping(p, s.w, s.h, s.lens);
     let x0 = 9,
@@ -866,7 +927,7 @@ export class Engine {
     tw = Math.max(2, tw);
     th = Math.max(2, th);
     const rect = [x0, y0, x1 - x0, y1 - y0],
-      T = this.stage(s, p, rect, tw, th, { fast });
+      T = this.stage(s, p, rect, tw, th, { fast, edges });
     let ga = null,
       gb = null;
     if (p.bloom || p.halation || p.diffusion) {
