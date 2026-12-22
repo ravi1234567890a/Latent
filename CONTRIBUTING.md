@@ -47,6 +47,7 @@ Styles for a feature go in their own file, `css/<area>.css`, linked from `index.
 - **Nothing generated.** Photos, looks, icons, sounds and models come from the web, with a licence that allows it. Add the source to `CREDITS.md` and to `data/credits.json`.
 - **Free and local.** Everything works without a key or an account. Paid AI is optional, through the user's own key.
 - **Phone first.** Check every change at 390 px wide as well as on desktop. Touch targets are at least 44 px.
+- **Safari.** Do not use `ctx.filter` on a 2D canvas, because Safari on iPhone ignores it. The uses still in the code are being replaced.
 - **Hosted page limits.** The app also runs as a hosted page that blocks `alert`, `confirm`, `prompt`, `window.open`, `<a download>` and requests to other sites. Use `confirmDlg`, `promptDlg` and `toast` from `util.js`, and `save` from `export.js`. Raw camera files and `.onnx` files are not served there, so they ship as base64 JSON.
 - **No secrets or personal photos.** This repository is public.
 - **Do not reformat files.** The code is formatted with Prettier, using `.prettierrc`. Format only what you changed.
