@@ -1,0 +1,264 @@
+{
+ "video": [
+  {
+   "id": "s-big-buck-bunny",
+   "name": "Big Buck Bunny",
+   "kind": "video",
+   "src": {
+    "path": "media/big-buck-bunny.mp4"
+   },
+   "poster": "media/big-buck-bunny.jpg",
+   "width": 1920,
+   "height": 1080,
+   "duration": 25.8,
+   "fps": 30.0,
+   "hasAudio": true,
+   "role": "sfx",
+   "credit": "(c) 2008 Blender Foundation, www.bigbuckbunny.org",
+   "lic": "CC BY 3.0",
+   "url": "https://peach.blender.org"
+  },
+  {
+   "id": "s-warehouse",
+   "name": "Warehouse",
+   "kind": "video",
+   "src": {
+    "path": "media/warehouse.mp4"
+   },
+   "poster": "media/warehouse.jpg",
+   "width": 1280,
+   "height": 720,
+   "duration": 16.032683,
+   "fps": 59.94,
+   "hasAudio": false,
+   "role": "ambience",
+   "credit": "Intel IoT DevKit sample videos",
+   "lic": "CC BY 4.0",
+   "url": "https://github.com/intel-iot-devkit/sample-videos"
+  },
+  {
+   "id": "s-classroom",
+   "name": "Classroom",
+   "kind": "video",
+   "src": {
+    "path": "media/classroom.mp4"
+   },
+   "poster": "media/classroom.jpg",
+   "width": 1280,
+   "height": 720,
+   "duration": 20.0,
+   "fps": 30.0,
+   "hasAudio": false,
+   "role": "ambience",
+   "credit": "Intel IoT DevKit sample videos",
+   "lic": "CC BY 4.0",
+   "url": "https://github.com/intel-iot-devkit/sample-videos"
+  },
+  {
+   "id": "s-flower",
+   "name": "Flower opening",
+   "kind": "video",
+   "src": {
+    "path": "media/flower.mp4"
+   },
+   "poster": "media/flower.jpg",
+   "width": 960,
+   "height": 540,
+   "duration": 5.005,
+   "fps": 29.97,
+   "hasAudio": false,
+   "role": "ambience",
+   "credit": "MDN shared assets",
+   "lic": "CC0",
+   "url": "https://github.com/mdn/shared-assets"
+  },
+  {
+   "id": "s-tears-of-steel",
+   "name": "Tears of Steel",
+   "kind": "video",
+   "src": {
+    "path": "media/tears-of-steel.mp4"
+   },
+   "poster": "media/tears-of-steel.jpg",
+   "width": 800,
+   "height": 332,
+   "duration": 40.0,
+   "fps": 24.0,
+   "hasAudio": true,
+   "role": "sfx",
+   "credit": "(CC) Blender Foundation, mango.blender.org",
+   "lic": "CC BY 3.0",
+   "url": "https://mango.blender.org"
+  },
+  {
+   "id": "s-sintel",
+   "name": "Sintel",
+   "kind": "video",
+   "src": {
+    "path": "media/sintel.mp4"
+   },
+   "poster": "media/sintel.jpg",
+   "width": 720,
+   "height": 306,
+   "duration": 40.0,
+   "fps": 24.0,
+   "hasAudio": true,
+   "role": "sfx",
+   "credit": "(CC) Blender Foundation, durian.blender.org",
+   "lic": "CC BY 3.0",
+   "url": "https://durian.blender.org"
+  },
+  {
+   "id": "s-store-aisle",
+   "name": "Store aisle",
+   "kind": "video",
+   "src": {
+    "path": "media/store-aisle.mp4"
+   },
+   "poster": "media/store-aisle.jpg",
+   "width": 720,
+   "height": 404,
+   "duration": 20.02,
+   "fps": 59.94,
+   "hasAudio": false,
+   "role": "ambience",
+   "credit": "Intel IoT DevKit sample videos",
+   "lic": "CC BY 4.0",
+   "url": "https://github.com/intel-iot-devkit/sample-videos"
+  },
+  {
+   "id": "s-car-park",
+   "name": "Car park",
+   "kind": "video",
+   "src": {
+    "path": "media/car-park.mp4"
+   },
+   "poster": "media/car-park.jpg",
+   "width": 768,
+   "height": 432,
+   "duration": 18.0,
+   "fps": 12.5,
+   "hasAudio": false,
+   "role": "ambience",
+   "credit": "Intel IoT DevKit sample videos",
+   "lic": "CC BY 4.0",
+   "url": "https://github.com/intel-iot-devkit/sample-videos"
+  },
+  {
+   "id": "s-his-girl-friday",
+   "name": "His Girl Friday (1940)",
+   "kind": "video",
+   "src": {
+    "path": "media/his-girl-friday.mp4"
+   },
+   "poster": "media/his-girl-friday.jpg",
+   "width": 640,
+   "height": 480,
+   "duration": 6.166667,
+   "fps": 30.0,
+   "hasAudio": true,
+   "role": "dialogue",
+   "credit": "Public domain film, via MDN shared assets",
+   "lic": "Public domain",
+   "url": "https://github.com/mdn/shared-assets"
+  }
+ ],
+ "music": [
+  {
+   "id": "m-ramen",
+   "name": "Ramen",
+   "kind": "audio",
+   "src": {
+    "path": "music/ramen.mp3"
+   },
+   "duration": 112.927347,
+   "hasAudio": true,
+   "role": "music",
+   "genre": "Lo-fi",
+   "bpm": 85,
+   "credit": "HoliznaCC0",
+   "lic": "CC0",
+   "url": "https://opengameart.org/users/holizna"
+  },
+  {
+   "id": "m-happy-dance",
+   "name": "Happy Dance",
+   "kind": "audio",
+   "src": {
+    "path": "music/happy-dance.mp3"
+   },
+   "duration": 156.003265,
+   "hasAudio": true,
+   "role": "music",
+   "genre": "Upbeat",
+   "bpm": 120,
+   "credit": "HoliznaCC0",
+   "lic": "CC0",
+   "url": "https://opengameart.org/users/holizna"
+  },
+  {
+   "id": "m-cave-1",
+   "name": "Cave 1",
+   "kind": "audio",
+   "src": {
+    "path": "music/cave-1.mp3"
+   },
+   "duration": 121.913469,
+   "hasAudio": true,
+   "role": "music",
+   "genre": "Ambient",
+   "bpm": 71,
+   "credit": "HoliznaCC0",
+   "lic": "CC0",
+   "url": "https://opengameart.org/users/holizna"
+  },
+  {
+   "id": "m-50-over-the-speed-limit",
+   "name": "50 Over the Speed Limit",
+   "kind": "audio",
+   "src": {
+    "path": "music/50-over-the-speed-limit.mp3"
+   },
+   "duration": 130.298776,
+   "hasAudio": true,
+   "role": "music",
+   "genre": "Synthwave",
+   "bpm": 93,
+   "credit": "HoliznaCC0",
+   "lic": "CC0",
+   "url": "https://opengameart.org/users/holizna"
+  },
+  {
+   "id": "m-day-jobs",
+   "name": "Day Jobs",
+   "kind": "audio",
+   "src": {
+    "path": "music/day-jobs.mp3"
+   },
+   "duration": 138.579592,
+   "hasAudio": true,
+   "role": "music",
+   "genre": "Chill",
+   "bpm": 84,
+   "credit": "HoliznaCC0",
+   "lic": "CC0",
+   "url": "https://opengameart.org/users/holizna"
+  },
+  {
+   "id": "m-business-moves-11",
+   "name": "Happy Beats Business Moves Vol. 11",
+   "kind": "audio",
+   "src": {
+    "path": "music/business-moves-11.mp3"
+   },
+   "duration": 87.640816,
+   "hasAudio": true,
+   "role": "music",
+   "genre": "Corporate",
+   "bpm": 114,
+   "credit": "Sascha Ende, ende.app",
+   "lic": "CC BY 4.0",
+   "url": "https://ende.app"
+  }
+ ]
+}

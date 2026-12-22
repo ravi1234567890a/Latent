@@ -1,4 +1,5 @@
 // GLSL for the editing engine. Working space: scene-linear sRGB primaries, half float.
+import { LIGHT_GLSL } from './light-tone.js';
 export const VS = `#version 300 es
 in vec2 p; out vec2 uv; void main(){ uv=p*.5+.5; gl_Position=vec4(p,0.,1.); }`;
 const H = `#version 300 es
@@ -74,11 +75,14 @@ export const FS = {
   uniform sampler2D t,orig,bl,guide,crv,mask; uniform vec4 rect; uniform bool useMask; uniform float opac; uniform int blend;
   uniform mat3 wb; uniform float ev,evBase,W; uniform float contrast,hi,sh,wh,bk,vib,satu,texa,cla,deh,sharp,sharpD,sharpM; uniform vec3 air;
   uniform float hue[8],sa[8],lu[8],bw[8]; uniform bool mono,mixOn,curveOn; uniform float hd[8];
-  uniform vec4 gS,gM,gH,gG; uniform float gBlend,gBal; uniform int nP; uniform vec4 pc[8],pa[8]; uniform vec4 tint; uniform float moire,shTint; uniform int dv; uniform float dsc; uniform bool edges;
+  uniform vec4 gS,gM,gH,gG; uniform float gBlend,gBal; uniform int nP; uniform vec4 pc[8],pa[8]; uniform vec4 tint; uniform float moire,shTint; uniform int dv; uniform float dsc; uniform bool edges; uniform int lightV; uniform float cSat;
+  uniform vec4 pr[8]; uniform int viz; // pr: per point range for hue, chroma, lightness. viz: 0 off, 1-8 point, 11-13 grading zone, 21-28 mixer band
+  ${LIGHT_GLSL}
   float cv(float x,int k){ float u=(clamp(x,0.,1.)*1023.+.5)/1024.; vec4 a=texture(crv,vec2(u,.25)); return k==0?a.r:k==1?a.g:k==2?a.b:k==3?a.a:texture(crv,vec2(u,.75)).r; }
   float hdist(float a,float b){ float d=abs(a-b); return min(d,360.-d); }
+  float band(int i,float h){ float a=hd[i], n=hd[(i+1)%8], p=hd[(i+7)%8]; float r=mod(n-a+360.,360.), l=mod(a-p+360.,360.); float q=mod(h-a+540.,360.)-180.; return q>=0.?1.-smoothstep(0.,1.,q/r):1.-smoothstep(0.,1.,-q/l); }
   void main(){
-   vec4 s=texture(t,uv); vec3 c0=s.rgb,c=c0; vec2 su=rect.xy+uv*rect.zw; float mk=1.; if(useMask){ mk=texture(mask,su).r*opac; if(mk<.002){o=s;return;} }
+   vec4 s=texture(t,uv); vec3 c0=s.rgb,c=c0; vec2 su=rect.xy+uv*rect.zw; float mk=1.,vz=0.; if(useMask){ mk=texture(mask,su).r*opac; if(mk<.002&&viz==0){o=s;return;} }
    vec4 og=texture(orig,uv); vec4 g=texture(guide,su); vec2 b=texture(bl,uv).rg;
    float yo=max(dot(og.rgb,LW),1e-5), lo=log2(yo+1e-4);
    c=wb*c; c=max(c,0.); 
@@ -90,8 +94,9 @@ export const FS = {
    // Tone: large-scale light moves, fine detail stays.
    float lb=g.x*lo+g.y+evBase+ev; float x=enc1(exp2(lb));
    float dl=0.; 
+   if(lightV>1) dl+=lightGain(x,enc1(W)); else {
    dl+=hi*(hi<0.?1.25:.8)*smoothstep(.38,.95,x)*(hi<0.?1.+.8*sat(x-1.):1.);
-   dl+=sh*(sh>0.?1.7:1.3)*(1.-smoothstep(.02,.55,x))*mix(.45,1.,smoothstep(0.,.12,x));
+   dl+=sh*(sh>0.?1.7:1.3)*(1.-smoothstep(.02,.55,x))*mix(.45,1.,smoothstep(0.,.12,x)); }
    float mid=smoothstep(0.,.18,x)*(1.-smoothstep(.82,1.05,x)*.8);
    dl+=cla*.85*clamp(lo-(g.z*lo+g.w),-1.6,1.6)*mid;
    float yb=enc1(yo); 
@@ -105,28 +110,32 @@ export const FS = {
     float y=clamp(yb+sharp*d*e*clamp(dsc*1.4,0.,1.),max(mn-room*sharp,0.),mx+room*sharp); dl+=log2((dec(vec3(y)).x+.0015)/(dec(vec3(yb)).x+.0015)); }
    if(dv<2&&sharp>0.){ float d=yb-b.r; float e=smoothstep(sharpM*.10,sharpM*.10+.05,abs(yb-b.g)*2.+abs(d)*2.); float th=mix(.012,0.,sharpD); d=sign(d)*max(abs(d)-th,0.); float lim=mix(.05,.16,sharpD); d=clamp(d,-lim,lim); dl+=sharp*d*2.4*mix(1.,e,step(.001,sharpM))/max(yb+.12,.22); }
    c*=exp2(dl);
-   // Shoulder: anything pushed past white rolls off instead of clipping.
-   if(W>1.001){ float m=max(max(c.r,c.g),c.b); float k=.62; float v=enc1(m); float We=enc1(W); if(v>k){ float r=((We-k)/(1.-k)-1.)/(We-k); float v2=k+(v-k)/(1.+(v-k)*r); float sc=dec(vec3(v2)).x/m; vec3 q=c*sc; float over=smoothstep(1.,We*1.1,v); c=mix(q,vec3(dec(vec3(v2)).x),over*.55); } }
+   // Shoulder: anything pushed past white rolls off instead of clipping. White follows the local light moves, so lifting shadows never dims it.
+   float Wl=lightV>1?max(W*exp2(dl),1.):W;
+   if(Wl>1.001){ float m=max(max(c.r,c.g),c.b); float k=.62; float v=enc1(m); float We=enc1(Wl); if(v>k){ float r=((We-k)/(1.-k)-1.)/(We-k); float v2=k+(v-k)/(1.+(v-k)*r); float sc=dec(vec3(v2)).x/m; vec3 q=c*sc; float over=smoothstep(1.,We*1.1,v); c=mix(q,vec3(dec(vec3(v2)).x),over*.55); } }
    vec3 v=enc(c);
+   if(lightV>1){ if(wh!=0.||bk!=0.) v=lightEnds(v); if(contrast!=0.) v=lightContrast(v); } else {
    if(wh!=0.||bk!=0.){ float y=dot(v,LW); float y2=y+wh*.22*pow(sat(y),2.2)+bk*.16*pow(sat(1.-y),3.2); v*=max(y2,0.)/max(y,1e-4); if(bk>0.) v+=bk*.05*pow(sat(1.-y),6.); }
    if(contrast!=0.){ float y=dot(v,LW); float k=contrast>0.?1.+contrast*1.15:1.+contrast*.75; vec3 z=clamp(v,0.,1.); 
-     vec3 cc=contrast>0.?mix(z,mix(.5*pow(2.*z,vec3(k)),1.-.5*pow(2.-2.*z,vec3(k)),step(.5,z)),.62):.45+(z-.45)*k; cc+=v-z; float yy=dot(cc,LW); v=mix(v*yy/max(y,1e-4),cc,.7); }
-   if(curveOn){ vec3 z=clamp(v,0.,1.),ex=v-z; z=vec3(cv(z.r,3),cv(z.g,3),cv(z.b,3)); z=vec3(cv(z.r,0),cv(z.g,1),cv(z.b,2)); float y=dot(z,LW); z*=cv(y,4)/max(y,1e-4); v=z+ex; }
+     vec3 cc=contrast>0.?mix(z,mix(.5*pow(2.*z,vec3(k)),1.-.5*pow(2.-2.*z,vec3(k)),step(.5,z)),.62):.45+(z-.45)*k; cc+=v-z; float yy=dot(cc,LW); v=mix(v*yy/max(y,1e-4),cc,.7); } }
+   if(curveOn){ vec3 z=clamp(v,0.,1.),ex=v-z; vec3 z0=z; z=vec3(cv(z.r,3),cv(z.g,3),cv(z.b,3)); if(cSat<1.) z=mix(clamp(setY(z0,dot(z0,LW),dot(z,LW)),0.,1.),z,cSat); z=vec3(cv(z.r,0),cv(z.g,1),cv(z.b,2)); float y=dot(z,LW); z*=cv(y,4)/max(y,1e-4); v=z+ex; }
    if(shTint!=0.) v.g-=shTint*.06*pow(sat(1.-dot(v,LW)),3.);
    c=dec(v);
-   vec3 L=toLab(c); float C=length(L.yz); float hdeg=degrees(atan(L.z,L.y)); if(hdeg<0.)hdeg+=360.;
-   if(mixOn||mono){ float dh=0.,ds=0.,dv=0.,db=0.,wt=0.; for(int i=0;i<8;i++){ float a=hd[i], n=hd[(i+1)%8], p=hd[(i+7)%8]; float r=mod(n-a+360.,360.), l=mod(a-p+360.,360.); float q=mod(hdeg-a+540.,360.)-180.; float w=q>=0.?1.-smoothstep(0.,1.,q/r):1.-smoothstep(0.,1.,-q/l); if(w>0.){dh+=hue[i]*w;ds+=sa[i]*w;dv+=lu[i]*w;db+=bw[i]*w;wt+=w;} } wt=max(wt,1e-4); dh/=wt;ds/=wt;dv/=wt;db/=wt; float cw=smoothstep(.008,.07,C);
+   vec3 L=toLab(c); float C=length(L.yz); float hdeg=degrees(atan(L.z,L.y)); if(hdeg<0.)hdeg+=360.; vec3 Lc=L; if(viz>20) vz=band(viz-21,hdeg)*smoothstep(.01,.07,C);
+   if(mixOn||mono){ float dh=0.,ds=0.,dv=0.,db=0.,wt=0.; for(int i=0;i<8;i++){ float w=band(i,hdeg); if(w>0.){dh+=hue[i]*w;ds+=sa[i]*w;dv+=lu[i]*w;db+=bw[i]*w;wt+=w;} } wt=max(wt,1e-4); dh/=wt;ds/=wt;dv/=wt;db/=wt; float cw=smoothstep(.008,.07,C);
      if(mono){ L.x*=1.+db*.75*smoothstep(.01,.16,C); L.yz=vec2(0.); C=0.; }
      else { hdeg+=dh*34.*cw; C*=ds>0.?1.+ds*1.1*cw:1.+ds*mix(1.,cw,.3); L.x*=1.+dv*.42*smoothstep(.01,.13,C); float a=radians(hdeg); L.yz=C*vec2(cos(a),sin(a)); } }
-   for(int i=0;i<nP;i++){ vec4 p=pc[i],a=pa[i]; vec2 pd=vec2(length(p.yz),degrees(atan(p.z,p.y))); float cc=length(L.yz), hh=degrees(atan(L.z,L.y)); float dh=mod(hh-pd.y+540.,360.)-180.; float r=p.w; vec3 d=vec3((L.x-p.x)/(.16+.5*r),(cc-pd.x)/(.05+.16*r),dh/(8.+40.*r)); float w=exp(-dot(d,d)*1.1); 
+   for(int i=0;i<nP;i++){ vec4 p=pc[i],a=pa[i]; vec2 pd=vec2(length(p.yz),degrees(atan(p.z,p.y))); float cc=length(L.yz), hh=degrees(atan(L.z,L.y)); float dh=mod(hh-pd.y+540.,360.)-180.; float r=p.w; vec3 d=vec3((L.x-p.x)/(.16+.5*r),(cc-pd.x)/(.05+.16*r),dh/(8.+40.*r))/vec3(pr[i].z,pr[i].y,pr[i].x); float w=exp(-dot(d,d)*1.1); if(viz==i+1) vz=w; 
      hh+=(a.x*50.-dh*a.w*.9)*w; cc=max(0.,cc*(1.+a.y*w)-(cc-pd.x)*a.w*.7*w); L.x=L.x+(a.z*.28-(L.x-p.x)*a.w*.5)*w; float q=radians(hh); L.yz=cc*vec2(cos(q),sin(q)); }
    if(vib!=0.||satu!=0.){ C=length(L.yz); float skin=exp(-pow(hdist(degrees(atan(L.z,L.y))+(L.z<0.?360.:0.),52.)/24.,2.)); float k=1.+vib*(vib>0.?(1.-smoothstep(0.,.26,C))*1.1*(1.-.55*skin):.7)+satu*(satu>0.?1.1:1.); L.yz*=max(k,0.); }
    { float l=sat(L.x); float bal=gBal*.3, ov=mix(.08,.45,gBlend); float ws=1.-smoothstep(.5+bal-ov,.5+bal+ov*.4,l), wh2=smoothstep(.5+bal-ov*.4,.5+bal+ov,l), wm=exp(-pow((l-.5-bal*.5)/(.16+ov*.5),2.));
+     if(viz>10&&viz<14) vz=viz==11?ws:viz==12?wm:wh2;
      vec3 d=gS.xyz*ws+gM.xyz*wm+gH.xyz*wh2+gG.xyz; L.yz+=d.xy*(.35+.65*smoothstep(0.,.3,l))*(1.-smoothstep(.93,1.02,l)*.6); L.x+=d.z*(l*(1.15-l)*1.6+.05); }
    if(tint.w>0.){ L.yz=mix(L.yz,L.yz*.4+tint.yz,tint.w); }
    if(dv<2&&moire>0.){ L.yz*=1.-moire*.75*smoothstep(.01,.06,abs(yb-b.r)+abs(b.r-b.g)); }
    // Keep hue when a colour leaves the display range.
    c=toRgb(L); float lum=dot(c,LW), mn=min(min(c.r,c.g),c.b); if(mn<0.&&lum>0.) c=mix(vec3(lum),c,lum/(lum-mn)); 
+   if(viz>0){ c=mix(vec3(dot(c,LW))*.3,mono?max(toRgb(Lc),0.):c,sat(vz*mk)); o=vec4(c,s.a); return; } // range preview
    if(useMask){ if(blend==1) c=min(c,c0); else if(blend==2) c=max(c,c0); else if(blend==3){ vec3 a=toLab(c0),z=toLab(c); c=max(toRgb(vec3(a.x,z.yz)),0.); } else if(blend==4){ vec3 a=toLab(c0),z=toLab(c); c=max(toRgb(vec3(z.x,a.yz)),0.); } c=mix(c0,c,mk); }
    o=vec4(c,s.a); }`,
 
@@ -164,6 +173,7 @@ export const FS = {
    if(gr>0.){ vec2 gp=u*crop.zw*odims/gScale; float sz=mix(.7,3.4,gSize); vec2 g1=gp/(256.*sz); float n=texture(grainT,g1).r*(1.-gRough*.5)+texture(grainT,g1*.43+.31).g*gRough*.9+texture(grainT,g1*2.3+.7).b*.25; float y=sat(dot(v,LW)); n=(n-(.5*(1.-gRough*.5)+.45*gRough+.125)); v+=n*gr*.62*(.35+1.3*y*(1.-y)*2.)*(1.-smoothstep(.85,1.,y)*.6); }
    if(show==1){ float mk=texture(maskT,s).r; v=mix(v,ovc,mk*.55); } else if(show==2){ float mk=texture(maskT,s).r; v=vec3(mk); } else if(show==5){ float mk=texture(maskT,s).r; v=mix(vec3(dot(v,LW)),v,mk); }
    else if(show==3){ if(max(max(v.r,v.g),v.b)>=.997) v=vec3(1.,.12,.12); else if(min(min(v.r,v.g),v.b)<=.003) v=vec3(.15,.35,1.); }
+   else if(show==6) v=step(.997,v); else if(show==7) v=step(.003,v);
    else if(show==4){ vec3 l=toLab(dec(clamp(v,0.,1.))); float ch=length(l.yz); float lim=.045+.20*sin(3.14159*sat(l.x))*(.75+.25*cos(atan(l.z,l.y)-1.1)); if(ch>lim) v=vec3(.55); }
    if(out_==1){ // Display P3
      vec3 l=dec(v); l=vec3(dot(l,vec3(.8224621,.1775380,0.)),dot(l,vec3(.0331941,.9668058,0.)),dot(l,vec3(.0170827,.0723974,.9105199))); v=enc(l); }

@@ -3,7 +3,8 @@ import { app, hist, commit, applyTo, virtualCopy, withPhoto, batch, AI, engine, 
 import { lib, on, emit, savePhoto, saveKV, thumbURL, removePhotos, addPhoto, shelfPut } from './store.js';
 import { groupPicker, presetRecipe, allPresets } from './panels.js';
 import { pick, merge, isEdited, defaults, complete, changedGroups, effective } from './params.js';
-import { autoTone, autoWB } from './recipes.js';
+import { autoWB } from './recipes.js';
+import { autoLight } from './light-auto.js';
 import {
   h,
   icon,
@@ -981,7 +982,8 @@ export async function autoAll() {
   const rs = selected();
   await batch('Auto edit', rs, (r) =>
     withPhoto(r, async (s) => {
-      Object.assign(r.p, autoTone(s), autoWB(s));
+      Object.assign(r.p, autoWB(s));
+      Object.assign(r.p, autoLight(s, r.p));
       await commit(r, 'Auto', { quiet: r.id !== app.cur?.id });
     }),
   );
