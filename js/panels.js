@@ -42,7 +42,7 @@ import { peekFor } from './light-peek.js';
 import { h, icon, btn, tbtn, toast, dialog, promptDlg, confirmDlg, menu, clamp, clone, uid, loadJSON, canvas, $ } from './util.js';
 import { lib, saveKV, emit, on } from './store.js';
 import { presetTool, previews, applyPreset } from './presets.js';
-import { cvRun, solveUpright } from './merge.js';
+import { upright, autoLevel, fitCrop } from './perspective.js';
 import { findSpots } from './heal.js';
 
 let host,
@@ -155,6 +155,16 @@ export function slider(def, obj, opt = {}) {
   return row;
 }
 const sl = (k, o) => slider(SLIDER[k], P, o);
+// A slider that reshapes the photo: the crop follows, so no empty corners show.
+const fitted = (s, sec) =>
+  sl(s.key, {
+    input: () => fitCrop(true),
+    done: () => {
+      fitCrop();
+      draw();
+      changed(s.label, [sec]);
+    },
+  });
 const chips = (items, get, set, cls = '') => {
   const el = h(
     'div.chips' + cls,
@@ -352,6 +362,7 @@ const BODY = {
         () => P().lensOn,
         (v) => {
           P().lensOn = v;
+          fitCrop();
           draw();
           changed('Lens profile', ['optics']);
         },
@@ -366,7 +377,7 @@ const BODY = {
             changed('Lens profile', ['optics']);
           }),
       ),
-      SECTIONS.optics.sliders.map((s) => sl(s.key)),
+      SECTIONS.optics.sliders.map((s) => (s.key === 'dist' ? fitted(s, 'optics') : sl(s.key))),
     ];
   },
   geometry: () => [
@@ -381,14 +392,38 @@ const BODY = {
         ['off', 'Off'],
       ].map(([k, l]) => h('button', { onclick: () => upright(k), 'aria-pressed': k === 'guided' && !!D.pick?.guides }, l)),
     ),
-    D.pick?.guides && hint('Draw two to four lines along edges that should be straight up or level.'),
-    SECTIONS.geometry.sliders.map((s) => sl(s.key)),
+    D.pick?.guides && hint('Draw up to four lines along edges that should be straight up or level. Drag the ends to adjust them.'),
+    P().guides?.length > 0 &&
+      row(
+        tbtn(
+          'Remove last line',
+          () => {
+            P().guides = P().guides.slice(0, -1);
+            emit('guides');
+          },
+          '',
+          'undo-2',
+        ),
+        tbtn(
+          'Clear lines',
+          () => {
+            P().guides = [];
+            emit('guides');
+          },
+          '',
+          'trash-2',
+        ),
+      ),
+    SECTIONS.geometry.sliders.map((s) => fitted(s, 'geometry')),
     toggle(
       'Crop away empty edges',
       () => D.keepCrop !== false,
       (v) => {
         D.keepCrop = v;
-        if (v) fitCrop();
+        if (!v) return;
+        fitCrop();
+        draw();
+        changed('Crop away empty edges', ['crop']);
       },
     ),
   ],
@@ -517,82 +552,6 @@ connectRetouch({ slider, chips, row, sub, hint, changed, build });
 connectColor({ slider, chips, row, sub, P, inMask, changed, build: () => build(), sync, bind: (f) => (binds.push(f), f()) });
 
 // ---------- geometry, optics, blur ----------
-async function fitCrop() {
-  const { constrainCrop } = await import('./geometry.js');
-  const p = D.rec.p;
-  p.crop = constrainCrop(effective(p), D.s.w, D.s.h, D.s.lens);
-  draw();
-}
-async function upright(mode) {
-  const p = D.rec.p,
-    z = { gVert: 0, gHorz: 0, gRot: 0 };
-  endPick();
-  if (mode === 'off') {
-    Object.assign(p, z, { guides: [], gScale: 100 });
-    p.crop = { ...p.crop, x: 0.5, y: 0.5, w: 1, h: 1 };
-    draw();
-    changed('Upright off', ['geometry']);
-    return build();
-  }
-  if (mode === 'guided') {
-    p.guides = [];
-    Object.assign(p, z);
-    draw();
-    D.pick = { type: 'guides', guides: true, force: true };
-    return build();
-  }
-  setBusy('Reading lines');
-  try {
-    const pl = AI.plain(engine(), D.s);
-    const lines = await cvRun('lines', { image: pl.id });
-    const r = solveUpright(orient(lines, p, pl.W, pl.H), ...(p.orient % 2 ? [pl.H, pl.W] : [pl.W, pl.H]), mode);
-    if (!r) toast('No clear straight lines found. Try Guided.');
-    else {
-      Object.assign(p, z, r);
-      if (D.keepCrop !== false) await fitCrop();
-      draw();
-      changed('Upright ' + mode, ['geometry', 'crop']);
-    }
-  } catch (e) {
-    toast(e.message);
-  }
-  setBusy('');
-  build();
-}
-const orient = (L, p, W, H) => {
-  const f = (x, y) => {
-    let u = x / W,
-      v = y / H;
-    if (p.flipH) u = 1 - u;
-    if (p.flipV) v = 1 - v;
-    for (let i = 0; i < p.orient; i++) [u, v] = [1 - v, u];
-    const [w, hh] = p.orient % 2 ? [H, W] : [W, H];
-    return [u * w, v * hh];
-  };
-  return L.map((l) => [...f(l[0], l[1]), ...f(l[2], l[3]), l[4]]);
-};
-on(async (t) => {
-  if (t !== 'guides' || !D.rec) return;
-  const p = D.rec.p;
-  if ((p.guides || []).length < 2) return;
-  const pl = { W: (1000 * D.s.w) / Math.max(D.s.w, D.s.h), H: (1000 * D.s.h) / Math.max(D.s.w, D.s.h) };
-  const r = solveUpright(
-    orient(
-      p.guides.map((g) => [g[0] * pl.W, g[1] * pl.H, g[2] * pl.W, g[3] * pl.H, p.orient % 2 ? (g[4] === 'v' ? 'h' : 'v') : g[4]]),
-      p,
-      pl.W,
-      pl.H,
-    ).map((l, i) => [l[0], l[1], l[2], l[3], p.guides[i][4]]),
-    ...(p.orient % 2 ? [pl.H, pl.W] : [pl.W, pl.H]),
-    'guided',
-  );
-  if (r) {
-    Object.assign(p, r);
-    if (D.keepCrop !== false) await fitCrop();
-    draw();
-    changed('Guided upright', ['geometry', 'crop']);
-  }
-});
 async function pickLens() {
   const { lenses } = await loadJSON('data/lenses.json');
   const q = h('input', { type: 'search', placeholder: 'Search 1,580 lenses', 'aria-label': 'Search lenses' }),
@@ -832,7 +791,7 @@ function cropTool() {
         return p.crop.a;
       },
       set a(v) {
-        setAngle(v);
+        setAngle(v, undefined, true);
       },
     };
   const px = h('span.dim');
@@ -871,37 +830,24 @@ function cropTool() {
     slider({ key: 'a', label: 'Straighten', min: -45, max: 45, step: 0.1, def: 0 }, () => ang, {
       live: false,
       done: () => {
+        setAngle(p.crop.a);
         draw();
         changed('Straighten', ['crop']);
       },
     }),
     row(
+      tbtn('Auto level', autoLevel, '', 'wand'),
       tbtn(
-        'Auto level',
-        async () => {
-          setBusy('Finding the horizon');
-          try {
-            const pl = AI.plain(engine(), D.s),
-              r = solveUpright(
-                orient(await cvRun('lines', { image: pl.id }), p, pl.W, pl.H),
-                ...(p.orient % 2 ? [pl.H, pl.W] : [pl.W, pl.H]),
-                'level',
-              );
-            if (!r || Math.abs(r.gRot) < 0.05) toast('It already looks level.');
-            else {
-              setAngle(-r.gRot);
-              draw();
-              changed('Auto level', ['crop']);
-              sync();
-            }
-          } catch (e) {
-            toast(e.message);
-          }
-          setBusy('');
+        'Draw a line',
+        () => {
+          startPick({ type: 'level' }, 'Drag along something that should be level or upright');
+          build();
         },
-        '',
-        'wand',
+        D.pick?.type === 'level' ? '.pri' : '',
+        'ruler',
       ),
+    ),
+    row(
       btn('rotate-ccw-square', 'Rotate left', () => rotate90(-1)),
       btn('rotate-cw-square', 'Rotate right', () => rotate90(1)),
       btn('flip-horizontal-2', 'Flip left to right', () => flip('flipH')),

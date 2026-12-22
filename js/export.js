@@ -257,6 +257,7 @@ async function hdrJpeg(s, p, c, rec, q, mode, stops = 2.3) {
           'gVert',
           'gHorz',
           'gRot',
+          'gSkew',
           'gAsp',
           'gScale',
           'gX',
