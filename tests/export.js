@@ -130,3 +130,42 @@ check(
   ['Color space', 'Output sharpening', 'Metadata', 'Add a watermark'].every((t) => shown.some((l) => l.startsWith(t))),
 );
 await shot('export-dialog');
+
+// Book and print pages: preview first, and titles in any script.
+await pg.locator('dialog button[aria-label=Close]').click();
+await pick(6);
+await ev(async () => {
+  const { lib } = await import('./js/store.js');
+  [...lib.photos.values()]
+    .slice(0, 6)
+    .forEach(
+      (r, i) =>
+        (r.title = ['', 'पहाड़ों की सुबह', 'جبال الصباح', '山の朝', 'Été à Zürich', 'A very long caption that goes on. '.repeat(8)][i]),
+    );
+  (await import('./js/views.js')).outputs();
+});
+await pg.locator('dialog button', { hasText: 'Photo book' }).click();
+await pg.locator('dialog input[type=text]').first().fill('यात्रा 旅');
+await w(700);
+await shot('book-cover');
+check('book preview counts its pages', (await pg.locator('dialog').innerText()).includes('Page 1 of 5'));
+await pg.locator('dialog button[aria-label="Next page"]').click();
+await pg.locator('dialog button[aria-label="Next page"]').click();
+await w(500);
+await shot('book-page');
+downloads.length = 0;
+await pg.locator('dialog .pri').click();
+await waitDl(1);
+check('book keeps its title as the file name', downloads[0] === 'यात्रा 旅.pdf');
+const book = require('fs').readFileSync('tests/out/यात्रा 旅.pdf', 'latin1');
+check('book has every page and no question marks', (book.match(/\/Type\/Page\/Parent/g) || []).length === 5 && !/\(\?+[^)]*\) Tj/.test(book));
+await ev(async () => (await import('./js/views.js')).outputs());
+await pg.locator('dialog button', { hasText: 'Print' }).click();
+await pg.locator('dialog select').nth(1).selectOption('4');
+await pg.locator('dialog label', { hasText: 'File names' }).locator('input').check();
+await pg.locator('dialog label', { hasText: 'Cut lines' }).locator('input').check();
+await w(500);
+await shot('print-preview');
+downloads.length = 0;
+await pg.locator('dialog .pri').click();
+await waitDl(1);
