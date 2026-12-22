@@ -38,7 +38,7 @@ export function buildPhone(A, P) {
       t: 'Edit text',
       tab: 'clip',
       secs: ['text'],
-      pick: e => !e.matches('.row') && !/Comes in|Goes out/.test(e.textContent),
+      pick: e => !e.matches('.row') && !/Comes in|Goes out|^Moves|^Keeps moving/.test(e.textContent),
       focus: 'textarea',
     },
     tstyle: {
@@ -51,7 +51,7 @@ export function buildPhone(A, P) {
       t: 'Text animation',
       tab: 'clip',
       secs: ['text'],
-      pick: e => /Comes in|Goes out|^Seconds/.test(e.textContent),
+      pick: e => /Comes in|Goes out|^Moves|^Keeps moving|^Seconds/.test(e.textContent),
       rows: 1,
     },
     vol: { t: 'Volume', tab: 'sound', secs: ['lvl'] },
