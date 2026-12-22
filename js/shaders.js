@@ -22,14 +22,15 @@ export const FS = {
   // Source tile: lens vignetting and fringe correction. rect = source uv window.
   base:
     H +
-    `uniform sampler2D src; uniform vec4 rect; uniform vec2 ca; uniform vec3 vg; uniform float vgm; uniform vec2 dims; uniform float lod; uniform bool linearSrc; uniform vec2 df; uniform vec2 px;
+    LAB +
+    `uniform sampler2D src; uniform vec4 rect; uniform vec2 ca; uniform vec3 vg; uniform float vgm; uniform vec2 dims; uniform float lod; uniform bool linearSrc; uniform vec3 df; uniform vec2 px,dfh; uniform float vgA,dfr;
   vec3 S(vec2 u){ return textureLod(src,u,lod).rgb; }
   void main(){ vec2 u=rect.xy+uv*rect.zw; vec2 q=(u-.5)*dims; vec3 c;
    c.g=S(u).g; vec2 r=.5+q*ca.x/dims, b=.5+q*ca.y/dims; c.r=S(r).r; c.b=S(b).b;
-   float r2=dot(q,q)/(.25*dot(dims,dims)); float g=1.+vg.x*r2+vg.y*r2*r2+vg.z*r2*r2*r2; c/=max(g,.12);
+   float r2=dot(q,q)/(.25*dot(dims,dims)); float g=1.+(vg.x*r2+vg.y*r2*r2+vg.z*r2*r2*r2)*vgA; c/=max(g,.12);
    if(vgm!=0.) c*=1.+vgm*smoothstep(0.,1.,r2)*1.6;
-   if(df.x+df.y>0.){ vec3 a=vec3(0.); float e=0.; for(int i=0;i<8;i++){ float t=float(i)*.785398; vec3 s=S(u+vec2(cos(t),sin(t))*px*3.); a+=s; e=max(e,abs(dot(s-c,LW))); } a/=8.;
-     float l=dot(c,LW), edge=smoothstep(.04,.25,e); vec3 d=c-l; float pu=sat((min(d.r,d.b)-d.g)*6.), gr=sat((d.g-max(d.r,d.b))*6.); float k=edge*max(pu*df.x,gr*df.y); c=mix(c,vec3(l)+ (a-dot(a,LW))*.15,k); }
+   if(df.x+df.y+df.z>0.){ vec3 a=vec3(0.); float e=0.; for(int i=0;i<8;i++){ float t=float(i)*.785398; vec3 s=S(u+vec2(cos(t),sin(t))*px*dfr); a+=s; e=max(e,abs(dot(s-c,LW))); } a/=8.;
+     float l=dot(c,LW), edge=smoothstep(.04,.25,e); vec3 d=c-l; float pu=sat((min(d.r,d.b)-d.g)*6.), gr=sat((d.g-max(d.r,d.b))*6.); float k=max(pu*df.x,gr*df.y); if(df.z>0.){ vec2 ab=toLab(c).yz; float ch=length(ab); k=max(k,df.z*smoothstep(.01,.04,ch)*smoothstep(.80,.94,dot(ab,dfh)/max(ch,1e-5))); } k*=edge; c=mix(c,vec3(l)+ (a-dot(a,LW))*.15,k); }
    o=vec4(max(c,0.),dot(max(c,0.),LW)); }`,
   // One a-trous wavelet step, edge aware, in a perceptual luma/chroma split.
   nr:
@@ -145,17 +146,21 @@ export const FS = {
   final:
     H +
     LAB +
-    `uniform sampler2D t,glowA,glowB,maskT,grainT; uniform sampler3D lut; uniform vec4 rect,view; uniform mat3 hm; uniform vec4 crop; uniform vec2 dims; uniform float ang; uniform float proj; uniform vec4 pl; uniform int lm; uniform float ls; uniform float man; uniform mat2 ori; uniform vec2 odims;
+    `uniform sampler2D t,glowA,glowB,maskT,grainT; uniform sampler3D lut; uniform vec4 rect,view; uniform mat3 hm; uniform vec4 crop; uniform vec2 dims; uniform float ang; uniform float proj; uniform vec4 pl; uniform int lm; uniform vec2 ls; uniform bool hq; uniform float man; uniform mat2 ori; uniform vec2 odims;
   uniform float lutAmt; uniform float vig,vMid,vRound,vFea,vHi; uniform float gr,gSize,gRough,gColor; uniform int grainV,vStyle; uniform vec2 vCen; uniform sampler2D grain2T; uniform vec3 glow; uniform int out_; uniform int show; uniform vec3 ovc; uniform float seed; uniform vec2 opx; uniform float gScale; uniform bool srcMask;
   uniform float hdrW,peak; uniform vec3 sdr;
   ${SDR_GLSL}
   // Change brightness by the vignette and keep the strength of the color. Falls back toward gray where a color would not fit.
   vec3 vigColor(vec3 v,float y,float a){ float y2=a<0.?enc(dec(vec3(y))*exp2(a*3.2)).x:1.-(1.-y)*(1.-a*.85); vec3 d=(v-y)*(a<0.?.5+.5*y2/max(y,1e-4):1.+.3*min(y2/max(y,1e-4)-1.,1.)); float m=max(max(d.r,d.g),d.b), l=-min(min(d.r,d.g),d.b); float f=min(1.,min(m>0.?max(1.-y2,0.)/m:1.,l>0.?y2/l:1.)); return y2+d*f; }
   vec2 lens(vec2 p){ float r=length(p); if(proj>0.){ float R=1.2; float a=atan(r/R)/max(r/R,1e-5); float f=2.*tan(.5*atan(r/R))/max(r/R,1e-5); p*=mix(1.,1./f/(1./(2.*tan(.5*atan(1./R))*R)),proj); r=length(p);} 
-    float k=1.; if(lm==1) { float d=1.-pl.x-pl.y-pl.z; float q=r*pl.w; k=pl.x*q*q*q+pl.y*q*q+pl.z*q+d; } else if(lm==2){ float q=r*pl.w; k=1.+pl.x*q*q+pl.y*q*q*q*q; } k*=ls; k*=1.+man*(r*r-.35); return p*k; }
+    float k=1.; if(lm==1) { float d=1.-pl.x-pl.y-pl.z; float q=r*pl.w; k=pl.x*q*q*q+pl.y*q*q+pl.z*q+d; } else if(lm==2){ float q=r*pl.w; k=1.+pl.x*q*q+pl.y*q*q*q*q; } k=mix(1.,k*ls.x,ls.y); k*=1.+man*(r*r-.35); return p*k; }
+  // Catmull-Rom, so turning or warping a photo does not soften it. Nine reads through the bilinear filter.
+  vec3 sharp(vec2 uv2){ vec2 z=vec2(textureSize(t,0)),p=uv2*z,b=floor(p-.5)+.5,f=p-b; vec2 w0=f*(-.5+f*(1.-.5*f)),w1=1.+f*f*(-2.5+1.5*f),w2=f*(.5+f*(2.-1.5*f)),w3=f*f*(-.5+.5*f),w12=w1+w2; vec2 a=(b-1.)/z,m=(b+w2/w12)/z,e=(b+2.)/z;
+   vec3 c=texture(t,vec2(a.x,a.y)).rgb*w0.x*w0.y+texture(t,vec2(m.x,a.y)).rgb*w12.x*w0.y+texture(t,vec2(e.x,a.y)).rgb*w3.x*w0.y+texture(t,vec2(a.x,m.y)).rgb*w0.x*w12.y+texture(t,vec2(m.x,m.y)).rgb*w12.x*w12.y+texture(t,vec2(e.x,m.y)).rgb*w3.x*w12.y+texture(t,vec2(a.x,e.y)).rgb*w0.x*w3.y+texture(t,vec2(m.x,e.y)).rgb*w12.x*w3.y+texture(t,vec2(e.x,e.y)).rgb*w3.x*w3.y;
+   vec3 q0=texture(t,b/z).rgb,q1=texture(t,(b+vec2(1.,0.))/z).rgb,q2=texture(t,(b+vec2(0.,1.))/z).rgb,q3=texture(t,(b+1.)/z).rgb; vec3 lo=min(min(q0,q1),min(q2,q3)),hi=max(max(q0,q1),max(q2,q3)),r=(hi-lo)*.25; return clamp(c,lo-r,hi+r); }
   void main(){ vec2 u=view.xy+vec2(uv.x,1.-uv.y)*view.zw; vec2 q=(u-.5)*crop.zw*odims; float ca=cos(ang),sa=sin(ang); q=vec2(ca*q.x-sa*q.y,sa*q.x+ca*q.y); vec2 p=q+(crop.xy-.5)*odims; float Lh=.5*max(odims.x,odims.y); p/=Lh; vec3 h=hm*vec3(p,1.); if(h.z<=.02){o=vec4(0.);return;} p=h.xy/h.z; p=lens(p); vec2 s=ori*p*Lh/dims+.5;
    vec2 fw=fwidth(s); float cov=sat(min(min(s.x,1.-s.x)/max(fw.x,1e-6)+.5,min(s.y,1.-s.y)/max(fw.y,1e-6)+.5)); if(cov<=0.){o=vec4(0.);return;}
-   vec2 tu=(s-rect.xy)/rect.zw; vec3 c=texture(t,tu).rgb;
+   vec2 tu=(s-rect.xy)/rect.zw; vec3 c=hq?sharp(tu):texture(t,tu).rgb;
    if(glow.x+glow.y+glow.z>0.){ vec3 a=texture(glowA,s).rgb,b=texture(glowB,s).rgb; c=c+a*glow.x*.9*(1.-.5*sat(dot(c,LW))); c+=vec3(1.,.28,.07)*dot(b,LW)*glow.y*1.5; vec3 df=mix(texture(glowB,s).rgb,a,.5); c=mix(c,1.-(1.-min(c,1.))*(1.-min(texture(glowA,s).rgb+.0,1.)*.8),glow.z*.6); }
    vec3 v=enc(max(c,0.)); 
    vec2 e=(u-.5)*2.; 
