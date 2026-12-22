@@ -20,7 +20,7 @@ import {
   bytes,
 } from './ui.js';
 import { isMove, moveTime } from './moves.js';
-import { FX, BLENDS, curveFn } from './gl.js';
+import { FX, BLENDS, BLEND_MENU, curveFn } from './gl.js';
 import * as MD from './media.js';
 import { TITLE, TITLES, ANIMS_IN, ANIMS_OUT, KEEPS, UNITS, CAPS, CAPSTYLES, fontSet } from './text.js';
 import { FORMATS, PRESETS, supported, exportSeq } from './export.js';
@@ -1211,6 +1211,8 @@ export function buildPanels(A) {
     const b = h('div', { class: 'body' });
     V[S.itab](b);
     if (mobile()) ph.dress(b);
+    // an edit redraws the panel, so stay where the person was
+    const at = R.dataset.at === S.itab + S.sel.size ? R.querySelector('.body')?.scrollTop : 0;
     R.replaceChildren(
       tabs(RT, S.itab, k => {
         S.itab = k;
@@ -1219,6 +1221,8 @@ export function buildPanels(A) {
       }),
       b,
     );
+    R.dataset.at = S.itab + S.sel.size;
+    if (at) b.scrollTop = at;
     P.scopes(true);
   }
   const section = (k, t, kids, tools, open) => {
@@ -1289,6 +1293,7 @@ export function buildPanels(A) {
             param(c, 'y', 'Position Y', -q.h, q.h, 1, { nmin: -9999, nmax: 9999 }),
             param(c, 'scale', 'Scale', 0, 400, 0.1, { nmax: 5000 }),
             param(c, 'rot', 'Rotation', -180, 180, 0.1, { nmin: -3600, nmax: 3600 }),
+            param(c, 'mb', 'Motion blur', 0, 100),
             c.type === 'av' &&
               field(
                 'Fit',
@@ -1368,7 +1373,7 @@ export function buildPanels(A) {
               ),
             ),
           ],
-          [reset(c, ['x', 'y', 'scale', 'sx', 'sy', 'rot', 'ax', 'ay', 'fit', 'flipH', 'flipV'], 'motion')],
+          [reset(c, ['x', 'y', 'scale', 'sx', 'sy', 'rot', 'ax', 'ay', 'mb', 'fit', 'flipH', 'flipV'], 'motion')],
         ),
       );
     b.append(
@@ -1380,7 +1385,7 @@ export function buildPanels(A) {
           field(
             'Blend',
             select(
-              BLENDS.map((n, i) => [i, n]),
+              BLEND_MENU.map(i => [i, BLENDS[i]]),
               c.p?.blend | 0,
               v =>
                 A.edit('Blend mode', () => {
@@ -1436,8 +1441,7 @@ export function buildPanels(A) {
                   },
                   'Speed ramp',
                 ),
-                ramp &&
-                  h('button', { class: 'b', onclick: () => P.show('clip', 'keys') }, 'Edit the speed curve'),
+                ramp && h('button', { class: 'b', onclick: () => P.show('clip', 'keys') }, 'Edit the speed curve'),
                 h(
                   'button',
                   {
@@ -1702,17 +1706,22 @@ export function buildPanels(A) {
           ),
         ),
       ),
+      P.fxTools?.(c, e),
       d[2].map(([n, l, a, z, df]) =>
-        slider(
-          l.replace(' (0 or 1)', ''),
-          () => val(live(), n, A.local(c), df),
-          v => setParam(live(), n, v, A.local(c)),
-          a,
-          z,
-          z - a <= 1 ? 1 : z - a <= 12 ? 0.1 : 1,
-          df,
-          { key: keyBtn(e, n, c, l, df) },
-        ),
+        l.endsWith(' (0 or 1)')
+          ? check(l.slice(0, -9), val(live(), n, A.local(c), df) > 0.5, v =>
+              A.edit(l.slice(0, -9), () => setParam(live(), n, v ? 1 : 0, A.local(c))),
+            )
+          : slider(
+              l,
+              () => val(live(), n, A.local(c), df),
+              v => setParam(live(), n, v, A.local(c)),
+              a,
+              z,
+              z - a <= 1 ? 1 : z - a <= 12 ? 0.1 : 1,
+              df,
+              { key: keyBtn(e, n, c, l, df) },
+            ),
       ),
       e.type === 'person'
         ? h('p', { class: 'note' }, 'Runs on this device for each frame, so preview is slower. Export is exact.')
@@ -2807,20 +2816,7 @@ export function buildPanels(A) {
               'button',
               {
                 class: 'b',
-                onclick: async () => {
-                  const pr = progress('Listening for speech');
-                  try {
-                    const before = A.view(),
-                      n = await AI.duck(A.p, q);
-                    if (n) {
-                      A.commit('Duck music', before);
-                      toast(`Music now dips under ${n} stretch${n > 1 ? 'es' : ''} of speech`);
-                    } else toast('Set one clip to Dialogue and one to Music first.');
-                  } catch (e) {
-                    toast(e.message);
-                  }
-                  pr.close();
-                },
+                onclick: () => P.duck(),
               },
               'Duck music under speech',
             ),
@@ -3035,112 +3031,13 @@ export function buildPanels(A) {
               },
               'Add audio track',
             ),
-            recBtn(),
+            h('button', { class: 'b', onclick: () => P.record() }, icon('mic'), 'Voiceover'),
           ),
         ],
         null,
         true,
       ),
     );
-  };
-  P.duck = async () => {
-    const pr = progress('Listening for speech');
-    try {
-      const before = A.view(),
-        n = await AI.duck(A.p, A.q);
-      if (n) {
-        A.commit('Duck music', before);
-        toast(`Music now dips under ${n} stretch${n > 1 ? 'es' : ''} of speech`);
-      } else toast('Set one clip to Dialogue and one to Music first.');
-    } catch (e) {
-      toast(e.message);
-    }
-    pr.close();
-  };
-  // Voiceover: records from the playhead while the video plays, then places the take there.
-  let take = null;
-  P.recording = () => !!take;
-  P.record = async () => {
-    if (take) return take.stop();
-    let mic;
-    try {
-      mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false } });
-    } catch {
-      return toast('The microphone is not available. Check that this site is allowed to use it.');
-    }
-    const at = S.f,
-      parts = [],
-      rec = new MediaRecorder(mic);
-    rec.ondataavailable = e => parts.push(e.data);
-    rec.onstop = async () => {
-      take = null;
-      A.S.recording = false;
-      mic.getTracks().forEach(t => t.stop());
-      A.pause();
-      nav();
-      const type = parts[0]?.type || 'audio/webm',
-        ext = type.includes('mp4') ? 'm4a' : 'webm',
-        name = `Voiceover ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.${ext}`,
-        [m] = await A.importFiles([new File(parts, name, { type })]);
-      if (!m) return;
-      m.role = 'dialogue';
-      A.seek(at);
-      A.addSound(m, 'dialogue');
-    };
-    take = rec;
-    A.S.recording = true;
-    rec.start();
-    A.play();
-    nav();
-  };
-  const recBtn = () => {
-    let rec;
-    const b = h(
-      'button',
-      {
-        class: 'b',
-        onclick: async () => {
-          if (rec) return rec.stop();
-          let st;
-          try {
-            st = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false } });
-          } catch {
-            return toast('The microphone is not available here.');
-          }
-          const at = S.f,
-            ch = [];
-          rec = new MediaRecorder(st);
-          rec.ondataavailable = e => ch.push(e.data);
-          rec.onstop = async () => {
-            rec = null;
-            b.replaceChildren(icon('mic'), 'Voiceover');
-            b.classList.remove('on');
-            st.getTracks().forEach(t => t.stop());
-            A.pause();
-            const bl = new Blob(ch, { type: ch[0]?.type || 'audio/webm' }),
-              f = new File(
-                [bl],
-                `Voiceover ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.webm`,
-                { type: bl.type },
-              );
-            const [m] = await A.importFiles([f]);
-            if (m) {
-              m.role = 'dialogue';
-              S.f = at;
-              A.addMedia(m);
-              for (const c of A.sel) c.role = 'dialogue';
-            }
-          };
-          rec.start();
-          b.replaceChildren(icon('square'), 'Stop recording');
-          b.classList.add('on');
-          A.play();
-        },
-      },
-      icon('mic'),
-      'Voiceover',
-    );
-    return b;
   };
   P.meters = L2 => {
     for (const c of R.querySelectorAll('canvas[data-vu]')) {
@@ -3591,7 +3488,7 @@ export function buildPanels(A) {
           ['↑ ↓', 'Previous or next cut'],
           ['I O', 'Mark in and out'],
           ['X', 'Mark the clip'],
-          ['M', 'Marker'],
+          ['M', 'Marker. Shift for the next one, Alt for the list'],
         ],
       ],
       [
@@ -3599,12 +3496,15 @@ export function buildPanels(A) {
         [
           ['Ctrl K', 'Split. Shift for all tracks'],
           ['Q W', 'Trim start or end to the playhead and close the gap'],
+          ['Shift T', 'Trim mode at the nearest cut. Shift click a clip edge to add it'],
+          ['[ ]', 'In trim mode, trim one frame. Shift for five'],
+          ['E', 'Move the edit to the playhead'],
           ['Del', 'Delete. Shift closes the gap'],
           ["; '", 'Lift or extract the marked range'],
           ['Alt ← →', 'Move clips one frame'],
           ['Ctrl drag', 'Insert instead of overwrite'],
           ['Alt drag', 'Duplicate'],
-          ['1 to 9', 'Cut to that camera angle'],
+          ['1 to 9', 'Cut to that camera angle. Shift 0 shows all cameras'],
         ],
       ],
       [
@@ -3869,10 +3769,7 @@ export function buildPanels(A) {
       ({
         transcribe: P.transcribe,
         pauses: P.pauses,
-        duck: async () => {
-          const b = A.view();
-          if (await AI.duck(A.p, A.q)) A.commit('Duck music', b);
-        },
+        duck: () => P.duckNow(),
         scene_cuts: () => A.scenes(),
         auto_color: () => {
           P.show('color');

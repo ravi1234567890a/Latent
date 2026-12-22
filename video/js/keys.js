@@ -5,6 +5,7 @@ import { FX } from './gl.js';
 const { clamp } = M;
 
 const NAMES = {
+  dk: 'Ducking dB',
   x: 'Position X', y: 'Position Y', scale: 'Scale', sx: 'Width', sy: 'Height', rot: 'Rotation', op: 'Opacity', sp: 'Speed',
   cl: 'Crop left', cr: 'Crop right', ct: 'Crop top', cb: 'Crop bottom', round: 'Round corners',
   temp: 'Temperature', tint: 'Tint', exp: 'Exposure', con: 'Contrast', hi: 'Highlights', sh: 'Shadows', wh: 'Whites', bl: 'Blacks',
@@ -126,7 +127,7 @@ export function mount(A, P, kit) {
     const near = x => {
       let b = null,
         m = matchMedia('(pointer:coarse)').matches ? 20 : 10;
-      for (const k of keysAt(l)) if (Math.abs(X(k.t) - x) < m) (m = Math.abs(X(k.t) - x)), (b = k);
+      for (const k of keysAt(l)) if (Math.abs(X(k.t) - x) < m) ((m = Math.abs(X(k.t) - x)), (b = k));
       return b;
     };
     cv.onpointerdown = e => {
@@ -284,7 +285,8 @@ export function mount(A, P, kit) {
           'Nothing moves yet. Press the diamond beside any slider to set a keyframe, go to another time and change the value.',
         ),
       );
-    else if (!p) kids.push(h('p', { class: 'note' }, 'Tap a keyframe to change its easing. Drag it to change when it happens.'));
+    else if (!p)
+      kids.push(h('p', { class: 'note' }, 'Tap a keyframe to change its easing. Drag it to change when it happens.'));
     else {
       const lab = L.find(l => l.id === pick.id && l.n === pick.n)?.label,
         put = (k, [, e, bz]) => {
@@ -344,7 +346,8 @@ export function mount(A, P, kit) {
             'Use for every keyframe in this lane',
           ),
         );
-      } else kids.push(h('p', { class: 'note' }, 'This is the last keyframe. Pick an earlier one to shape the movement.'));
+      } else
+        kids.push(h('p', { class: 'note' }, 'This is the last keyframe. Pick an earlier one to shape the movement.'));
     }
     const s = kit.section('keys', 'Keyframes', kids, null, true),
       at = b.querySelector('[data-k="c-motion"],[data-k="c-op"]');

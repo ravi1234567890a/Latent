@@ -1,5 +1,5 @@
 // Sound engine. One chain per clip, used the same way for playback and export.
-import { val, sourceAdvance, srcSpan, end, track, prevClip, nextClip, seqEnd, clamp } from './model.js';
+import { val, volAt, sourceAdvance, srcSpan, end, track, prevClip, nextClip, seqEnd, clamp } from './model.js';
 import { RATE, BLOCK, audioBlock, pcm, missing } from './media.js';
 let W,
   seq = 0;
@@ -232,7 +232,7 @@ export class Mixer {
     const c = v.c,
       lt = t - v.s,
       D = c.d / v.q.fps;
-    let g = db(val(c, 'vol', clamp(lt, 0, D)));
+    let g = db(volAt(c, clamp(lt, 0, D)));
     const fi = c.p?.fadeIn || 0,
       fo = c.p?.fadeOut || 0;
     if (fi && lt < fi) g *= clamp(lt / fi, 0, 1);
@@ -243,7 +243,7 @@ export class Mixer {
   }
   moving(v) {
     const c = v.c;
-    return c.k?.vol?.length || c.p?.fadeIn || c.p?.fadeOut || v.xi || v.xo;
+    return c.k?.vol?.length || c.k?.dk?.length || c.p?.fadeIn || c.p?.fadeOut || v.xi || v.xo;
   }
   // schedule [a,b) of a voice; when = context time that corresponds to timeline time zero
   async feed(v, m, a, b, zero, alive = () => true) {
@@ -358,6 +358,7 @@ export class LiveAudio {
     this.p = p;
     this.q = q;
     this.mix = new Mixer(this.ctx, q, {});
+    this.quiet(this.hush);
     this.vs = audible(p, q);
     this.pos = t;
     const pre = this.vs.filter(v => v.a < t + 0.5 && v.b > t);
@@ -399,6 +400,11 @@ export class LiveAudio {
       this.mix.voices.set(v.c.id + v.a, v);
       this.mix.feed(v, m, x, y, this.zero, () => gen === this.gen).catch(e => console.warn(e));
     }
+  }
+  // silences the speakers without stopping the clock, for recording over the picture
+  quiet(on) {
+    this.hush = !!on;
+    if (this.mix) this.mix.out.gain.value = on ? 0 : 10 ** (-0.9 / 20);
   }
   get time() {
     return this.ctx.currentTime - this.zero - Math.min(0.2, this.ctx.outputLatency || this.ctx.baseLatency || 0);
