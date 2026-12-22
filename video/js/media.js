@@ -61,7 +61,10 @@ export const fileId = m => m.file || m.id;
 export const setFile = (id, blob) => {
   files.set(id, blob);
   for (const k of [id, id + '#p']) {
-    opened.get(k)?.then(o => o.input?.dispose?.()).catch(() => {});
+    opened
+      .get(k)
+      ?.then(o => o.input?.dispose?.())
+      .catch(() => {});
     opened.delete(k);
   }
   missing.delete(id);
@@ -179,7 +182,12 @@ export function openMedia(m, proxy) {
         v,
         a,
         vs: v && (await v.canDecode()) ? shiftV(new MB.VideoSampleSink(v), base) : null,
-        as: a && (await a.canDecode()) ? shiftA(new MB.AudioBufferSink(a), base) : a && !('AudioDecoder' in window) ? wholeSink(blob) : null,
+        as:
+          a && (await a.canDecode())
+            ? shiftA(new MB.AudioBufferSink(a), base)
+            : a && !('AudioDecoder' in window)
+              ? wholeSink(blob)
+              : null,
         turn: v ? (v.rotation / 90) | 0 : 0,
         t0: v ? await v.getFirstTimestamp() : 0,
       };
@@ -317,7 +325,8 @@ export function makeStrip(m, done) {
     let i = 0;
     for await (const f of sink.canvasesAtTimestamps(ts)) {
       s.img[i++] = f?.canvas;
-      if (f && !m.thumb && i > Math.min(Math.max(2, Math.floor((m.mi || 0) / s.every)), ts.length - 1)) m.thumb = shrink(f.canvas, f.canvas.width, f.canvas.height);
+      if (f && !m.thumb && i > Math.min(Math.max(2, Math.floor((m.mi || 0) / s.every)), ts.length - 1))
+        m.thumb = shrink(f.canvas, f.canvas.width, f.canvas.height);
       if (i % 6 === 0) done?.();
     }
     done?.();
@@ -476,6 +485,7 @@ export class Frames {
   }
   clear() {
     for (const id of [...this.map.keys()]) this.drop(id);
+    this.scrub?.clear();
   }
   async image(m) {
     let i = this.images.get(m.id);
@@ -501,13 +511,23 @@ export class Frames {
     const m = this.mediaOf(c.m);
     if (!m || unusable(m.id)) return Promise.resolve();
     if (m.kind === 'image') return this.image(m).catch(() => {});
-    return this.cursor(c).want(t);
+    const k = this.cursor(c);
+    k.alt = null;
+    return k.want(t);
+  }
+  ready(c, t) {
+    const m = this.mediaOf(c.m);
+    if (!m || unusable(m.id)) return true;
+    if (m.kind === 'image') return this.images.get(m.id)?.tex?.gen === this.comp.gen;
+    const k = this.cursor(c);
+    return !!k.covers(t) && !k.maskMissing();
   }
   peek(c, t) {
     const m = this.mediaOf(c.m);
     if (!m) return null;
     if (m.kind === 'image') return this.images.get(m.id) || null;
     const k = this.map.get(c.id);
+    if (k?.alt) return k.alt; // a small copy, while scrubbing
     if (!k?.cur) return null;
     const f = { tex: k.cur.tex, w: k.cur.w, h: k.cur.h, turn: k.turn, mask: k.cur.mask };
     if (c.p?.ip && t != null) k.between(f, t);
@@ -638,6 +658,7 @@ class Cursor {
     if (!keep) {
       this.own = tex;
       this.cur = f;
+      if (this.F.scrub && !this.F.playing) this.F.scrub.cache.add(this.m, f, this.turn);
     }
     return f;
   }
@@ -752,4 +773,241 @@ export async function makeProxy(m, onp, signal) {
   await store.put('files', { id, blob });
   m.proxy = true;
   opened.delete(id);
+}
+
+// ---- smooth scrubbing: small copies of decoded frames, so dragging back and forth does not decode again
+const SIDE = phone ? 640 : 960, // longest side of a kept frame
+  FAST = 6, // seconds of source per second; above this a drag shows key frames only
+  KEEP = phone ? 80 : 120; // about 75 MB on phones, 250 MB on computers
+
+class FrameCache {
+  constructor(comp) {
+    this.comp = comp;
+    this.all = new Set(); // oldest first
+    this.by = new Map(); // media id -> Map(time stamp -> frame)
+    this.fb = null;
+  }
+  // Copies a full-size texture into a small one on the graphics chip.
+  add(id, f, turn) {
+    const set = this.by.get(id) || this.by.set(id, new Map()).get(id);
+    const old = set.get(f.ts);
+    if (old?.tex.gen === this.comp.gen) return this.touch(old);
+    if (old) this.drop(old);
+    const gl = this.comp.gl,
+      k = Math.min(1, SIDE / Math.max(f.w, f.h)),
+      w = Math.max(1, Math.round(f.w * k)),
+      h = Math.max(1, Math.round(f.h * k));
+    let tex = null;
+    while (this.all.size >= KEEP) {
+      const x = this.far();
+      if (!tex && x.pw === w && x.ph === h && x.tex.gen === this.comp.gen) {
+        tex = x.tex; // use its memory again
+        x.tex = null;
+      }
+      this.drop(x);
+    }
+    if (this.gen !== this.comp.gen) {
+      this.gen = this.comp.gen;
+      this.fb = [gl.createFramebuffer(), gl.createFramebuffer()];
+    }
+    if (!tex) {
+      tex = { id: gl.createTexture(), gen: this.comp.gen };
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, tex.id);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      this.comp.params(0);
+    }
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.fb[0]);
+    gl.framebufferTexture2D(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, f.tex.id, 0);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.fb[1]);
+    gl.framebufferTexture2D(gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex.id, 0);
+    gl.blitFramebuffer(0, 0, f.w, f.h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.LINEAR);
+    gl.framebufferTexture2D(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, null, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    const e = { id, ts: f.ts, dur: f.dur, tex, w: f.w, h: f.h, pw: w, ph: h, turn };
+    set.set(f.ts, e);
+    this.all.add(e);
+    return e;
+  }
+  // What to forget first: other clips' frames, oldest first, then whatever is farthest from the playhead.
+  far() {
+    let best = null,
+      gap = -1;
+    for (const e of this.all) {
+      if (e.id !== this.at?.id) return e;
+      const g = Math.abs(e.ts - this.at.t);
+      if (g > gap) {
+        gap = g;
+        best = e;
+      }
+    }
+    return best;
+  }
+  touch(e) {
+    this.all.delete(e);
+    this.all.add(e);
+    return e;
+  }
+  drop(e) {
+    this.all.delete(e);
+    this.by.get(e.id)?.delete(e.ts);
+    this.comp.free(e.tex);
+  }
+  clear() {
+    for (const e of [...this.all]) this.drop(e);
+    this.by.clear();
+  }
+  // The frame showing at t, or the closest one within `near` seconds.
+  get(id, t, near = 0) {
+    let best = null,
+      gap = Infinity;
+    for (const e of this.by.get(id)?.values() || []) {
+      if (e.tex.gen !== this.comp.gen) continue;
+      const g = t < e.ts - 1e-4 ? e.ts - t : t >= e.ts + e.dur - 1e-4 ? t - e.ts - e.dur + 1e-3 : 0;
+      if (g < gap) {
+        gap = g;
+        best = e;
+      }
+    }
+    return best && gap <= near ? this.touch(best) : null;
+  }
+}
+
+export class Scrubber {
+  constructor(F) {
+    this.F = F;
+    this.cache = new FrameCache(F.comp);
+    this.jobs = new Map(); // media id -> running backward fill
+    this.last = new Map(); // clip id -> source time last shown
+    this.speed = 0;
+    this.cost = 0.004; // seconds to prepare one frame, measured
+    F.scrub = this;
+  }
+  clear() {
+    this.cache.clear();
+    this.last.clear();
+    this.F.comp.free(this.scratch);
+    this.scratch = null;
+  }
+  simple(v) {
+    const m = this.F.mediaOf(v.c.m);
+    return m && m.kind !== 'image' && !unusable(m.id) && !v.c.fx?.some(e => e.type === 'person' && !e.off) ? m : null;
+  }
+  // Puts the best frame at hand on screen. True when it is the right one.
+  show(v) {
+    const m = this.simple(v);
+    if (!m) return this.F.ready(v.c, v.t);
+    const k = this.F.cursor(v.c);
+    this.pace(v);
+    this.cache.at = { id: m.id, t: v.t };
+    k.alt = null;
+    if (k.covers(v.t)) return true;
+    const e = this.cache.get(m.id, v.t);
+    if (e) {
+      k.alt = e;
+      this.ahead(m, v);
+      return true;
+    }
+    this.near(v);
+    return false;
+  }
+  near(v) {
+    const m = this.simple(v),
+      k = m && this.F.map.get(v.c.id);
+    if (k && !k.covers(v.t)) k.alt = this.cache.get(m.id, v.t, Math.abs(this.speed) > FAST ? 1.2 : 0.5) || k.alt;
+  }
+  // Seconds of source passed per second of dragging, smoothed. Negative means backward.
+  pace(v) {
+    const now = performance.now(),
+      d = v.t - (this.last.get(v.c.id) ?? v.t),
+      n = (d * 1000) / Math.max(8, now - (this.when || 0));
+    if (!this.last.has(v.c.id)) this.last.set(v.c.id, v.t);
+    if (!d) return;
+    this.when = now;
+    this.last.set(v.c.id, v.t);
+    this.speed = d * this.speed > 0 ? this.speed * 0.6 + n * 0.4 : n;
+  }
+  // Decodes what show() could not find.
+  fetch(v) {
+    const m = this.simple(v);
+    if (m && Math.abs(this.speed) > FAST) return this.jump(m, v);
+    return m && this.speed < 0 ? this.fill(m, v.t) : this.F.want(v.c, v.t);
+  }
+  // Going backward: get the next stretch before it is needed.
+  ahead(m, v) {
+    const t = v.t - Math.max(0.3, -this.speed * 0.35);
+    if (this.speed < 0 && this.speed > -FAST && t > 0 && !this.jobs.has(m.id) && !this.cache.get(m.id, t))
+      this.fill(m, t);
+  }
+  // The playhead rests: get the frames just before it, so that a drag back starts at once.
+  rest(vis) {
+    this.speed = 0;
+    for (const v of vis.slice(0, 2)) {
+      const m = this.simple(v);
+      if (!m) continue;
+      this.last.set(v.c.id, v.t);
+      this.cache.at = { id: m.id, t: v.t };
+      const t = v.t - 0.002;
+      if (t > 0 && !this.jobs.has(m.id) && !this.cache.get(m.id, v.t - 0.3)) this.fill(m, t);
+    }
+  }
+  // Fast drag: the key frame before t is one decode away. The exact frame follows when the drag rests.
+  async jump(m, v) {
+    const o = await openMedia(m, this.F.proxy).catch(() => null);
+    if (!o?.vs) return;
+    const key = await this.key(o, v.t);
+    if (key == null || v.t - key > 1.2) return this.F.want(v.c, v.t);
+    if (this.cache.get(m.id, key + 1e-3)) return;
+    const s = await o.vs.getSample(key).catch(() => null);
+    if (s) this.keep(m, o, s);
+  }
+  // Time of the key frame at or before t, on the clip's own clock.
+  async key(o, t) {
+    const b = o.base || 0,
+      k = await (o.keys ??= new MB.EncodedPacketSink(o.v)).getKeyPacket(t + b, { metadataOnly: true });
+    return k && Math.max(0, k.timestamp - b);
+  }
+  keep(m, o, s) {
+    const vf = s.toVideoFrame(),
+      f = { ts: s.timestamp, dur: s.duration || 0.033, w: vf.displayWidth, h: vf.displayHeight };
+    s.close();
+    f.tex = this.scratch = this.F.comp.upload(this.scratch, vf);
+    vf.close();
+    return this.cache.add(m.id, f, o.turn);
+  }
+  // Decodes the stretch that ends at t once, from a key frame, and keeps its frames.
+  fill(m, t, span = 1.2) {
+    const job = this.jobs.get(m.id);
+    if (job) return job.then(() => (this.cache.get(m.id, t) ? null : this.fill(m, t)));
+    const p = this.stretch(m, t, span)
+      .catch(e => console.warn(m.name, e))
+      .finally(() => this.jobs.delete(m.id));
+    this.jobs.set(m.id, p);
+    return p;
+  }
+  async stretch(m, t, span) {
+    const o = await openMedia(m, this.F.proxy);
+    if (!o.vs) return;
+    const key = await this.key(o, t),
+      // Keep only as many frames as the drag shows and this device can prepare in time.
+      gap = Math.abs(this.speed) * Math.max(1 / 120, this.cost * 1.3),
+      from = Math.max(0, Math.min(t - 0.6, Math.max(key ?? 0, t - Math.max(span, gap * 16)))),
+      t0 = performance.now();
+    let last = null,
+      n = 0;
+    for await (const s of o.vs.samples(from, t + 1e-3)) {
+      const end = s.timestamp + (s.duration || 0.033),
+        due = !last || s.timestamp - last.ts >= gap || end > t;
+      n++;
+      if (!due) {
+        s.close();
+        continue;
+      }
+      const had = this.cache.get(m.id, s.timestamp + 1e-3);
+      if (last) last.dur = Math.max(last.dur, s.timestamp - last.ts); // stands in for the ones left out
+      if (had) s.close();
+      last = had || this.keep(m, o, s);
+    }
+    if (n > 5) this.cost = this.cost * 0.5 + ((performance.now() - t0) / 1000 / n) * 0.5;
+  }
 }

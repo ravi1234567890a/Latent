@@ -178,7 +178,8 @@ export const A = (window.latentVideo = {
         const f = this.S.f;
         const t = setTimeout(() => $('#stage').classList.add('wait'), 250);
         try {
-          await this.frame(this.look ?? f, true);
+          const s = this.look == null && performance.now() < (this.scrubbing || 0);
+          await (s ? this.scrubTo(f) : this.frame(this.look ?? f, true));
           this.paint(this.look ?? f);
         } catch (e) {
           console.error(e);
@@ -187,7 +188,25 @@ export const A = (window.latentVideo = {
         $('#stage').classList.remove('wait');
       } while (this.again);
       this.busy = false;
+      clearTimeout(this.idle);
+      this.idle = setTimeout(() => {
+        if (!this.S.playing && !this.busy && !document.hidden)
+          this.scrub.rest(visibleClips(this.q, this.S.f, this.seqOf));
+      }, 300);
     })();
+  },
+  // While a finger or the mouse drags the playhead: show the nearest frame now, then the right one.
+  async scrubTo(f) {
+    const vis = visibleClips(this.q, f, this.seqOf),
+      miss = vis.filter(v => !this.scrub.show(v));
+    if (!miss.length) return;
+    const got = Promise.all(miss.map(v => this.scrub.fetch(v))).then(() => 0);
+    // Meanwhile, show the closest frame there is for wherever the playhead is by now.
+    while (await Promise.race([got, new Promise(r => setTimeout(r, 32, 1))])) {
+      for (const v of visibleClips(this.q, this.S.f, this.seqOf)) this.scrub.near(v);
+      this.paint(this.S.f);
+    }
+    for (const v of miss) this.scrub.show(v);
   },
   peekAt(f) {
     this.look = f;
@@ -241,7 +260,7 @@ export const A = (window.latentVideo = {
     if (!E) return;
     if (!restart && this.S.f >= (this.S.out ?? E) - 1) this.S.f = this.S.in ?? 0;
     const tok = (this.tok = {});
-    this.S.playing = true;
+    this.S.playing = this.F.playing = true;
     this.transport();
     const t0 = this.S.f / q.fps;
     if (this.S.rate === 1) {
@@ -323,7 +342,7 @@ export const A = (window.latentVideo = {
     if (!this.S.playing) return;
     this.tok = null;
     cancelAnimationFrame(this.raf);
-    this.S.playing = false;
+    this.S.playing = this.F.playing = false;
     this.S.rate = 1;
     this.S.playOut = false;
     this.au.stop();
@@ -350,6 +369,9 @@ export const A = (window.latentVideo = {
     this.S.f = f;
     this.tc();
     this.tl.draw();
+    clearTimeout(this.settle);
+    this.scrubbing = scrub ? performance.now() + 140 : 0;
+    if (scrub) this.settle = setTimeout(() => this.request(), 150); // full quality once it rests
     this.request();
     if (ch) {
       clearTimeout(this.pu);
@@ -1101,11 +1123,7 @@ export const A = (window.latentVideo = {
     this.tl.fit();
     this.save();
     if (off.length)
-      toast(
-        `${off.length} file${off.length > 1 ? 's are' : ' is'} missing.`,
-        ['Find', () => this.relink()],
-        9000,
-      );
+      toast(`${off.length} file${off.length > 1 ? 's are' : ' is'} missing.`, ['Find', () => this.relink()], 9000);
   },
   pick(accept) {
     const f = $('#file');
@@ -2255,6 +2273,7 @@ async function boot() {
     toast('This browser cannot decode video for editing. Chrome, Edge, or Safari 26 and later will work.', null, 15000);
   A.seqOf = id => A.p.seqs.find(s => s.id === id);
   A.F = new MD.Frames(A.C, id => A.media(id));
+  A.scrub = new MD.Scrubber(A.F);
   A.T = new TextLayer(A.C);
   A.au = new LiveAudio();
   A.env = {
