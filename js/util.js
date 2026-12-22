@@ -279,10 +279,15 @@ export const loadScript = (src) =>
   }));
 const jsons = {};
 export const loadJSON = (u) =>
-  (jsons[u] ||= fetch(u).then((r) => {
-    if (!r.ok) throw new Error(u);
-    return r.json();
-  }));
+  (jsons[u] ||= fetch(u)
+    .then((r) => {
+      if (!r.ok) throw new Error('Could not load ' + u);
+      return r.json();
+    })
+    .catch((e) => {
+      delete jsons[u]; // so the next use tries again
+      throw e;
+    }));
 export const fmtShutter = (t) => (!t ? '' : t >= 0.4 ? +t.toFixed(1) + ' s' : '1/' + Math.round(1 / t) + ' s');
 export const hash = (s) => {
   let a = 5381;

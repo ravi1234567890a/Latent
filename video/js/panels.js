@@ -23,7 +23,6 @@ import { isMove, moveTime } from './moves.js';
 import { FX, BLENDS, BLEND_MENU, curveFn } from './gl.js';
 import * as MD from './media.js';
 import { TITLE, TITLES, ANIMS_IN, ANIMS_OUT, KEEPS, UNITS, CAPS, CAPSTYLES, fontSet } from './text.js';
-import { FORMATS, PRESETS, supported, exportSeq } from './export.js';
 import * as AI from './ai.js';
 import { setParam, finishPath, COLOR } from './app.js';
 import { dsp } from './audio.js';
@@ -193,8 +192,13 @@ export function buildPanels(A) {
     if (m.thumb || m.poster) im.style.backgroundImage = `url("${m.thumb || m.poster}")`;
     const info = own
       ? [
-          m.kind === 'image' ? `${m.width} × ${m.height}` : clock(m.duration),
+          m.kind === 'image'
+            ? `${m.width} × ${m.height}`
+            : m.mi != null || m.mo != null
+              ? `${clock((m.mo ?? m.duration) - (m.mi ?? 0))} of ${clock(m.duration)}`
+              : clock(m.duration),
           m.fps && `${m.fps} fps${m.vfr ? ', variable' : ''}`,
+          m.proxy && 'light copy',
           own && mediaUse(m) ? `used ${mediaUse(m)}×` : '',
         ]
       : [clock(m.duration), m.lic];
@@ -207,7 +211,12 @@ export function buildPanels(A) {
         tabIndex: 0,
         'aria-label': m.name,
         title: m.credit || m.name,
-        onclick: () => (mobile() ? get().then(x => P.take(x)) : get().then(x => A.openSource(x))),
+        onclick: () => 
+          MD.missing.has(m.id)
+            ? A.relink()
+            : mobile()
+              ? get().then(x => P.take(x))
+              : get().then(x => A.openSource(x)),
         onkeydown: e => {
           if (e.key === 'Enter' && e.target === e.currentTarget) act();
         },
@@ -226,7 +235,7 @@ export function buildPanels(A) {
             }
             return x;
           },
-          len: m.duration || 5,
+          len: (m.mo ?? m.duration) - (m.mi ?? 0) || 5,
         }),
       },
       im,
@@ -234,7 +243,7 @@ export function buildPanels(A) {
         'div',
         { class: 'c' },
         h('b', null, m.name),
-        h('small', null, MD.missing.has(m.id) ? 'Offline. Import it again.' : info.filter(Boolean).join(' · ')),
+        h('small', null, MD.missing.has(m.id) ? 'Missing. Tap to find it.' : info.filter(Boolean).join(' · ')),
       ),
       btn(
         'plus',
@@ -245,11 +254,23 @@ export function buildPanels(A) {
         },
         { class: 'add' },
       ),
+      mobile() &&
+        m.kind !== 'image' &&
+        btn(
+          'scissors',
+          'Choose part of ' + m.name,
+          e => {
+            e.stopPropagation();
+            get().then(x => A.openSource(x));
+          },
+          { class: 'part' },
+        ),
     );
   };
   const mediaMenu = (m, e) =>
     menu(e.clientX, e.clientY, [
-      ['Open in source monitor', () => A.openSource(m)],
+      [mobile() ? 'Choose part of it' : 'Open in source viewer', () => A.openSource(m)],
+      m.kind !== 'image' && ['Make subclip from the chosen part', () => A.subclip(m)],
       ['Insert at playhead', () => A.addMedia(m, 'insert')],
       [
         'Rename',
@@ -281,14 +302,12 @@ export function buildPanels(A) {
             const x = f.files[0];
             if (!x) return;
             try {
-              const n = { kind: m.kind };
-              await MD.probe(x, n);
-              MD.setFile(m.id, x);
-              await MD.store.put('files', { id: m.id, blob: x }).catch(() => {});
-              A.F.clear();
-              A.edit('Replace file', () => {
-                Object.assign(m, n, { name: x.name, src: { type: 'file' }, thumb: n.thumb, proxy: false });
-              });
+              const n = await MD.probe(x, { kind: MD.kindOf(x) }),
+                w = A.unlike(m, n);
+              if (w && !(await confirmBox('Use this file?', `“${x.name}” is not like the one it replaces: ${w}.`, 'Use it')))
+                return;
+              await A.setMediaFile(m, x, n, true);
+              A.commit('Replace file', A.view());
             } catch (e) {
               toast(e.message);
             }
@@ -297,19 +316,8 @@ export function buildPanels(A) {
         },
       ],
       m.kind === 'video' && [
-        m.proxy ? 'Proxy is ready' : 'Make a light editing copy (proxy)',
-        async () => {
-          const p = progress('Making a proxy');
-          try {
-            await MD.makeProxy(m, f => p.set('Encoding a 540p copy. Export still uses the original.', f));
-            A.F.clear();
-            A.commit('Proxy', A.view());
-            toast('Proxy ready');
-          } catch (e) {
-            toast(e.message);
-          }
-          p.close();
-        },
+        m.proxy ? 'Light copy (proxy) is ready' : 'Make a light editing copy (proxy)',
+        () => A.proxies.add([m]),
         '',
         { disabled: m.proxy },
       ],
@@ -357,6 +365,13 @@ export function buildPanels(A) {
         }),
       ),
     );
+    const off = A.offline().length;
+    if (off)
+      b.append(
+        h('button', { class: 'b offbar', onclick: () => A.relink() }, `Find ${off} missing file${off > 1 ? 's' : ''}`),
+      );
+    b.append(A.proxies.bar);
+    A.proxies.show();
     if (bins.length)
       b.append(
         h(
@@ -602,6 +617,7 @@ export function buildPanels(A) {
                 'https://github.com/reactvideoeditor/remotion-templates',
               ],
               ['Media library', 'Mediabunny', 'MPL 2.0', 'https://mediabunny.dev'],
+              ['ProRes decoding', 'TurboRes and @mediabunny/prores', 'MPL 2.0', 'https://github.com/Vanilagy/turbores'],
               ['Speech model', 'NVIDIA NeMo Conformer CTC small', 'CC BY 4.0', 'https://github.com/k2-fsa/sherpa-onnx'],
               ['People and faces', 'MediaPipe', 'Apache 2.0', 'https://github.com/google-ai-edge/mediapipe'],
               ['Fonts', 'Fontsource, open font licences', 'OFL and Apache', 'https://fontsource.org'],
@@ -3255,226 +3271,6 @@ export function buildPanels(A) {
           'Create',
         ),
       ],
-    );
-  };
-  P.exportDialog = async () => {
-    const q = A.q,
-      E = M.seqEnd(q),
-      o = { format: V.xf || 'mp4', pre: 0, mbps: 0, kbps: 256, from: S.in ?? 0, to: S.out ?? E, w: q.w, h: q.h };
-    const sup = await supported(Math.min(q.w, 1920), Math.min(q.h, 1920), q.fps);
-    if (!sup[o.format]) o.format = sup.webm ? 'webm' : 'gif';
-    const issues = M.preflight(A.p, q, { missing: MD.missing, fonts: fontSet, from: o.from, to: o.to }),
-      bad = issues.some(i => i.lvl === 'error');
-    const info = h('p', { class: 'note' }),
-      hd = h('span');
-    let burn = q.caps.on !== false;
-    const auto = () =>
-      Math.max(
-        1.5,
-        +((o.w * o.h * q.fps * (o.format === 'hevc' || o.format === 'av1' ? 0.09 : 0.16)) / 1e6).toFixed(1),
-      );
-    const calc = () => {
-      const p = PRESETS[o.pre][1],
-        as = q.w / q.h;
-      if (p.w) {
-        o.w = p.w;
-        o.h = p.hh;
-      } else if (p.h) {
-        const short = Math.min(q.w, q.h),
-          k = p.h / short;
-        o.w = Math.round((q.w * k) / 2) * 2;
-        o.h = Math.round((q.h * k) / 2) * 2;
-      } else {
-        o.w = q.w;
-        o.h = q.h;
-      }
-      o.mbps = p.mbps || auto();
-      const F = FORMATS[o.format],
-        s = (o.to - o.from) / q.fps,
-        diff = p.w && Math.abs(p.w / p.hh - as) > 0.02;
-      info.textContent =
-        [
-          F.v ? `${o.w} × ${o.h}, ${q.fps} fps` : '',
-          `${clock(s)} long`,
-          F.v ? `about ${bytes((s * (o.mbps * 1e6 + o.kbps * 1e3)) / 8)}` : '',
-        ]
-          .filter(Boolean)
-          .join(', ') +
-        '.' +
-        (diff
-          ? ' This shape differs from the sequence, so the picture will be stretched. Use “Make a vertical version” instead.'
-          : '');
-      go.disabled = bad || !!diff;
-      mb.value = o.mbps;
-    };
-    const mb = h('input', {
-      type: 'number',
-      min: 0.5,
-      max: 200,
-      step: 0.5,
-      'aria-label': 'Megabits per second',
-      style: { width: '80px' },
-      onchange: () => {
-        o.mbps = clamp(+mb.value || 8, 0.5, 200);
-      },
-    });
-    const go = h(
-      'button',
-      {
-        class: 'go',
-        onclick: async () => {
-          V.xf = o.format;
-          d.close();
-          const ac = new AbortController(),
-            p = progress('Exporting ' + A.p.name, () => ac.abort());
-          const proj = structuredClone(A.p),
-            seq = proj.seqs.find(s => s.id === q.id);
-          let wl;
-          try {
-            wl = await navigator.wakeLock?.request('screen');
-          } catch {}
-          const t0 = performance.now();
-          try {
-            const blob = await exportSeq(proj, seq, o, {
-              signal: ac.signal,
-              setup: A.setup,
-              burn,
-              onProgress: (f, left) =>
-                p.set(`${Math.round(f * 100)}%` + (left > 1 ? `, about ${clock(left)} left` : ''), f),
-            });
-            p.close();
-            A.lastExport = { blob, ms: performance.now() - t0 };
-            done(blob, FORMATS[o.format].ext);
-          } catch (e) {
-            p.close();
-            if (e.name !== 'AbortError') {
-              console.error(e);
-              dialog('Export stopped', h('p', null, e.message), null);
-            } else toast('Export cancelled');
-          }
-          wl?.release?.();
-        },
-      },
-      icon('download'),
-      bad ? 'Fix the problems first' : 'Export',
-    );
-    void hd;
-    const d = dialog(
-      'Export',
-      h(
-        'div',
-        null,
-        field(
-          'Format',
-          select(
-            Object.entries(FORMATS)
-              .filter(([k]) => sup[k])
-              .map(([k, f]) => [k, f.name]),
-            o.format,
-            v => {
-              o.format = v;
-              calc();
-            },
-          ),
-        ),
-        field(
-          'Size',
-          select(
-            PRESETS.map((p, i) => [i, p[0]]),
-            0,
-            v => {
-              o.pre = +v;
-              calc();
-            },
-          ),
-        ),
-        field('Quality', mb, 'Mbps'),
-        S.in != null || S.out != null
-          ? field(
-              'Range',
-              select(
-                [
-                  ['r', 'Between in and out'],
-                  ['all', 'Whole sequence'],
-                ],
-                'r',
-                v => {
-                  o.from = v === 'r' ? (S.in ?? 0) : 0;
-                  o.to = v === 'r' ? (S.out ?? E) : E;
-                  calc();
-                },
-              ),
-            )
-          : null,
-        q.caps.items.length
-          ? check('Draw captions into the picture', burn, v => {
-              burn = v;
-            })
-          : null,
-        info,
-        h('h3', null, issues.length ? 'Checks' : 'Checks: nothing to fix'),
-        issues.slice(0, 12).map(i =>
-          h(
-            'button',
-            {
-              class: 'chk ' + i.lvl,
-              onclick: () => {
-                d.close();
-                if (i.clip) A.select([i.clip]);
-                A.seek(i.f);
-                A.tl.follow();
-              },
-            },
-            icon(i.lvl === 'error' ? 'circle-alert' : i.lvl === 'warn' ? 'triangle-alert' : 'info'),
-            h('span', { style: { flex: '1', minWidth: 0 } }, i.msg),
-            h('span', { class: 'tc' }, M.tc(i.f, q.fps)),
-          ),
-        ),
-        issues.length > 12 ? h('p', { class: 'note' }, `And ${issues.length - 12} more.`) : null,
-      ),
-      [h('button', { class: 'b', onclick: () => d.close() }, 'Cancel'), go],
-    );
-    calc();
-  };
-  const done = (blob, ext) => {
-    const url = URL.createObjectURL(blob),
-      n = A.fname(ext),
-      v = blob.type.startsWith('video')
-        ? h('video', {
-            src: url,
-            controls: true,
-            playsInline: true,
-            style: { width: '100%', maxHeight: '50vh', background: '#000', borderRadius: '6px' },
-          })
-        : blob.type.startsWith('audio')
-          ? h('audio', { src: url, controls: true, style: { width: '100%' } })
-          : blob.type === 'image/gif'
-            ? h('img', { src: url, alt: 'Exported GIF', style: { maxWidth: '100%' } })
-            : null;
-    const b = h(
-      'button',
-      {
-        class: 'go',
-        onclick: async () => {
-          b.disabled = true;
-          try {
-            await A.saveBlob(n, blob);
-            toast('Saved ' + n);
-            d.close();
-          } catch (e) {
-            toast('It was not saved. Try again.');
-          }
-          b.disabled = false;
-        },
-      },
-      icon('download'),
-      'Save ' + n,
-    );
-    const d = dialog(
-      'Your export is ready',
-      h('div', null, v, h('p', { class: 'note', style: { margin: '10px 0 0' } }, bytes(blob.size))),
-      [b],
-      () => URL.revokeObjectURL(url),
     );
   };
   P.keys = () => {
