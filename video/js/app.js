@@ -1,6 +1,6 @@
 // Application state, playback, editing commands and the program monitor.
 import * as M from './model.js';
-import { Compositor, visibleClips, BLENDS, FX } from './gl.js';
+import { Compositor, visibleClips, BLENDS, FX, outline } from './gl.js';
 import * as MD from './media.js';
 import { TextLayer, loadFonts, fontSet, TITLE, titleLayout, addFont } from './text.js';
 import { LiveAudio, dsp, mixdown } from './audio.js';
@@ -974,7 +974,12 @@ export const A = (window.latentVideo = {
           this.refresh(true);
           continue;
         }
-        if (m.mute) toast(`${f.name} has ${m.mute} sound, which this browser cannot play. The picture was imported without it.`, null, 8000);
+        if (m.mute)
+          toast(
+            `${f.name} has ${m.mute} sound, which this browser cannot play. The picture was imported without it.`,
+            null,
+            8000,
+          );
         MD.setFile(m.id, f);
         this.p.media.push(m);
         added.push(m);
@@ -1811,13 +1816,13 @@ A.overlay = function () {
     if (m.shape === 'path') {
       const sx = w / (m.w0 || w),
         sy = hh / (m.h0 || hh);
-      (m.pts || []).forEach((p, i) => {
-        const q = this.toScr(cx + p[0] * sx, cy + p[1] * sy);
+      outline(m).forEach((p, i) => {
+        const q = R(p[0] * sx, p[1] * sy);
         i ? x.lineTo(...q) : x.moveTo(...q);
       });
       if (!m.draw) x.closePath();
       x.stroke();
-      (m.pts || []).forEach((p, i) => dot(...this.toScr(cx + p[0] * sx, cy + p[1] * sy), 'p' + i));
+      (m.pts || []).forEach((p, i) => dot(...R(p[0] * sx, p[1] * sy), 'p' + i));
     } else {
       if (m.shape === 'rect') {
         for (const [a, b] of [
@@ -1993,8 +1998,14 @@ function bindMonitor() {
       if (D.k === 'mw' || D.k === 'mb') set(m, 'w', r(Math.max(8, Math.abs(lx) * 2)));
       if (D.k === 'mh' || D.k === 'mb') set(m, 'h', r(Math.max(8, Math.abs(ly) * 2)));
       if (D.k[0] === 'p') {
-        const p = JSON.parse(D.o).pts[+D.k.slice(1)];
-        m.pts[+D.k.slice(1)] = [r(p[0] + dx), r(p[1] + dy)];
+        const i = +D.k.slice(1),
+          p = JSON.parse(D.o).pts[i],
+          kx = D.v('w', 1) / (m.w0 || D.v('w', 1)) || 1,
+          ky = D.v('h', 1) / (m.h0 || D.v('h', 1)) || 1;
+        m.pts[i] = [
+          r(p[0] + (dx * Math.cos(a) - dy * Math.sin(a)) / kx),
+          r(p[1] + (dx * Math.sin(a) + dy * Math.cos(a)) / ky),
+        ];
       }
     } else if (D.k === 'm') {
       let nx = D.v('x') + dx,

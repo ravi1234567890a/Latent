@@ -65,10 +65,10 @@ void main(){ vec4 s=texture(t,uv), b=texture(d,uv); float k=op*(hasMask?texture(
 const MIXM = HEAD + `uniform sampler2D t,d,m; void main(){ o=mix(texture(d,uv),texture(t,uv),texture(m,uv).r); }`;
 const MASK =
   HEAD +
-  `uniform sampler2D prev; uniform bool first; uniform vec2 seq,c,hs; uniform float rot,feather,expand; uniform int shape; uniform bool inv; uniform int n; uniform vec2 pt[32]; uniform int op;
+  `uniform sampler2D prev; uniform bool first; uniform vec2 seq,c,hs; uniform float rot,feather,expand; uniform int shape; uniform bool inv; uniform int n; uniform vec2 pt[96]; uniform int op;
 void main(){ vec2 q=(vec2(uv.x,1.-uv.y)-.5)*seq; float sd; vec2 z=q-c; float a=-rot; z=mat2(cos(a),sin(a),-sin(a),cos(a))*z;
  if(shape==0){ vec2 h=max(hs,1.); float k=length(z/h); float kk=length(z/(h*h)); sd=k*(k-1.)/max(kk,1e-6); } else if(shape==1){ vec2 d=abs(z)-hs; sd=length(max(d,0.))+min(max(d.x,d.y),0.); }
- else { z=q-c; float d=1e18, s=1.; for(int i=0,j=n-1;i<n;j=i,i++){ vec2 e=pt[j]-pt[i], w=z-pt[i]; vec2 b=w-e*clamp(dot(w,e)/max(dot(e,e),1e-6),0.,1.); d=min(d,dot(b,b)); bvec3 g=bvec3(z.y>=pt[i].y,z.y<pt[j].y,e.x*w.y>e.y*w.x); if(all(g)||all(not(g)))s=-s; } sd=s*sqrt(d); }
+ else { float d=1e18, s=1.; for(int i=0,j=n-1;i<n;j=i,i++){ vec2 e=pt[j]-pt[i], w=z-pt[i]; vec2 b=w-e*clamp(dot(w,e)/max(dot(e,e),1e-6),0.,1.); d=min(d,dot(b,b)); bvec3 g=bvec3(z.y>=pt[i].y,z.y<pt[j].y,e.x*w.y>e.y*w.x); if(all(g)||all(not(g)))s=-s; } sd=s*sqrt(d); }
  sd-=expand; float v=1.-smoothstep(-feather-.7,feather+.7,sd); if(inv)v=1.-v; float p=first?0.:texture(prev,uv).r; if(!first)v=op==1?p*(1.-v):op==2?p*v:max(p,v); o=vec4(v,v,v,1.); }`;
 
 const U = 'uniform float ';
@@ -377,6 +377,29 @@ export const BLENDS = [
 export const BLEND_MENU = [
   0, 15, 7, 1, 11, 16, 17, 8, 2, 10, 6, 18, 3, 4, 5, 19, 20, 21, 22, 9, 23, 14, 24, 25, 26, 12, 13,
 ];
+
+// The edge of a drawn mask: its own points, or a curve through them. The shader takes up to 96 points.
+export function outline(m) {
+  const p = m.pts || [],
+    n = p.length;
+  if (!m.smooth || m.draw || n < 3) return p.slice(0, 96);
+  const k = Math.max(1, Math.min(12, Math.floor(96 / n))),
+    out = [];
+  for (let i = 0; i < n && out.length < 96; i++) {
+    const [a, b, c, d] = [-1, 0, 1, 2].map(o => p[(i + o + n) % n]);
+    for (let j = 0; j < k; j++) {
+      const t = j / k,
+        f = z =>
+          0.5 *
+          (2 * b[z] +
+            (c[z] - a[z]) * t +
+            (2 * a[z] - 5 * b[z] + 4 * c[z] - d[z]) * t * t +
+            (3 * b[z] - a[z] - 3 * c[z] + d[z]) * t * t * t);
+      out.push([f(0), f(1)]);
+    }
+  }
+  return out;
+}
 
 export class Compositor {
   constructor(canvas) {
@@ -976,11 +999,11 @@ export class Compositor {
     for (const m of ms) {
       const v = (n, d) => val(m, n, lt, d),
         n = this.fbo(),
-        pts = m.pts || [];
-      const f = new Array(64).fill(0),
+        pts = outline(m);
+      const f = new Array(192).fill(0),
         sx = v('w', 400) / (m.w0 || v('w', 400) || 1),
         sy = v('h', 300) / (m.h0 || v('h', 300) || 1);
-      pts.slice(0, 32).forEach((p, i) => {
+      pts.forEach((p, i) => {
         f[i * 2] = p[0] * sx;
         f[i * 2 + 1] = p[1] * sy;
       });
@@ -995,7 +1018,7 @@ export class Compositor {
         expand: v('expand', 0),
         shape: m.shape === 'rect' ? 1 : m.shape === 'path' ? 2 : 0,
         inv: m.inv ? 1 : 0,
-        n: Math.min(32, pts.length),
+        n: pts.length,
         pt: f,
         op: m.op === 'sub' ? 1 : m.op === 'and' ? 2 : 0,
       });
