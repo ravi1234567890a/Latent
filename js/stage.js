@@ -900,7 +900,9 @@ function maskPin(m) {
   }
   return engine().maskCentre(D.s, m, D.rec.p.masks.length);
 }
-const brushing = () => !D.pick && (D.tool === 'retouch' || (D.tool === 'masks' && D.comp && (D.comp.type === 'brush' || D.refine)));
+const brushing = () =>
+  !D.pick &&
+  ((D.tool === 'retouch' && D.retouch.mode !== 'portrait') || (D.tool === 'masks' && D.comp && (D.comp.type === 'brush' || D.refine)));
 function hover(x, y, e) {
   const on = brushing() && e.pointerType !== 'touch' && !e.target.closest?.('[data-h]');
   cur.hidden = !on;

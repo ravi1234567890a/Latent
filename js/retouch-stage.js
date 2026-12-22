@@ -53,9 +53,29 @@ export function retouchOverlay(o, { sv, hnd, toScr }) {
     });
     return;
   }
+  if (D.retouch.mode === 'portrait') {
+    (D.retouch.faces || []).forEach((f, i) => {
+      const a = toScr(f.box[0], f.box[1]),
+        b = toScr(f.box[0] + f.box[2], f.box[1] + f.box[3]),
+        x = (a[0] + b[0]) / 2,
+        y = Math.max(a[1], b[1]) + 18,
+        on = D.retouch.who === i;
+      if (D.retouch.faces.length > 1 && D.retouch.pins !== false)
+        o.push(
+          sv(
+            'g',
+            { class: 'hd', 'data-h': 'pf' + i },
+            sv('circle', { cx: x, cy: y, r: 22, fill: 'transparent' }),
+            sv('circle', { cx: x, cy: y, r: 11, fill: on ? c : '#fffd', stroke: '#0009' }),
+            sv('text', { x, y: y + 4, 'text-anchor': 'middle', 'font-size': 12, fill: '#1b1b1c' }, String(i + 1)),
+          ),
+        );
+    });
+    return;
+  }
   if (D.retouch.pins === false) return;
   D.rec.p.heals.forEach((q, i) => {
-    if (q.hide || (q.mode === 'patch' && !q.box)) return;
+    if (q.hide || q.mode === 'portrait' || (q.mode === 'patch' && !q.box)) return;
     const pts = q.box
         ? [[q.box[0] + q.box[2] / 2, q.box[1] + q.box[3] / 2]]
         : q.area?.only
@@ -118,6 +138,15 @@ export function retouchPointer({ x, y, hd, S, r }) {
       };
     }
     return {};
+  }
+  if (R.mode === 'portrait') {
+    if (hd?.startsWith('pf')) {
+      R.who = +hd.slice(2);
+      overlay();
+      emit('heals');
+      return {};
+    }
+    return null;
   }
   const refining = R.edit !== 'new' && isNew(p.heals[D.heal]);
   if (hd?.startsWith('hp') && !refining) {

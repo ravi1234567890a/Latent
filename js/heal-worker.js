@@ -855,7 +855,150 @@ const mixIn = ({ data, fill, soft, opacity }) => {
   return o;
 };
 
-const OPS = { heal, autoSource, spots, eraseIn, eraseOut, eraseMask, mixIn };
+// ---------- portrait ----------
+// Average of a over a square, three times over, counting only pixels the mask lets in, so hair and background stay out.
+function softBlur(a, m, w, h, sigma) {
+  const r = Math.max(1, Math.round(sigma * 0.94));
+  let u = new Float32Array(w * h),
+    v = Float32Array.from(m);
+  for (let i = 0; i < u.length; i++) u[i] = a[i] * m[i];
+  const run = (src, lines, len, step, jump) => {
+    const o = new Float32Array(src.length);
+    for (let l = 0; l < lines; l++) {
+      let s = 0;
+      for (let i = 0; i < r && i < len; i++) s += src[l * jump + i * step];
+      for (let i = 0; i < len; i++) {
+        if (i + r < len) s += src[l * jump + (i + r) * step];
+        if (i - r > 0) s -= src[l * jump + (i - r - 1) * step];
+        o[l * jump + i * step] = s;
+      }
+    }
+    return o;
+  };
+  const k = 1 / (2 * r + 1);
+  for (let n = 0; n < 3; n++) {
+    u = run(run(u, h, w, 1, w), w, h, w, 1);
+    v = run(run(v, h, w, 1, w), w, h, w, 1);
+    for (let i = 0; i < u.length; i++) {
+      u[i] *= k * k;
+      v[i] *= k * k;
+    }
+  }
+  for (let i = 0; i < u.length; i++) u[i] = v[i] > 1e-3 ? u[i] / v[i] : a[i];
+  return u;
+}
+// masks: 0..255 each. f: face width in pixels. The amounts are 0..1.
+function portrait({ data, w, h, f, skin, white, iris, teeth, under, skinA, toneA, shineA, underA, eyesA, teethA }) {
+  const n = w * h,
+    m = new Float32Array(n),
+    Y = new Float32Array(n),
+    Cr = new Float32Array(n),
+    Cb = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    m[i] = skin[i] / 255;
+    const r = data[i * 4],
+      g = data[i * 4 + 1],
+      b = data[i * 4 + 2];
+    Y[i] = 0.299 * r + 0.587 * g + 0.114 * b;
+    Cr[i] = r - Y[i];
+    Cb[i] = b - Y[i];
+  }
+  const y2 = Float32Array.from(Y),
+    r2 = Float32Array.from(Cr),
+    b2 = Float32Array.from(Cb);
+  const wide = toneA || shineA || underA,
+    Yw = wide && softBlur(Y, m, w, h, f * 0.09),
+    Rw = wide && softBlur(Cr, m, w, h, f * 0.09),
+    Bw = wide && softBlur(Cb, m, w, h, f * 0.09);
+  if (skinA) {
+    // Three layers: pores, blotches and the shape of the face. Blotches go, most of the pores stay, the shape is left alone.
+    const a = softBlur(Y, m, w, h, Math.max(0.8, f * 0.006)),
+      b = softBlur(Y, m, w, h, f * 0.03),
+      ar = softBlur(Cr, m, w, h, f * 0.012),
+      ab = softBlur(Cb, m, w, h, f * 0.012);
+    for (let i = 0; i < n; i++)
+      if (m[i]) {
+        const mid = a[i] - b[i],
+          fine = Y[i] - a[i],
+          k = skinA * m[i];
+        y2[i] -= k * ((0.95 * mid) / (1 + (mid / 20) ** 2) + (0.4 * fine) / (1 + (fine / 26) ** 2));
+        r2[i] += k * 0.8 * (ar[i] - Cr[i]);
+        b2[i] += k * 0.8 * (ab[i] - Cb[i]);
+      }
+  }
+  if (wide)
+    for (let i = 0; i < n; i++) {
+      if (!m[i]) continue;
+      if (toneA) {
+        const k = toneA * m[i] * 0.8;
+        r2[i] += k * (Rw[i] - r2[i]);
+        b2[i] += k * (Bw[i] - b2[i]);
+      }
+      if (shineA) {
+        // bright patches with little color in them, next to the skin around
+        const over = y2[i] - Yw[i] - 7,
+          pale = clampi((Rw[i] - Cr[i]) / 9 + 0.55, 0, 1);
+        if (over > 0) {
+          const k = shineA * m[i] * pale;
+          y2[i] -= k * over * 0.8;
+          r2[i] += k * 0.8 * (Rw[i] - r2[i]);
+          b2[i] += k * 0.8 * (Bw[i] - b2[i]);
+        }
+      }
+    }
+  if (underA) {
+    // lift the shadow under each eye toward the cheek below it; low frequencies only, so skin texture stays
+    const low = softBlur(Y, m, w, h, f * 0.022),
+      lr = softBlur(Cr, m, w, h, f * 0.022),
+      lb = softBlur(Cb, m, w, h, f * 0.022),
+      d = Math.round(f * 0.13);
+    for (let i = 0; i < n; i++) {
+      if (!under[i]) continue;
+      const k = (underA * under[i]) / 255,
+        q = i + d * w < n && m[i + d * w] > 0.5 ? i + d * w : i;
+      y2[i] += k * 0.75 * clampi(Yw[q] - low[i], 0, 45);
+      r2[i] += k * 0.6 * (Rw[q] - lr[i]);
+      b2[i] += k * 0.6 * (Bw[q] - lb[i]);
+    }
+  }
+  if (teethA)
+    for (let i = 0; i < n; i++) {
+      if (!teeth[i]) continue;
+      const r = data[i * 4],
+        g = data[i * 4 + 1],
+        b = data[i * 4 + 2],
+        mx = Math.max(r, g, b),
+        sat = (mx - Math.min(r, g, b)) / (mx || 1),
+        k = ((teethA * teeth[i]) / 255) * clampi((mx / 255 - 0.28) * 5, 0, 1) * clampi((0.6 - sat) * 5, 0, 1); // teeth, not gums or tongue
+      r2[i] *= 1 - 0.75 * k;
+      b2[i] *= 1 - 0.75 * k;
+      y2[i] += k * 0.16 * y2[i] * (1 - y2[i] / 290);
+    }
+  if (eyesA) {
+    const em = Float32Array.from({ length: n }, (_, i) => Math.max(white[i], iris[i]) / 255),
+      low = softBlur(Y, em, w, h, f * 0.012);
+    for (let i = 0; i < n; i++) {
+      if (!em[i]) continue;
+      const a = (eyesA * white[i]) / 255,
+        c = (eyesA * iris[i]) / 255;
+      r2[i] *= 1 - 0.6 * a + 0.35 * c;
+      b2[i] *= 1 - 0.6 * a + 0.35 * c;
+      y2[i] += a * 0.18 * y2[i] * (1 - y2[i] / 270) + c * (0.45 * y2[i] * (1 - y2[i] / 255) + 0.5 * (Y[i] - low[i]));
+    }
+  }
+  const o = new Uint8ClampedArray(data);
+  for (let i = 0; i < n; i++) {
+    if (y2[i] === Y[i] && r2[i] === Cr[i] && b2[i] === Cb[i]) continue;
+    const r = y2[i] + r2[i],
+      b = y2[i] + b2[i];
+    o[i * 4] = r;
+    o[i * 4 + 2] = b;
+    o[i * 4 + 1] = (y2[i] - 0.299 * r - 0.114 * b) / 0.587;
+  }
+  return o;
+}
+
+const OPS = { heal, autoSource, spots, eraseIn, eraseOut, eraseMask, mixIn, portrait };
 onmessage = ({ data: m }) => {
   try {
     const r = OPS[m.op](m.a);
