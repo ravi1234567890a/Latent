@@ -27,6 +27,7 @@ import {
 } from './ui.js';
 import * as X from './export.js';
 import { buildPanels } from './panels.js';
+import { saving, loadLast } from './projects.js';
 const { end, clamp, uid, val } = M,
   embedded = window.parent !== window;
 
@@ -147,36 +148,6 @@ export const A = (window.latentVideo = {
     this.panels?.update();
     this.overlay();
   },
-  save() {
-    if (!this.p.media.length && !this.q.clips.length && this.hist.stack.length < 2) return;
-    $('#save').textContent = 'Saving…';
-    clearTimeout(this.sv);
-    this.sv = setTimeout(async () => {
-      try {
-        const json = JSON.stringify(this.p);
-        await MD.store.put('projects', { id: this.p.id, name: this.p.name, modified: this.p.modified, json });
-        localStorage.setItem('latent-video-last', this.p.id);
-        if (Date.now() - (this.lastV || 0) > 6e4) {
-          this.lastV = Date.now();
-          await MD.store.put('versions', { id: this.p.id + '@' + Date.now(), pid: this.p.id, t: Date.now(), json });
-          const v = (await MD.store.keys('versions')).filter(k => k.startsWith(this.p.id)).sort();
-          for (const k of v.slice(0, -25)) await MD.store.del('versions', k);
-        }
-        $('#save').textContent = 'Saved on this device';
-      } catch (e) {
-        $('#save').textContent = 'Not saved. Use Save project file.';
-        if (!this.warned) {
-          this.warned = 1;
-          toast(
-            'This browser is not keeping data. Save a project file before you leave.',
-            ['Save file', () => this.saveFile()],
-            9000,
-          );
-        }
-      }
-    }, 350);
-  },
-
   // ---- picture
   async frame(f, exact) {
     const q = this.q,
@@ -1127,6 +1098,7 @@ export const A = (window.latentVideo = {
   async open(p) {
     this.pause();
     this.closeSource();
+    await this.flush(); // the project being left may still have an edit waiting to be saved
     this.F.clear();
     this.p = p;
     this.S.sel.clear();
@@ -1134,6 +1106,7 @@ export const A = (window.latentVideo = {
     this.S.in = this.S.out = null;
     this.S.tv = this.S.ta = null;
     this.hist = new M.History(p);
+    await this.reopened();
     this.tracks();
     const off = [];
     await Promise.all(
@@ -1169,114 +1142,6 @@ export const A = (window.latentVideo = {
     f.onchange = () => this.importFiles([...f.files]);
     f.click();
   },
-  async projects() {
-    const all = (await MD.store.all('projects').catch(() => [])).sort((a, b) => b.modified - a.modified),
-      vs = (await MD.store.all('versions').catch(() => [])).filter(v => v.pid === this.p.id).sort((a, b) => b.t - a.t);
-    const when = t => new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
-    const d = dialog(
-      'Projects',
-      h(
-        'div',
-        null,
-        h(
-          'div',
-          { class: 'bar' },
-          h(
-            'button',
-            {
-              class: 'go',
-              onclick: () => {
-                d.close();
-                const p = M.newProject();
-                this.open(p);
-              },
-            },
-            'New project',
-          ),
-          h(
-            'button',
-            {
-              class: 'b',
-              onclick: () => {
-                d.close();
-                this.pick('.json,application/json');
-              },
-            },
-            'Open project file',
-          ),
-          h('button', { class: 'b', onclick: () => this.saveFile() }, 'Save project file'),
-          h(
-            'button',
-            {
-              class: 'b',
-              onclick: () => {
-                d.close();
-                this.demo().then(p => this.open(p));
-              },
-            },
-            'Open the demo',
-          ),
-        ),
-        all.map(r =>
-          h(
-            'div',
-            { class: 'li' },
-            h(
-              'span',
-              {
-                role: 'button',
-                tabIndex: 0,
-                onclick: () => {
-                  d.close();
-                  this.open(JSON.parse(r.json));
-                },
-                onkeydown: e => e.key === 'Enter' && e.target.click(),
-              },
-              h('b', null, r.name + (r.id === this.p.id ? ' (open)' : '')),
-              h('small', null, when(r.modified)),
-            ),
-            r.id !== this.p.id &&
-              btn('trash-2', 'Delete ' + r.name, async e => {
-                const el = e.currentTarget.parentElement;
-                if (
-                  await confirmBox(
-                    'Delete project?',
-                    `“${r.name}” will be removed from this browser. This cannot be undone.`,
-                    'Delete',
-                  )
-                ) {
-                  await MD.store.del('projects', r.id);
-                  el.remove();
-                }
-              }),
-          ),
-        ),
-        vs.length > 1 &&
-          h(
-            'details',
-            { class: 'sec' },
-            h('summary', null, `Earlier versions of this project (${vs.length})`),
-            vs.map(v =>
-              h(
-                'button',
-                {
-                  class: 'li',
-                  onclick: () => {
-                    d.close();
-                    const p = JSON.parse(v.json);
-                    this.p = p;
-                    this.commit('Restore version', this.view());
-                    this.open(p);
-                  },
-                },
-                when(v.t),
-              ),
-            ),
-          ),
-      ),
-    );
-  },
-
   // ---- source monitor
   openSource(m) {
     this.pause();
@@ -2464,11 +2329,10 @@ async function boot() {
     await addFont(new File([f.blob], f.name)).catch(() => {});
   A.COLOR = COLOR;
   phoneCommands(A);
+  saving(A);
   let p = null;
   try {
-    const last = localStorage.getItem('latent-video-last'),
-      r = last && (await MD.store.get('projects', last));
-    if (r) p = JSON.parse(r.json);
+    p = await loadLast();
   } catch (e) {
     console.warn(e);
   }
@@ -2544,6 +2408,7 @@ async function boot() {
   };
   void fresh;
   A.ready = true;
+  A.sweep().catch(e => console.warn('clean-up', e));
 }
 boot().catch(e => {
   console.error(e);

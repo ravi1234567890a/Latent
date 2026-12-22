@@ -42,6 +42,7 @@ export const store = {
   put: (s, v) => run('latent-video', LV, s, 'readwrite', o => o.put(v)),
   del: (s, id) => run('latent-video', LV, s, 'readwrite', o => o.delete(id)),
   all: s => run('latent-video', LV, s, 'readonly', o => o.getAll()),
+  range: (s, a, b) => run('latent-video', LV, s, 'readonly', o => o.getAll(IDBKeyRange.bound(a, b))),
   keys: s => run('latent-video', LV, s, 'readonly', o => o.getAllKeys()),
 };
 export const shared = {

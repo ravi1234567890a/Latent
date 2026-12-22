@@ -910,6 +910,7 @@ export function buildHome(A) {
   A.home = async () => {
     A.pause();
     A.panels.close();
+    await A.flush();
     el.hidden = false;
     $('#app').inert = true;
     const all = (await MD.store.all('projects').catch(() => [])).sort((a, b) => b.modified - a.modified),
@@ -944,6 +945,13 @@ export function buildHome(A) {
             const b = e.currentTarget.getBoundingClientRect();
             menu(b.right - 200, b.bottom, [
               [
+                'Earlier versions',
+                async () => {
+                  await A.openWith(() => A.open(p));
+                  A.versions();
+                },
+              ],
+              [
                 'Duplicate',
                 async () => {
                   const n = { ...p, id: uid(), name: p.name + ' copy', modified: Date.now() };
@@ -959,7 +967,7 @@ export function buildHome(A) {
               [
                 'Delete',
                 async () => {
-                  await MD.store.del('projects', r.id);
+                  await A.trash(r);
                   row.remove();
                   toast(
                     r.name + ' deleted',
@@ -988,7 +996,8 @@ export function buildHome(A) {
           'button',
           {
             class: 'tophoto',
-            onclick: () => (window.parent.studio ? window.parent.studio.goto('photo') : (location.href = '../index.html')),
+            onclick: () =>
+              window.parent.studio ? window.parent.studio.goto('photo') : (location.href = '../index.html'),
           },
           icon('image'),
           'Photo',
