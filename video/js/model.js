@@ -60,6 +60,8 @@ export const DEF = {
   comp: 0,
   rev: 0,
   dn: 0,
+  vi: 0,
+  es: 0,
   fadeIn: 0,
   fadeOut: 0,
   dk: 0,

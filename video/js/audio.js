@@ -24,7 +24,8 @@ export function dsp(op, d, tr = []) {
   });
 }
 export const db = v => (v <= -60 ? 0 : 10 ** (v / 20));
-const special = c => (c.p?.sp ?? 1) !== 1 || c.k?.sp?.length || c.reverse || c.p?.dn > 0;
+const CLEAN = ['dn', 'vi', 'es', 'hum'], // clean-up that needs the whole clip at once
+  special = c => (c.p?.sp ?? 1) !== 1 || c.k?.sp?.length || c.reverse || CLEAN.some(k => c.p?.[k]);
 
 // All audible clips, with nested sequences flattened into the parent timeline.
 export function audible(p, q, depth = 0) {
@@ -65,7 +66,7 @@ export function audible(p, q, depth = 0) {
 const procCache = new Map();
 function processed(m, c, fps) {
   // whole-clip buffer for speed, ramps, reverse and noise reduction
-  const key = JSON.stringify([m.id, c.in, c.d, fps, c.p?.sp, c.k?.sp, c.reverse, c.p?.dn]);
+  const key = JSON.stringify([m.id, c.in, c.d, fps, c.p?.sp, c.k?.sp, c.reverse, ...CLEAN.map(k => c.p?.[k])]);
   let r = procCache.get(key);
   if (r) return r;
   r = (async () => {
@@ -83,7 +84,16 @@ function processed(m, c, fps) {
     }
     return dsp(
       'clip',
-      { ch, dn: (c.p?.dn || 0) / 100, reverse: c.reverse, map, n: Math.round(d * RATE) },
+      {
+        ch,
+        dn: (c.p?.dn || 0) / 100,
+        vi: (c.p?.vi || 0) / 100,
+        es: (c.p?.es || 0) / 100,
+        hum: c.p?.hum,
+        reverse: c.reverse,
+        map,
+        n: Math.round(d * RATE),
+      },
       ch.map(x => x.buffer),
     );
   })();

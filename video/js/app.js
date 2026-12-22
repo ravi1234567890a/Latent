@@ -1684,7 +1684,7 @@ export const MOTION = [
     'vigF',
     'grain',
   ],
-  SOUND = ['vol', 'pan', 'eqL', 'eqM', 'eqH', 'hp', 'lp', 'comp', 'rev', 'dn', 'fadeIn', 'fadeOut'];
+  SOUND = ['vol', 'pan', 'eqL', 'eqM', 'eqH', 'hp', 'lp', 'comp', 'rev', 'dn', 'vi', 'es', 'hum', 'fadeIn', 'fadeOut'];
 
 // ---- on-screen handles for motion, titles and masks
 A.geo = function (c) {

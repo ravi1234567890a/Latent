@@ -250,6 +250,137 @@ function xcorr(a, b) {
   }
   return { offset: B > n / 2 ? B - n : B, score: r[B] / (s || 1) };
 }
+// Voice isolation with RNNoise, a small network trained to keep speech and drop everything else.
+let rn;
+const loadRn = () =>
+  (rn ??= (async () => {
+    const r = await fetch(new URL('../lib/rnnoise.wasm', self.location.href));
+    if (!r.ok) throw new Error('The voice model could not be loaded.');
+    let mem;
+    const { instance } = await WebAssembly.instantiate(await r.arrayBuffer(), {
+      a: {
+        a: size => {
+          try {
+            mem.grow(Math.ceil((size - mem.buffer.byteLength) / 65536));
+            return 1;
+          } catch {
+            return 0;
+          }
+        },
+        b: (to, from, n) => new Uint8Array(mem.buffer).copyWithin(to, from, from + n),
+      },
+    });
+    const x = instance.exports; // c memory, d start-up, f create, g malloc, h destroy, j process one 480-sample frame
+    mem = x.c;
+    x.d();
+    return { x, mem, buf: x.g(480 * 4) };
+  })().catch(e => {
+    rn = null;
+    throw e;
+  }));
+async function isolate(ch, amt) {
+  const { x, mem, buf } = await loadRn(),
+    N = 480,
+    run = src => {
+      const len = src.length,
+        out = new Float32Array(len),
+        st = x.f(0),
+        frame = (at, keep) => {
+          const m = new Float32Array(mem.buffer, buf, N);
+          for (let i = 0; i < N; i++) m[i] = (src[at + i] || 0) * 32768;
+          x.j(st, buf, buf);
+          if (!keep) return;
+          const o = new Float32Array(mem.buffer, buf, N);
+          // the network answers one frame late
+          for (let i = 0; i < N; i++) {
+            const k = at - N + i;
+            if (k >= 0 && k < len) out[k] = (o[i] / 32768) * amt + src[k] * (1 - amt);
+          }
+        };
+      for (let i = 0; i < 60 && i * N < len; i++) frame(i * N); // let it learn the room first
+      for (let at = 0; at < len + N; at += N) frame(at, true);
+      x.h(st);
+      return out;
+    };
+  const same = ch.length > 1 && ch[0].every((v, i) => v === ch[1][i]),
+    a = run(ch[0]);
+  return [a, same ? a.slice() : run(ch[1])];
+}
+// one second-order filter over a whole channel, coefficients as in the Audio EQ Cookbook
+function biquad(x, type, f, Q) {
+  const w = (2 * Math.PI * f) / RATE,
+    c = Math.cos(w),
+    al = Math.sin(w) / (2 * Q),
+    a0 = 1 + al,
+    b = type === 'notch' ? [1, -2 * c, 1] : [(1 + c) / 2, -1 - c, (1 + c) / 2],
+    [b0, b1, b2] = b.map(v => v / a0),
+    a1 = (-2 * c) / a0,
+    a2 = (1 - al) / a0,
+    y = new Float32Array(x.length);
+  let x1 = 0,
+    x2 = 0,
+    y1 = 0,
+    y2 = 0;
+  for (let i = 0; i < x.length; i++) {
+    const v = b0 * x[i] + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+    x2 = x1;
+    x1 = x[i];
+    y2 = y1;
+    y1 = v;
+    y[i] = v;
+  }
+  return y;
+}
+// strength of a tone against its neighbours, for telling 50 Hz mains hum from 60 Hz
+function tone(x, f) {
+  const n = Math.min(x.length, RATE * 8),
+    g = f => {
+      let c = 0,
+        s = 0;
+      const w = (2 * Math.PI * f) / RATE;
+      for (let i = 0; i < n; i += 4) {
+        const h = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / n);
+        c += x[i] * h * Math.cos(w * i);
+        s += x[i] * h * Math.sin(w * i);
+      }
+      return Math.hypot(c, s);
+    };
+  return g(f) / (g(f - 4) + g(f + 4) + 1e-9);
+}
+function hum(ch, base) {
+  if (base === 'auto') {
+    const s = f => tone(ch[0], f) + tone(ch[0], f * 2) + tone(ch[0], f * 3),
+      a = s(50),
+      b = s(60);
+    if (Math.max(a, b) < 6) return ch;
+    base = a > b ? 50 : 60;
+  }
+  return ch.map(x => {
+    for (let k = 1; k <= 10; k++) x = biquad(x, 'notch', base * k, k < 4 ? 12 : 25);
+    return x;
+  });
+}
+// turns down only the hiss band, and only while it stands out over the rest of the voice
+function deess(ch, amt) {
+  const hi = ch.map(x => biquad(biquad(x, 'high', 5200, 0.54), 'high', 5200, 1.31)),
+    att = 1 - Math.exp(-1 / (RATE * 0.001)),
+    rel = 1 - Math.exp(-1 / (RATE * 0.06)),
+    max = 10 ** (-(amt * 16) / 20),
+    th = 0.5 - amt * 0.35,
+    out = ch.map(x => new Float32Array(x.length));
+  let eh = 0,
+    ea = 0;
+  for (let i = 0; i < ch[0].length; i++) {
+    const h = Math.max(Math.abs(hi[0][i]), Math.abs(hi[1][i])),
+      a = Math.max(Math.abs(ch[0][i]), Math.abs(ch[1][i]));
+    eh += (h - eh) * (h > eh ? att : rel);
+    ea += (a - ea) * (a > ea ? att : rel);
+    const r = eh / (ea + 1e-5),
+      g = r > th ? Math.max(max, th / r) : 1;
+    for (let c = 0; c < ch.length; c++) out[c][i] = ch[c][i] - hi[c][i] * (1 - g);
+  }
+  return out;
+}
 // lag of b against a in samples, within +-max, from the phase of the cross-spectrum so different microphones still match
 function align(a, b, max) {
   const n = 1 << Math.ceil(Math.log2(a.length + max)),
@@ -282,13 +413,16 @@ function align(a, b, max) {
   }
   return { lag: B, score: ar[(B + n) % n] / Math.sqrt(s / (2 * max + 1) || 1) };
 }
-onmessage = ({ data: d }) => {
+onmessage = async ({ data: d }) => {
   try {
     let r,
       t = [];
     if (d.op === 'clip') {
       let ch = d.ch;
+      if (d.hum) ch = hum(ch, d.hum);
       if (d.dn) ch = denoise(ch, d.dn);
+      if (d.vi) ch = await isolate(ch, d.vi);
+      if (d.es) ch = deess(ch, d.es);
       if (d.reverse) ch.forEach(c => c.reverse());
       r = d.map ? stretch(ch, d.map, d.n) : ch;
       t = r.map(c => c.buffer);

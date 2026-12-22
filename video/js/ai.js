@@ -60,7 +60,7 @@ export async function transcribeSeq(p, q, onp) {
   q = structuredClone(q);
   for (const c of q.clips)
     if (track(q, c.tr).kind === 'audio') {
-      for (const n of ['comp', 'dn', 'hp', 'lp', 'eqL', 'eqM', 'eqH', 'rev', 'fadeIn', 'fadeOut', 'vol']) {
+      for (const n of ['comp', 'dn', 'vi', 'es', 'hum', 'hp', 'lp', 'eqL', 'eqM', 'eqH', 'rev', 'fadeIn', 'fadeOut', 'vol']) {
         delete c.p?.[n];
         delete c.k?.[n];
       }

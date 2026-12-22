@@ -250,7 +250,14 @@ tests.record = async () => {
       A.panels.record();
       for (let i = 0; i < 60 && q.clips.length === n; i++) await wait(0.1);
       const c = A.q.clips.find(c => /^Voiceover/.test(c.name));
-      if (!c) return { fail: document.querySelector('#toasts').textContent, names: A.p.media.map(m => m.name), hud: !!document.querySelector('.rechud'), rec: A.S.recording, hushed };
+      if (!c)
+        return {
+          fail: document.querySelector('#toasts').textContent,
+          names: A.p.media.map(m => m.name),
+          hud: !!document.querySelector('.rechud'),
+          rec: A.S.recording,
+          hushed,
+        };
       const x = await AU.mixdown(A.p, A.q, 1.8, 3.6, k => k.id === c.id),
         y = await AU.mixdown(A.p, A.q, 1.8, 3.6, k => k.id !== c.id);
       const al = await AU.dsp('align', { a: y[0], b: x[0], max: 9600 });
@@ -280,6 +287,71 @@ tests.record = async () => {
     );
     await p.context().close();
   }
+};
+tests.clean = async () => {
+  const p = await open();
+  const r = await p.evaluate(async () => {
+    const A = latentVideo,
+      { v } = await scene(),
+      dry = await MD.pcm(v, 0, v.duration),
+      n = dry[0].length,
+      D = n / 48000,
+      pad = 96000,
+      run = (ch, o) => AU.dsp('clip', { ch: ch.map(c => c.slice()), n, ...o }),
+      out = {};
+    // speech with steady noise that carries on for two seconds after it
+    const noisy = [0, 1].map(() => new Float32Array(n + pad));
+    for (let i = 0; i < n + pad; i++) noisy[0][i] = noisy[1][i] = (dry[0][i] || 0) + (Math.random() - 0.5) * 0.06;
+    const t0 = performance.now(),
+      iso = await run(noisy, { vi: 1 });
+    out.ms = Math.round(performance.now() - t0);
+    const tail = x => rms(x[0], D + 0.6, D + 1.9) - rms(noisy[0], D + 0.6, D + 1.9);
+    out.tail = tail(iso);
+    out.speech = rms(iso[0], 0.5, D - 0.5) - rms(dry[0], 0.5, D - 0.5);
+    out.lag = (await AU.dsp('align', { a: noisy[0].slice(0, n), b: iso[0].slice(0, n), max: 2400 })).lag;
+    out.half = tail(await run(noisy, { vi: 0.5 }));
+    for (const f of [50, 60]) {
+      const h = [0, 1].map(() => new Float32Array(n));
+      for (let i = 0; i < n; i++) {
+        const z = [1, 2, 3, 5].reduce((s, k) => s + (Math.sin((2 * Math.PI * f * k * i) / 48000) * 0.05) / k, 0);
+        for (const c of [0, 1]) h[c][i] = dry[c][i] + z;
+      }
+      const y = await run(h, { hum: 'auto' }),
+        z = await run(dry, { hum: f });
+      out['hum' + f] = rms(
+        y[0].map((x, i) => x - z[0][i]),
+        1,
+        D - 1,
+      );
+      out.was = rms(
+        h[0].map((x, i) => x - dry[0][i]),
+        1,
+        D - 1,
+      );
+    }
+    const none = await run(dry, { hum: 'auto' });
+    out.untouched = none[0].reduce((m, x, i) => Math.max(m, Math.abs(x - dry[0][i])), 0);
+    // a burst of hiss inside a low tone
+    const s = [0, 1].map(() => new Float32Array(n));
+    for (let i = 0; i < n; i++)
+      s[0][i] = s[1][i] = i > 96000 && i < 110000 ? (Math.random() - 0.5) * 0.4 : Math.sin(i * 0.03) * 0.2;
+    const e = await run(s, { es: 0.8 });
+    out.ess = rms(e[0], 2.05, 2.25) - rms(s[0], 2.05, 2.25);
+    out.tone = rms(e[0], 0.5, 1.5) - rms(s[0], 0.5, 1.5);
+    const c = A.q.clips.find(c => c.role === 'dialogue' && M.track(A.q, c.tr).kind === 'audio');
+    c.p = { vi: 100 };
+    out.mix = rms((await AU.mixdown(A.p, A.q, 0, 3, k => k === c))[0], 0.5, 2.5);
+    return out;
+  });
+  console.log(JSON.stringify(r));
+  ok('noise without speech is gone', r.tail < -25);
+  ok('speech keeps its level', Math.abs(r.speech) < 4);
+  ok('no delay added', Math.abs(r.lag) < 5);
+  ok('half strength is about 6 dB', Math.abs(r.half + 6) < 1);
+  ok('50 and 60 Hz hum found and removed', r.hum50 < r.was - 20 && r.hum60 < r.was - 20);
+  ok('sound without hum is not changed', r.untouched === 0);
+  ok('S sounds soften, tone stays', r.ess < -4 && Math.abs(r.tone) < 0.5);
+  ok('works in the mix', r.mix > -60);
 };
 for (const [n, f] of Object.entries(tests))
   if (!only || only === n) {

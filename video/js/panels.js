@@ -591,6 +591,7 @@ export function buildPanels(A) {
                 'MIT',
                 'https://github.com/YahiaAngelo/Film-Luts',
               ],
+              ['Voice isolation', 'RNNoise by Xiph.Org and Mozilla, built by Jitsi', 'BSD', 'https://github.com/xiph/rnnoise'],
               ['Transitions', 'GL Transitions, by many authors', 'MIT', 'https://gl-transitions.com'],
               ['Media library', 'Mediabunny', 'MPL 2.0', 'https://mediabunny.dev'],
               ['Speech model', 'NVIDIA NeMo Conformer CTC small', 'CC BY 4.0', 'https://github.com/k2-fsa/sherpa-onnx'],
@@ -3260,7 +3261,9 @@ export function buildPanels(A) {
           ),
         ]),
         section('voice', 'Clean up and tone', [
+          p('vi', 'Voice isolation', 0, 100, 1, { key: false }),
           p('dn', 'Noise removal', 0, 100, 1, { key: false }),
+          p('es', 'Soften S sounds', 0, 100, 1, { key: false }),
           p('comp', 'Even out', 0, 100, 1, { key: false }),
           p('hp', 'Low cut Hz', 20, 1000, 1, { log: true, key: false }),
           p('lp', 'High cut Hz', 500, 20000, 1, { log: true, key: false }),
@@ -3268,6 +3271,22 @@ export function buildPanels(A) {
           p('eqM', 'Mid dB', -18, 18, 0.5, { key: false }),
           p('eqH', 'Treble dB', -18, 18, 0.5, { key: false }),
           p('rev', 'Reverb', 0, 100, 1, { key: false }),
+          field(
+            'Mains hum',
+            select(
+              [
+                ['', 'Leave'],
+                ['auto', 'Find and remove'],
+                [50, '50 Hz'],
+                [60, '60 Hz'],
+              ],
+              c.p?.hum || '',
+              v =>
+                A.edit('Mains hum', () => {
+                  for (const x of kindSel(true)) (x.p ??= {}).hum = v === 'auto' ? v : +v || undefined;
+                }),
+            ),
+          ),
           field(
             'Presets',
             select(
@@ -3283,7 +3302,7 @@ export function buildPanels(A) {
               '',
               v => {
                 const T = {
-                  voice: { hp: 85, eqL: -2, eqM: 1.5, eqH: 3, comp: 45, dn: 35 },
+                  voice: { hp: 85, eqL: -2, eqM: 1.5, eqH: 3, comp: 45, vi: 85, es: 35, hum: 'auto' },
                   phone: { hp: 420, lp: 3200, eqM: 6, comp: 60 },
                   radio: { hp: 300, lp: 4500, eqM: 4, comp: 80 },
                   room: { rev: 55, eqH: -2 },
@@ -3293,7 +3312,7 @@ export function buildPanels(A) {
                 if (T)
                   A.edit('Sound preset', () => {
                     for (const x of kindSel(true)) {
-                      for (const k of ['hp', 'lp', 'eqL', 'eqM', 'eqH', 'comp', 'dn', 'rev']) delete x.p?.[k];
+                      for (const k of ['hp', 'lp', 'eqL', 'eqM', 'eqH', 'comp', 'dn', 'vi', 'es', 'hum', 'rev']) delete x.p?.[k];
                       Object.assign((x.p ??= {}), T);
                     }
                   });
@@ -4158,7 +4177,7 @@ export function buildPanels(A) {
           } else if (x.a === 'set' && c && x.param in DEF && isFinite(x.value)) {
             let t = c;
             if (
-              ['vol', 'pan', 'fadeIn', 'fadeOut', 'comp', 'dn', 'eqL', 'eqM', 'eqH'].includes(x.param) &&
+              ['vol', 'pan', 'fadeIn', 'fadeOut', 'comp', 'dn', 'vi', 'es', 'eqL', 'eqM', 'eqH'].includes(x.param) &&
               M.track(q, c.tr).kind === 'video'
             )
               t = q.clips.find(o => o.link && o.link === c.link && M.track(q, o.tr).kind === 'audio') || c;
