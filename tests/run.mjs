@@ -39,6 +39,7 @@ const check = (name, ok) => {
   log(ok ? 'PASS' : 'FAIL', name);
 };
 const browser = await chromium.launch({
+  env: { ...process.env, LC_ALL: 'C.UTF-8' }, // so downloads keep names in any script
   executablePath: process.env.CHROME || '/usr/bin/google-chrome',
   args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--no-sandbox'],
 });
