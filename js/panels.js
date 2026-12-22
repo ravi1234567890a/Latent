@@ -38,6 +38,7 @@ import {
 } from './params.js';
 import { autoTone, autoWB, matchLook, BUILTIN, ADAPTIVE, parsePreset, parseCube, toXMP, wheelHue } from './recipes.js';
 import { spline, paramCurve, hueDir } from './engine.js';
+import { stampPreset, isOldLight, updateLight } from './light-tone.js';
 import { h, icon, btn, tbtn, toast, dialog, promptDlg, confirmDlg, menu, clamp, clone, uid, loadJSON, canvas, sleep, $ } from './util.js';
 import { lib, saveKV, emit, on } from './store.js';
 import { cvRun, solveUpright } from './merge.js';
@@ -202,6 +203,7 @@ const reset = (s) => {
 };
 const BODY = {
   light: () => [
+    !inMask() && oldLightNote(),
     row(
       tbtn('Auto', auto, '', 'wand'),
       !inMask() &&
@@ -421,6 +423,20 @@ const wbPresets = () => {
   f();
   return h('label.sel', h('span', 'White balance'), s);
 };
+const oldLightNote = () =>
+  isOldLight(D.rec.p) && [
+    hint(
+      'This photo was edited with the earlier light controls and still looks the same. Updating gives smoother tones and may shift the look a little.',
+    ),
+    row(
+      tbtn('Update light controls', () => {
+        updateLight(D.rec.p);
+        draw();
+        changed('Update light controls', ['light', 'curve']);
+        build();
+      }),
+    ),
+  ];
 async function auto() {
   const p = P();
   if (inMask()) {
@@ -2007,7 +2023,7 @@ export const allPresets = () => [...lib.presets, ...ADAPTIVE, ...BUILTIN];
 export function presetRecipe(base, pr, t = 1) {
   let p = clone(base);
   if (pr.p) {
-    const q = clone(pr.p);
+    const q = stampPreset(clone(pr.p), pr.builtin || ADAPTIVE.includes(pr));
     if (pr.p.curves) q.curves = { ...defaults().curves, ...q.curves };
     p = complete(mixRecipe(p, q, t));
   }
@@ -2029,7 +2045,7 @@ export function presetRecipe(base, pr, t = 1) {
             ...c,
             bmp: c.type === 'brush' || c.type === 'object' ? c.bmp : bmpKey(c) || undefined,
           })),
-          p: { ...maskDefaults(), ...clone(m.p) },
+          p: { ...maskDefaults(), ...stampPreset(clone(m.p), pr.builtin || ADAPTIVE.includes(pr)) },
         };
         q.id = uid();
         if (t !== 1)
