@@ -1404,6 +1404,31 @@ i.lab {
   text-overflow: ellipsis;
   max-width: 40%;
 }
+.duh {
+  padding: 0 16px;
+}
+.dga {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+  flex: none;
+}
+.kw.face {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+}
+.kw.face canvas {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+}
+.dg .ic small {
+  display: block;
+  padding: 0 6px 3px;
+  font-size: 11px;
+}
 .dg img {
   height: 130px;
   width: auto;
@@ -1653,6 +1678,7 @@ dialog .ic:only-child {
 }
 .pp {
   display: grid;
+  align-content: start;
   gap: 6px;
   text-align: center;
 }
