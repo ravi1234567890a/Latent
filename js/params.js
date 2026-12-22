@@ -150,6 +150,7 @@ export const SECTIONS = {
       S('gVert', 'Vertical', -100, 100),
       S('gHorz', 'Horizontal', -100, 100),
       S('gRot', 'Rotate', -15, 15, 0, { step: 0.1 }),
+      S('gSkew', 'Skew', -30, 30, 0, { step: 0.1 }),
       S('gAsp', 'Aspect', -100, 100),
       S('gScale', 'Scale', 50, 200, 100),
       S('gX', 'X offset', -100, 100, 0, { step: 0.1 }),
