@@ -113,6 +113,19 @@ const EASE = {
   out: t => 1 - (1 - t) ** 3,
   ease: t => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2),
 };
+// A keyframe with e: 'bez' has its own curve, b: [x1, y1, x2, y2], as in CSS cubic-bezier.
+function bezier([x1, y1, x2, y2], u) {
+  const f = (a, b, t) => 3 * a * t * (1 - t) ** 2 + 3 * b * t * t * (1 - t) + t ** 3;
+  let lo = 0,
+    hi = 1;
+  for (let i = 0; i < 22; i++) {
+    const m = (lo + hi) / 2;
+    if (f(x1, x2, m) < u) lo = m;
+    else hi = m;
+  }
+  return f(y1, y2, (lo + hi) / 2);
+}
+export const easeFn = k => (k.e === 'bez' && k.b ? u => bezier(k.b, u) : EASE[k.e] || EASE.linear);
 export function evalKeys(ks, t) {
   if (t <= ks[0].t) return ks[0].v;
   const n = ks.length;
@@ -121,7 +134,7 @@ export function evalKeys(ks, t) {
   while (ks[i].t < t) i++;
   const a = ks[i - 1],
     b = ks[i],
-    u = (EASE[a.e] || EASE.linear)((t - a.t) / (b.t - a.t || 1e-9));
+    u = easeFn(a)((t - a.t) / (b.t - a.t || 1e-9));
   return a.v + (b.v - a.v) * u;
 }
 // value of a parameter at local time t (seconds from the clip start)
@@ -157,7 +170,7 @@ export function sourceAdvance(c, t) {
   let s = 0;
   const n = Math.max(1, Math.ceil(t * 60)),
     h = t / n;
-  for (let i = 0; i < n; i++) s += evalKeys(ks, (i + 0.5) * h) * h;
+  for (let i = 0; i < n; i++) s += Math.max(0.02, evalKeys(ks, (i + 0.5) * h)) * h;
   return s;
 }
 export const srcSpan = (c, fps) => sourceAdvance(c, c.d / fps);
@@ -491,6 +504,25 @@ export function setSpeed(q, c, sp, push) {
     const set = q.clips.filter(o => o === c || (o.link && o.link === c.link));
     ripple(q, e0, c.s + d - e0, { except: new Set(set.map(o => o.id)), starts: { [c.tr]: e0 } });
   }
+}
+// After the speed curve changes, keep showing the same stretch of source and let the length follow.
+export function refitSpeed(q, c, span) {
+  const e0 = end(c),
+    set = [c, ...q.clips.filter(o => o !== c && o.link && o.link === c.link && o.s === c.s && end(o) === e0)];
+  let lo = 0,
+    hi = 1;
+  while (sourceAdvance(c, hi) < span && hi < 36000) hi *= 2;
+  for (let i = 0; i < 30; i++) {
+    const m = (lo + hi) / 2;
+    if (sourceAdvance(c, m) < span) lo = m;
+    else hi = m;
+  }
+  const d = Math.max(1, Math.round(hi * q.fps));
+  for (const o of set) {
+    o.d = d;
+    if (o !== c) (o.k ??= {}).sp = structuredClone(c.k?.sp || []);
+  }
+  rippleShift(q, e0, end(c) - e0, new Set(set.map(o => o.id)));
 }
 export function nest(p, q, ids) {
   const cs = q.clips.filter(c => ids.has(c.id) && unlocked(q, c));
