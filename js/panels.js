@@ -35,6 +35,7 @@ import {
 } from './params.js';
 import { mapping } from './geometry.js';
 import { autoWB, matchLook, ADAPTIVE } from './recipes.js';
+import { connectRetouch, retouchTool } from './retouch-ui.js';
 import { connectColor, mixerUI, gradeUI, clearViz } from './color-panels.js';
 import { isOldLight, updateLight } from './light-tone.js';
 import { autoLight, AUTO_KEYS } from './light-auto.js';
@@ -596,6 +597,7 @@ export const looks = async () => (lib.looks ||= await loadJSON('data/luts.json')
 // --- curve
 const curveUI = () => curveEditor({ P, changed, chips, row, bind: (f) => binds.push(f) });
 // Color mixer, point color and grading live in color-panels.js.
+connectRetouch({ slider, chips, row, sub, hint, changed, build });
 connectColor({ slider, chips, row, sub, P, inMask, changed, build: () => build(), sync, bind: (f) => (binds.push(f), f()) });
 
 // ---------- geometry, optics, blur ----------
@@ -774,7 +776,7 @@ export function build() {
         edit: editTool,
         presets: presetTool,
         crop: cropTool,
-        retouch: retouchTool,
+        retouch: () => retouchTool({ spots, redEyes }),
         masks: maskTool,
         quick: quickTool,
         history: histTool,
@@ -964,119 +966,7 @@ function cropTool() {
   ];
 }
 // --- retouch
-const RM = [
-  ['remove', 'Remove', 'eraser'],
-  ['heal', 'Heal', 'bandage'],
-  ['clone', 'Clone', 'stamp'],
-  ['redeye', 'Red eye', 'eye'],
-  ['gen', 'Generative', 'sparkles'],
-];
-const RT = {
-  remove: 'Paint over anything you want gone. It is rebuilt from the rest of the photo, on your device.',
-  heal: 'Copies texture from nearby and matches color and light.',
-  clone: 'Copies pixels exactly from another spot. Drag the dashed circle to choose where.',
-  redeye: 'Tap the red pupil.',
-  gen: 'Paint an area and describe what should be there. Needs your own API key in Settings.',
-};
-function retouchTool() {
-  const p = D.rec.p,
-    R = () => D.retouch,
-    q = D.heal != null ? p.heals[D.heal] : null;
-  return [
-    h('div.hd', h('h3', 'Retouch'), p.heals.length ? h('span.dim', p.heals.length + (p.heals.length > 1 ? ' spots' : ' spot')) : null),
-    chips(
-      RM,
-      () => D.retouch.mode,
-      (v) => {
-        D.retouch.mode = v;
-        D.heal = null;
-        build();
-        overlay();
-      },
-      '.scroll',
-    ),
-    hint(RT[D.retouch.mode]),
-    slider({ key: 'size', label: 'Brush size', min: 0.3, max: 30, step: 0.1, def: 3 }, R, { live: false, done() {} }),
-    ['heal', 'clone'].includes(D.retouch.mode) && [
-      slider({ key: 'feather', label: 'Feather', min: 0, max: 100, step: 1, def: 40 }, R, { live: false, done() {} }),
-      slider({ key: 'opacity', label: 'Opacity', min: 0, max: 100, step: 1, def: 100 }, R, { live: false, done() {} }),
-    ],
-    q &&
-      h(
-        'div.card',
-        h('b', (q.label || RM.find((r) => r[0] === q.mode)?.[1] || 'Spot') + ' ' + (D.heal + 1)),
-        q.mode !== 'remove' &&
-          slider({ key: 'opacity', label: 'Opacity', min: 0, max: 100, step: 1, def: 100 }, () => q, {
-            live: false,
-            done: () => {
-              refresh();
-              changed('Spot opacity', ['heals']);
-            },
-          }),
-        row(
-          q.dx != null &&
-            tbtn(
-              'New source',
-              () => {
-                q.dx = q.dx > 0 ? -q.dx * 0.8 : -q.dx * 1.2;
-                q.dy = -q.dy * 0.9 + 0.01;
-                refresh();
-                changed('Move source', ['heals']);
-              },
-              '',
-              'refresh-cw',
-            ),
-          tbtn(
-            'Delete',
-            () => {
-              p.heals.splice(D.heal, 1);
-              D.heal = null;
-              refresh();
-              changed('Delete spot', ['heals']);
-              build();
-            },
-            '',
-            'trash-2',
-          ),
-        ),
-      ),
-    sub('Automatic'),
-    row(
-      tbtn('Dust spots', () => spots('dust'), '', 'scan-search'),
-      tbtn('Blemishes', () => spots('blemish'), '', 'smile'),
-      tbtn('Red eyes', redEyes, '', 'eye'),
-    ),
-    row(tbtn('Open closed eyes', () => emit('openeyes'), '', 'scan-eye')),
-    p.heals.length > 0 &&
-      row(
-        tbtn(
-          p.off.heals ? 'Show retouching' : 'Hide retouching',
-          () => {
-            p.off.heals = !p.off.heals;
-            refresh();
-            changed('Toggle retouching', ['heals']);
-            build();
-          },
-          '',
-          p.off.heals ? 'eye' : 'eye-off',
-        ),
-        tbtn(
-          'Clear all',
-          async () => {
-            if (await confirmDlg('Clear retouching?', 'All spots on this photo will be removed. You can undo this.', 'Clear')) {
-              p.heals = [];
-              D.heal = null;
-              refresh();
-              changed('Clear retouching', ['heals']);
-              build();
-            }
-          },
-          '',
-          'trash-2',
-        ),
-      ),
-  ];
-}
+// The panel lives in retouch-ui.js, painting on the photo in retouch-stage.js.
 async function spots(kind) {
   setBusy(kind === 'dust' ? 'Looking for dust' : 'Looking for blemishes');
   try {

@@ -10,6 +10,7 @@ import { sampleColor } from './color-sample.js';
 import { curveInput } from './light-curve.js';
 import { beforeCurve } from './light-tone.js';
 import { emit, lib } from './store.js';
+import { retouchOverlay, retouchPointer } from './retouch-stage.js';
 
 export const D = {
   rec: null,
@@ -29,7 +30,7 @@ export const D = {
   showMask: 1,
   ov: [1, 0.2, 0.15],
   brush: { size: 6, soft: 60, flow: 100, erase: false, auto: false },
-  retouch: { mode: 'remove', size: 3, feather: 40, opacity: 100 },
+  retouch: { mode: 'remove', pick: 'paint', edit: 'new', size: 3, feather: 40, opacity: 100 },
   ref: null,
   grid: 'thirds',
   lights: 0,
@@ -83,7 +84,7 @@ export const setBusy = (t) => {
 export async function openPhoto(rec) {
   const id = rec.id;
   D.rec = app.cur = rec;
-  D.mask = D.comp = D.heal = null;
+  D.mask = D.comp = D.heal = D.found = null;
   D.pick = null;
   D.viz = null;
   D.zoom = 0;
@@ -569,47 +570,7 @@ export function overlay() {
         o.push(sv('line', { x1: e[0], y1: e[1], x2: rr[0], y2: rr[1], stroke: '#fff8' }), hnd(...rr, 'rr', 6));
       }
     }
-  if (D.tool === 'retouch') {
-    const L = Math.max(D.s.w, D.s.h);
-    D.rec.p.heals.forEach((q, i) => {
-      if (q.hide || (q.mode === 'patch' && !q.box)) return;
-      const pts = q.box ? [[q.box[0] + q.box[2] / 2, q.box[1] + q.box[3] / 2]] : q.pts,
-        [x, y] = toScr(...pts[pts.length >> 1]),
-        on = D.heal === i,
-        r = Math.max(5, (q.r || 0.01) * L * G.sc);
-      if (on) {
-        if (q.pts?.length > 1)
-          o.push(
-            sv('polyline', {
-              points: q.pts.map((p) => toScr(...p).join()).join(' '),
-              fill: 'none',
-              stroke: '#fff',
-              'stroke-opacity': 0.5,
-              'stroke-width': r * 2,
-              'stroke-linecap': 'round',
-              'stroke-linejoin': 'round',
-            }),
-          );
-        else o.push(sv('circle', { cx: x, cy: y, r, fill: 'none', stroke: '#fff', 'stroke-width': 2 }));
-        if (q.dx != null) {
-          const [a, b] = toScr(pts[pts.length >> 1][0] + q.dx, pts[pts.length >> 1][1] + q.dy);
-          o.push(
-            sv('line', { x1: x, y1: y, x2: a, y2: b, stroke: '#fff' }),
-            sv('circle', { cx: a, cy: b, r, fill: 'none', stroke: '#fff', 'stroke-dasharray': '4 3', 'stroke-width': 2 }),
-            hnd(a, b, 'hs', 6),
-          );
-        }
-      }
-      o.push(
-        sv(
-          'g',
-          { class: 'hd', 'data-h': 'hp' + i },
-          sv('circle', { cx: x, cy: y, r: 16, fill: 'transparent' }),
-          sv('circle', { cx: x, cy: y, r: on ? 7 : 5, fill: on ? c : '#fffc', stroke: '#0009' }),
-        ),
-      );
-    });
-  }
+  if (D.tool === 'retouch') retouchOverlay(o, { sv, hnd, toScr });
   if (D.pick?.guides || D.pick?.type === 'level' || (D.sec === 'geometry' && D.tool === 'edit')) {
     const line = (l, i) => {
       const a = toScr(l[0], l[1]),
@@ -1129,83 +1090,7 @@ function tool(x, y, hd, e) {
       };
     }
   }
-  if (D.tool === 'retouch') {
-    const R = D.retouch,
-      L = Math.max(D.s.w, D.s.h);
-    if (hd?.startsWith('hp')) {
-      const i = +hd.slice(2);
-      if (D.heal !== i) {
-        D.heal = i;
-        overlay();
-        emit('heals');
-        return {};
-      }
-      const q = p.heals[i];
-      if (!q.pts) return {};
-      const o = q.pts.map((v) => [...v]);
-      return {
-        move(a, b) {
-          const t = srcAt(a, b);
-          q.pts = o.map((v) => [v[0] + t[0] - S[0], v[1] + t[1] - S[1]]);
-          overlay();
-        },
-        up(_, __, m) {
-          if (m) {
-            if (q.mode !== 'clone') delete q.dx;
-            done('Move spot');
-            refresh();
-          }
-        },
-      };
-    }
-    if (hd === 'hs') {
-      const q = p.heals[D.heal],
-        d = [q.dx, q.dy];
-      return {
-        move(a, b) {
-          const t = srcAt(a, b);
-          q.dx = d[0] + t[0] - S[0];
-          q.dy = d[1] + t[1] - S[1];
-          overlay();
-        },
-        up() {
-          done('Move source');
-          refresh();
-        },
-      };
-    }
-    const l = [S.map((v) => +v.toFixed(4))];
-    D.live = { pts: l, r: brushR(), color: '#fff' };
-    overlay();
-    return {
-      cancel() {
-        D.live = null;
-      },
-      move(a, b) {
-        if (R.mode === 'redeye') return;
-        const t = srcAt(a, b),
-          z = l.at(-1);
-        if (Math.hypot((t[0] - z[0]) * D.s.w, (t[1] - z[1]) * D.s.h) > brushR() * L * 0.15) {
-          l.push(t.map((v) => +v.toFixed(4)));
-          overlay();
-        }
-      },
-      async up() {
-        D.live = null;
-        if (R.mode === 'gen') {
-          emit('generate', { pts: l, r: brushR() });
-          draw();
-          return;
-        }
-        p.heals.push({ id: uid(), mode: R.mode, pts: l, r: brushR(), feather: R.feather, opacity: R.opacity });
-        D.heal = p.heals.length - 1;
-        setBusy(R.mode === 'remove' ? 'Removing' : 'Healing');
-        await refresh();
-        done({ remove: 'Remove', heal: 'Heal', clone: 'Clone', redeye: 'Fix red eye' }[R.mode]);
-        emit('heals');
-      },
-    };
-  }
+  if (D.tool === 'retouch') return retouchPointer({ x, y, hd, S, r: brushR() });
   return null;
 }
 export const ratioOf = (p) => {

@@ -25,18 +25,21 @@ function shrink(d, w, h, W, H, ch) {
   return o;
 }
 // Fill masked pixels by matching patches from the surroundings, coarse to fine. Returns the offset field at working size.
-function patchFill(rgb, mask, w, h) {
+function patchFill(rgb, mask, w, h, init) {
   const levels = [];
   let W = w,
     H = h,
     a = rgb,
     m = mask;
   levels.push([a, m, W, H]);
-  while (Math.min(W, H) > 40 && levels.length < 6) {
+  const first = [];
+  if (init) first.push(init);
+  while (Math.min(W, H) > (init ? 90 : 40) && levels.length < 6) {
     const W2 = W >> 1,
       H2 = H >> 1;
     a = shrink(a, W, H, W2, H2, 3);
     m = shrink(m, W, H, W2, H2, 1).map((v) => (v > 0.05 ? 1 : 0));
+    if (init) first.push(shrink(first.at(-1), W, H, W2, H2, 3));
     W = W2;
     H = H2;
     levels.push([a, m, W, H]);
@@ -98,6 +101,11 @@ function patchFill(rgb, mask, w, h) {
           const q = N[p];
           for (let c = 0; c < 3; c++) cur[p * 3 + c] = src[q * 3 + c];
         }
+    } else if (init) {
+      for (const p of hole) {
+        N[p] = cand[(rnd() * cand.length) | 0];
+        if (mk[p]) for (let c = 0; c < 3; c++) cur[p * 3 + c] = first[L][p * 3 + c];
+      }
     } else {
       // seed colours inward
       for (const p of hole) N[p] = cand[(rnd() * cand.length) | 0];
@@ -474,9 +482,383 @@ function spots({ data, w, h, limit, kind, allow }) {
   }
   return keep;
 }
+// ---------- removal model: before and after ----------
+const EN = 512;
+const mirror = (a, ch) => {
+  const o = new a.constructor(a.length);
+  for (let y = 0; y < EN; y++)
+    for (let x = 0; x < EN; x++) for (let c = 0; c < ch; c++) o[(y * EN + x) * ch + c] = a[(y * EN + EN - 1 - x) * ch + c];
+  return o;
+};
+// One square of the photo at the size the model wants. A model pixel counts as hole when any of its photo pixels is.
+function eraseIn({ data, w, hole, t, flip }) {
+  const rgb = new Uint8Array(EN * EN * 3),
+    h2 = new Uint8Array(EN * EN),
+    sx = t.w / EN,
+    sy = t.h / EN;
+  for (let y = 0; y < EN; y++) {
+    const y0 = t.y + Math.floor(y * sy),
+      y1 = Math.max(y0 + 1, t.y + Math.min(t.h, Math.ceil((y + 1) * sy)));
+    for (let x = 0; x < EN; x++) {
+      const x0 = t.x + Math.floor(x * sx),
+        x1 = Math.max(x0 + 1, t.x + Math.min(t.w, Math.ceil((x + 1) * sx)));
+      let r = 0,
+        g = 0,
+        b = 0,
+        n = 0,
+        bad = 0;
+      for (let j = y0; j < y1; j++)
+        for (let i = x0; i < x1; i++) {
+          const q = j * w + i;
+          if (hole[q]) bad = 1;
+          r += data[q * 4];
+          g += data[q * 4 + 1];
+          b += data[q * 4 + 2];
+          n++;
+        }
+      const o = y * EN + x;
+      rgb[o * 3] = r / n + 0.5;
+      rgb[o * 3 + 1] = g / n + 0.5;
+      rgb[o * 3 + 2] = b / n + 0.5;
+      h2[o] = bad;
+    }
+  }
+  return flip ? { rgb: mirror(rgb, 3), hole: mirror(h2, 1) } : { rgb, hole: h2 };
+}
+// For every hole pixel, find the known patch that looks most like what the model drew there.
+function matchPatches(img, mk, W, H) {
+  const R = 2,
+    I = new Int32Array((W + 1) * (H + 1));
+  for (let y = 0; y < H; y++) {
+    let s = 0;
+    for (let x = 0; x < W; x++) {
+      s += mk[y * W + x];
+      I[(y + 1) * (W + 1) + x + 1] = I[y * (W + 1) + x + 1] + s;
+    }
+  }
+  const ok = new Uint8Array(W * H),
+    cand = [],
+    todo = [];
+  for (let y = 0; y < H; y++)
+    for (let x = 0; x < W; x++) {
+      const p = y * W + x;
+      if (mk[p]) todo.push(p);
+      if (x < R || y < R || x >= W - R || y >= H - R) continue;
+      const a = y - R,
+        b = y + R + 1,
+        c = x - R,
+        d = x + R + 1;
+      if (I[b * (W + 1) + d] - I[a * (W + 1) + d] - I[b * (W + 1) + c] + I[a * (W + 1) + c] === 0) {
+        ok[p] = 1;
+        cand.push(p);
+      }
+    }
+  if (!cand.length) return null;
+  let seed = 11;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const N = new Int32Array(W * H).fill(-1),
+    D = new Float32Array(W * H);
+  const dist = (p, q, lim) => {
+    const x = clampi(p % W, R, W - R - 1),
+      y = clampi((p / W) | 0, R, H - R - 1),
+      c0 = y * W + x;
+    let s = 0;
+    for (let j = -R; j <= R; j++)
+      for (let i = -R; i <= R; i++) {
+        const a = (c0 + j * W + i) * 3,
+          b = (q + j * W + i) * 3,
+          u = img[a] - img[b],
+          v = img[a + 1] - img[b + 1],
+          z = img[a + 2] - img[b + 2];
+        s += u * u + v * v + z * z;
+        if (s > lim) return s;
+      }
+    return s;
+  };
+  for (const p of todo) {
+    N[p] = cand[(rnd() * cand.length) | 0];
+    D[p] = dist(p, N[p], 1e12);
+  }
+  for (let it = 0; it < 6; it++) {
+    const st = it & 1 ? -1 : 1;
+    for (let z = st > 0 ? 0 : todo.length - 1; z >= 0 && z < todo.length; z += st) {
+      const p = todo[z],
+        x = p % W,
+        y = (p / W) | 0;
+      const tryq = (q) => {
+        if (q >= 0 && q < W * H && ok[q] && q !== N[p]) {
+          const d = dist(p, q, D[p]);
+          if (d < D[p]) {
+            D[p] = d;
+            N[p] = q;
+          }
+        }
+      };
+      const a = x - st,
+        b = y - st;
+      if (a >= 0 && a < W && N[y * W + a] >= 0) tryq(N[y * W + a] + st);
+      if (b >= 0 && b < H && N[b * W + x] >= 0) tryq(N[b * W + x] + st * W);
+      for (let r = Math.max(W, H); r >= 1; r >>= 1) {
+        const q = N[p];
+        tryq(
+          clampi(((q / W) | 0) + (((rnd() * 2 - 1) * r) | 0), R, H - R - 1) * W +
+            clampi((q % W) + (((rnd() * 2 - 1) * r) | 0), R, W - R - 1),
+        );
+      }
+    }
+  }
+  // How foreign the model's picture is to this photo: the share of it that nothing nearby resembles.
+  let odd = 0;
+  for (const p of todo) if (D[p] > 25 * 1400) odd++;
+  return { nn: N, odd: odd / (todo.length || 1) };
+}
+// Patches come from places with slightly different light, which shows as steps in a plain sky. Keep each patch's own
+// changes from pixel to pixel, drop the steps between patches, and let the photo around the hole set the level.
+function joinPatches(img, nn, src, mk, W, H) {
+  const list = [],
+    at = new Int32Array(W * H).fill(-1);
+  for (let p = 0; p < W * H; p++) if (mk[p] && nn[p] >= 0) at[p] = list.push(p) - 1;
+  const n = list.length,
+    nb = new Int32Array(n * 4).fill(-1),
+    gr = new Float32Array(n * 12),
+    cnt = new Uint8Array(n),
+    u = Float32Array.from(img),
+    step = [-1, 1, -W, W];
+  let fixed = 0;
+  for (let k = 0; k < n; k++) {
+    const p = list[k],
+      x = p % W,
+      y = (p / W) | 0,
+      q = nn[p];
+    for (let d = 0; d < 4; d++) {
+      if ((d === 0 && !x) || (d === 1 && x === W - 1) || (d === 2 && !y) || (d === 3 && y === H - 1)) continue;
+      const r = p + step[d];
+      if (mk[r] && at[r] < 0) continue;
+      let far = 0;
+      for (let c = 0; c < 3; c++) {
+        let g = src[q * 3 + c] - src[(q + step[d]) * 3 + c];
+        if (mk[r]) g = (g + src[(nn[r] - step[d]) * 3 + c] - src[nn[r] * 3 + c]) / 2;
+        else far = Math.max(far, Math.abs(src[r * 3 + c] + g - img[p * 3 + c]));
+        gr[k * 12 + d * 3 + c] = g;
+      }
+      if (far > 32) continue; // something was left standing at the edge; do not let its color run in
+      if (!mk[r]) fixed++;
+      nb[k * 4 + d] = r;
+      cnt[k]++;
+    }
+  }
+  if (fixed < 8) return img;
+  for (let it = 0; it < 500; it++)
+    for (let z = 0; z < n; z++) {
+      const k = it & 1 ? n - 1 - z : z,
+        m = cnt[k];
+      if (!m) continue;
+      const p = list[k] * 3;
+      for (let c = 0; c < 3; c++) {
+        let s = 0;
+        for (let d = 0; d < 4; d++) {
+          const r = nb[k * 4 + d];
+          if (r >= 0) s += u[r * 3 + c] + gr[k * 12 + d * 3 + c];
+        }
+        u[p + c] += 1.93 * (s / m - u[p + c]);
+      }
+    }
+  for (const p of list) for (let c = 0; c < 3; c++) u[p * 3 + c] = clampi(u[p * 3 + c], img[p * 3 + c] - 45, img[p * 3 + c] + 45);
+  return u;
+}
+// Put the model's answer back at full size: its picture, real grain and texture from matching places, and a smooth
+// correction so that color and light agree with the photo all round the edge.
+function eraseOut({ data, w, hole, t, flip, out, low, way }) {
+  if (flip && out) {
+    out = mirror(out, 3);
+  }
+  if (flip) low = mirror(low, 3);
+  let Q = EN; // size of the pictures that pick() reads
+  const pick = (a, x, y, c) => {
+    const EN = Q,
+      sx = EN / t.w,
+      sy = EN / t.h,
+      u = clampi((x - t.x + 0.5) * sx - 0.5, 0, EN - 1),
+      v = clampi((y - t.y + 0.5) * sy - 0.5, 0, EN - 1),
+      x0 = u | 0,
+      y0 = v | 0,
+      x1 = x0 < EN - 1 ? x0 + 1 : x0,
+      y1 = y0 < EN - 1 ? y0 + 1 : y0,
+      a1 = u - x0,
+      b1 = v - y0;
+    return (
+      (a[(y0 * EN + x0) * 3 + c] * (1 - a1) + a[(y0 * EN + x1) * 3 + c] * a1) * (1 - b1) +
+      (a[(y1 * EN + x0) * 3 + c] * (1 - a1) + a[(y1 * EN + x1) * 3 + c] * a1) * b1
+    );
+  };
+  // patch matching at a quarter of the model's area
+  const G = EN / 2,
+    mk = new Uint8Array(G * G),
+    g = new Float32Array(G * G * 3);
+  let nn = null,
+    odd = 0;
+  {
+    for (let y = 0; y < G; y++)
+      for (let x = 0; x < G; x++) {
+        const X0 = t.x + Math.floor((x * t.w) / G),
+          Y0 = t.y + Math.floor((y * t.h) / G),
+          X1 = Math.min(t.x + t.w - 1, X0 + Math.ceil(t.w / G)),
+          Y1 = Math.min(t.y + t.h - 1, Y0 + Math.ceil(t.h / G));
+        let bad = 0;
+        for (let j = Y0; j <= Y1 && !bad; j++)
+          for (let i = X0; i <= X1; i++)
+            if (hole[j * w + i]) {
+              bad = 1;
+              break;
+            }
+        mk[y * G + x] = bad;
+        const a = bad && out ? out : low;
+        for (let c = 0; c < 3; c++) {
+          const q = (2 * y * EN + 2 * x) * 3 + c;
+          g[(y * G + x) * 3 + c] = (a[q] + a[q + 3] + a[q + EN * 3] + a[q + EN * 3 + 3]) / 4;
+        }
+      }
+    if (out) ({ nn, odd } = matchPatches(g, mk, G, G) || { nn: null, odd: 1 });
+    if (way !== 'model') {
+      // rebuild the hole from patches of the photo; the model's picture, if there is one, is the starting point
+      const f = patchFill(g, mk, G, G, out && g);
+      if (f.nnf) {
+        nn = f.nnf;
+        out = joinPatches(f.img, nn, g, mk, G, G);
+        low = g;
+        Q = G;
+      }
+    }
+  }
+  const [fx0, fy0, fx1, fy1] = t.fill,
+    m = Math.ceil(Math.max(6, (t.w / EN) * 5)),
+    bx = Math.max(t.x, fx0 - m),
+    by = Math.max(t.y, fy0 - m),
+    bw = Math.min(t.x + t.w, fx1 + m) - bx,
+    bh = Math.min(t.y + t.h, fy1 + m) - by,
+    diff = new Float32Array(bw * bh * 3),
+    inside = new Uint8Array(bw * bh);
+  for (let y = 0; y < bh; y++)
+    for (let x = 0; x < bw; x++) {
+      const p = y * bw + x,
+        q = (by + y) * w + bx + x;
+      if (hole[q]) inside[p] = 1;
+    }
+  // The model redraws the whole square, so only its hole pixels mean anything. Compare the photo just outside the edge
+  // with the model just inside it, in small blocks, and keep the correction gentle so that real edges are not smeared.
+  const B = Math.max(4, Math.ceil(Math.max(bw, bh) / 96)),
+    BW = Math.ceil(bw / B),
+    BH = Math.ceil(bh / B);
+  const known = new Uint8Array(bw * bh).fill(1);
+  for (let j = 0; j < BH; j++)
+    for (let i = 0; i < BW; i++) {
+      const s1 = [0, 0, 0],
+        s2 = [0, 0, 0];
+      let n1 = 0,
+        n2 = 0;
+      for (let y = j * B; y < Math.min(bh, j * B + B); y++)
+        for (let x = i * B; x < Math.min(bw, i * B + B); x++) {
+          const q = (by + y) * w + bx + x;
+          if (inside[y * bw + x]) {
+            n2++;
+            for (let c = 0; c < 3; c++) s2[c] += pick(out, bx + x, by + y, c);
+          } else {
+            n1++;
+            for (let c = 0; c < 3; c++) s1[c] += data[q * 4 + c];
+          }
+        }
+      if (n1 < B || n2 < B) continue;
+      const d = s1.map((v, c) => v / n1 - s2[c] / n2);
+      if (Math.max(...d.map(Math.abs)) > 26) continue; // a real edge runs along here
+      for (let y = j * B; y < Math.min(bh, j * B + B); y++)
+        for (let x = i * B; x < Math.min(bw, i * B + B); x++) {
+          const p = y * bw + x;
+          known[p] = 0;
+          for (let c = 0; c < 3; c++) diff[p * 3 + c] = clampi(d[c], -14, 14);
+        }
+    }
+  const mem = membrane(diff, known, bw, bh),
+    res = new Uint8ClampedArray(data),
+    left = new Uint8Array(hole);
+  for (let y = fy0; y < fy1; y++)
+    for (let x = fx0; x < fx1; x++) {
+      const p = y * w + x;
+      if (!hole[p] || x < t.x || y < t.y || x >= t.x + t.w || y >= t.y + t.h) continue;
+      left[p] = 0;
+      let u = -1,
+        v = -1;
+      if (nn) {
+        const gx = clampi((((x - t.x) * G) / t.w) | 0, 0, G - 1),
+          gy = clampi((((y - t.y) * G) / t.h) | 0, 0, G - 1),
+          q = nn[gy * G + gx];
+        if (q >= 0) {
+          u = x + Math.round((((q % G) - gx) * t.w) / G);
+          v = y + Math.round(((((q / G) | 0) - gy) * t.h) / G);
+          if (u < t.x || v < t.y || u >= t.x + t.w || v >= t.y + t.h || hole[v * w + u]) u = -1;
+        }
+      }
+      for (let c = 0; c < 3; c++) {
+        let z = pick(out, x, y, c) + mem(x - bx, y - by, c);
+        if (u >= 0) z += data[(v * w + u) * 4 + c] - pick(low, u, v, c);
+        res[p * 4 + c] = z;
+      }
+    }
+  return { data: res, left, odd };
+}
+// Grow a selection by a few pixels and make the soft edge used for blending.
+function eraseMask({ mask, w, h, grow }) {
+  const run = (a, r, f) => {
+    // sliding maximum of a 0/1 mask through counts
+    const o = new Uint8Array(a.length);
+    for (let l = 0; l < f.lines; l++) {
+      let s = 0;
+      for (let i = 0; i < r && i < f.len; i++) s += a[l * f.jump + i * f.step];
+      for (let i = 0; i < f.len; i++) {
+        if (i + r < f.len) s += a[l * f.jump + (i + r) * f.step];
+        if (i - r > 0) s -= a[l * f.jump + (i - r - 1) * f.step];
+        o[l * f.jump + i * f.step] = s > 0 ? 1 : 0;
+      }
+    }
+    return o;
+  };
+  let hole = new Uint8Array(w * h);
+  for (let i = 0; i < hole.length; i++) hole[i] = mask[i] > 100 ? 1 : 0;
+  hole = run(run(hole, grow, { lines: h, len: w, step: 1, jump: w }), grow, { lines: w, len: h, step: w, jump: 1 });
+  // distance from the edge, counted up to grow
+  const d = new Float32Array(w * h).fill(1e6);
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const p = y * w + x;
+      if (!hole[p]) d[p] = 0;
+      else {
+        if (x) d[p] = Math.min(d[p], d[p - 1] + 1, y ? d[p - w - 1] + 1.4 : 1e6);
+        if (y) d[p] = Math.min(d[p], d[p - w] + 1, x < w - 1 ? d[p - w + 1] + 1.4 : 1e6);
+      }
+    }
+  const soft = new Uint8Array(w * h);
+  for (let y = h - 1; y >= 0; y--)
+    for (let x = w - 1; x >= 0; x--) {
+      const p = y * w + x;
+      if (!d[p]) continue;
+      if (x < w - 1) d[p] = Math.min(d[p], d[p + 1] + 1, y < h - 1 ? d[p + w + 1] + 1.4 : 1e6);
+      if (y < h - 1) d[p] = Math.min(d[p], d[p + w] + 1, x ? d[p + w - 1] + 1.4 : 1e6);
+      soft[p] = Math.min(1, d[p] / (grow + 1)) * 255;
+    }
+  return { hole, soft };
+}
+const mixIn = ({ data, fill, soft, opacity }) => {
+  const o = new Uint8ClampedArray(data);
+  for (let i = 0; i < soft.length; i++) {
+    const a = (soft[i] / 255) * opacity;
+    if (a) for (let c = 0; c < 3; c++) o[i * 4 + c] = data[i * 4 + c] * (1 - a) + fill[i * 4 + c] * a;
+  }
+  return o;
+};
+
+const OPS = { heal, autoSource, spots, eraseIn, eraseOut, eraseMask, mixIn };
 onmessage = ({ data: m }) => {
   try {
-    const r = { heal, autoSource, spots }[m.op](m.a);
+    const r = OPS[m.op](m.a);
     postMessage({ id: m.id, r }, r?.buffer ? [r.buffer] : []);
   } catch (e) {
     postMessage({ id: m.id, error: e.message });

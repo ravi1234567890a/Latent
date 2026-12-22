@@ -384,7 +384,7 @@ const IDX = {
   browR: [70, 63, 105, 66, 107, 55, 65, 52, 53, 46],
   browL: [300, 293, 334, 296, 336, 285, 295, 282, 283, 276],
 };
-export { IDX };
+export { IDX, run as runModel };
 // Gaussian blur of the red channel. Safari has no canvas blur, so this is done by hand.
 function blurred(rgba, W, H, sg) {
   const n = Math.ceil(sg * 2.6),
