@@ -476,9 +476,10 @@ export const A = (window.latentVideo = {
         });
     }
     if (!this.S.sel.size) return toast('Select a clip first.');
+    if (!this.sel.some(c => M.unlocked(this.q, c))) return toast('This track is locked.');
     this.edit(ripple ? 'Ripple delete' : 'Delete', () => {
       if (ripple) M.rippleDelete(this.q, this.S.sel);
-      else this.q.clips = this.q.clips.filter(c => !this.S.sel.has(c.id));
+      else M.remove(this.q, this.S.sel);
       this.S.sel.clear();
     });
   },
@@ -987,6 +988,7 @@ export const A = (window.latentVideo = {
           this.refresh(true);
           continue;
         }
+        if (m.mute) toast(`${f.name} has ${m.mute} sound, which this browser cannot play. The picture was imported without it.`, null, 8000);
         MD.setFile(m.id, f);
         this.p.media.push(m);
         added.push(m);
@@ -1578,6 +1580,7 @@ export const A = (window.latentVideo = {
       '-',
       [c.off ? 'Enable' : 'Disable', () => this.enable(), 'Shift+D'],
       ['Link or unlink', () => this.link(), 'Ctrl+L'],
+      ...(this.tl.clipItems?.(c) || []),
       ['Nest', () => this.nest()],
       v && ['Insert freeze frame', () => this.hold()],
       v && ['Detect scene cuts', () => this.scenes()],

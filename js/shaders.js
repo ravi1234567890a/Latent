@@ -23,8 +23,8 @@ export const FS = {
   base:
     H +
     LAB +
-    `uniform sampler2D src; uniform vec4 rect; uniform vec2 ca; uniform vec3 vg; uniform float vgm; uniform vec2 dims; uniform float lod; uniform bool linearSrc; uniform vec3 df; uniform vec2 px,dfh; uniform float vgA,dfr;
-  vec3 S(vec2 u){ return textureLod(src,u,lod).rgb; }
+    `uniform sampler2D src; uniform vec4 rect; uniform vec2 ca; uniform vec3 vg; uniform float vgm; uniform vec2 dims; uniform float lod; uniform bool linearSrc; uniform vec3 df; uniform vec2 px,dfh; uniform float vgA,dfr; uniform sampler2D dn; uniform float dnA;
+  vec3 S(vec2 u){ vec3 c=textureLod(src,u,lod).rgb; if(dnA>0.){ vec3 d=textureLod(dn,u,lod).rgb,r=c-d; float g=dot(r,LW); c=d+vec3(g)*(1.-dnA)+(r-g)*(1.-min(1.,dnA*1.6)); } return c; }
   void main(){ vec2 u=rect.xy+uv*rect.zw; vec2 q=(u-.5)*dims; vec3 c;
    c.g=S(u).g; vec2 r=.5+q*ca.x/dims, b=.5+q*ca.y/dims; c.r=S(r).r; c.b=S(b).b;
    float r2=dot(q,q)/(.25*dot(dims,dims)); float g=1.+(vg.x*r2+vg.y*r2*r2+vg.z*r2*r2*r2)*vgA; c/=max(g,.12);
@@ -49,6 +49,14 @@ export const FS = {
    for(int y=-4;y<=4;y++)for(int x=-4;x<=4;x++){ vec2 f=vec2(x,y); float d=0.; for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){ vec2 g=vec2(i,j); vec3 e=enc(texture(t,uv+(f+g)*px).rgb)-enc(texture(t,uv+g*px).rgb); d+=dot(e,e); }
     d/=27.; vec3 q=enc(texture(t,uv+f*px).rgb); float a=exp(-max(d-k*k*.6,0.)/(k*k*.7+1e-7)), b=exp(-max(d-kc*kc*.6,0.)/(kc*kc+1e-7)); s+=q*a; w+=a; sc+=q*b; wc+=b; }
    s/=w; sc/=wc; vec3 y=vec3(.299,.587,.114); vec3 r=max(dec(vec3(dot(s,y))+sc-dot(sc,y)),0.); o=vec4(r,dot(r,LW)); }`,
+  // Moiré: replaces false colour with the colour of the wider area. dir picks the axis, first keeps a copy of the photo's own luma.
+  moire: H + `uniform sampler2D t,src; uniform vec2 dir; uniform float sg,amt; uniform bool last;
+  void main(){ vec4 c=texture(t,uv); vec3 e=enc(c.rgb); float y=dot(e,vec3(.299,.587,.114)); vec2 k=e.rb-y,s=k; float w=1.,st=max(1.,sg*2.6/14.);
+   for(float i=1.;i<=14.;i++) for(float d=-1.;d<2.;d+=2.){ vec3 q=enc(texture(t,uv+dir*i*st*d).rgb); float z=dot(q,vec3(.299,.587,.114)); float a=i*st/sg, g=exp(-.5*a*a-pow((z-y)/.22,2.)); s+=(q.rb-z)*g; w+=g; } s/=w;
+   if(last){ c=texture(src,uv); e=enc(c.rgb); y=dot(e,vec3(.299,.587,.114)); k=e.rb-y; s=mix(k,s,amt*(1.-smoothstep(.22,.4,length(k-s)))); }
+   vec3 r=vec3(s.x+y,0.,s.y+y); r.g=(y-.299*r.r-.114*r.b)/.587; r=max(dec(r),0.); o=vec4(r,dot(r,LW)); }`,
+  // Puts a cleaned version in only where the mask is.
+  through: H + `uniform sampler2D a,b,mask; uniform vec4 rect; uniform float opac; void main(){ o=mix(texture(a,uv),texture(b,uv),texture(mask,rect.xy+uv*rect.zw).r*opac); }`,
   // Two Gaussians at once: r = fine (sharpening), g = medium (texture).
   blur2:
     H +
@@ -68,7 +76,7 @@ export const FS = {
   uniform sampler2D t,orig,bl,guide,crv,mask; uniform vec4 rect; uniform bool useMask; uniform float opac; uniform int blend;
   uniform mat3 wb; uniform float ev,evBase,W; uniform float contrast,hi,sh,wh,bk,vib,satu,texa,cla,deh,sharp,sharpD,sharpM; uniform vec3 air;
   uniform float hue[8],sa[8],lu[8],bw[8]; uniform bool mono,mixOn,curveOn; uniform float hd[8];
-  uniform vec4 gS,gM,gH,gG; uniform float gBlend,gBal; uniform int nP; uniform vec4 pc[8],pa[8]; uniform vec4 tint; uniform float moire,shTint; uniform int lightV; uniform float cSat,hdrW;
+  uniform vec4 gS,gM,gH,gG; uniform float gBlend,gBal; uniform int nP; uniform vec4 pc[8],pa[8]; uniform vec4 tint; uniform float moire,shTint; uniform int dv; uniform float dsc; uniform bool edges; uniform int lightV; uniform float cSat,hdrW;
   uniform vec4 pr[8]; uniform sampler2D smo; uniform bool smoOn; uniform int viz; // pr: per point range for hue, chroma, lightness. viz: 0 off, 1-8 point, 11-13 grading zone, 21-28 mixer band
   ${LIGHT_GLSL}
   float cv(float x,int k){ float u=(clamp(x,0.,1.)*1023.+.5)/1024.; vec4 a=texture(crv,vec2(u,.25)); return k==0?a.r:k==1?a.g:k==2?a.b:k==3?a.a:texture(crv,vec2(u,.75)).r; }
@@ -80,7 +88,9 @@ export const FS = {
    float yo=max(dot(og.rgb,LW),1e-5), lo=log2(yo+1e-4);
    c=wb*c; c=max(c,0.); 
    // Haze: transmission follows the local minimum channel, kept edge aware by the guided base.
-   if(deh!=0.){ float base=exp2(g.x*lo+g.y); float dk=min(min(c0.r,c0.g),c0.b); float hz=clamp(min(base,dk*1.6+.02)/max(max(air.r,air.g),air.b),0.,1.); if(deh>0.){ float tr=clamp(1.-deh*.85*hz,.18,1.); c=max((c-air*exp2(ev*0.))/tr+air,0.); c=mix(c,max(mix(vec3(dot(c,LW)),c,1.+deh*.18),0.),1.); } else c=mix(c,air,-deh*(.2+.35*hz)); }
+   if(deh!=0.){ float base=exp2(g.x*lo+g.y); float dk=min(min(c0.r,c0.g),c0.b); float hz=clamp(min(base,dk*1.6+.02)/max(max(air.r,air.g),air.b),0.,1.); if(deh>0.&&dv>1){ // remove the veil from brightness first and only partly per channel, so strong settings do not burn colour or crush shadows
+     float h=max(hz-.06,0.); float tr=clamp(1.-deh*.92*h,.2,1.); vec3 q=max((c-air)/tr+air,0.); float y0=dot(c,LW), ya=dot(air,LW), y1=max((y0-ya)/tr+ya,y0*.12); vec3 z=c*y1/max(y0,1e-5); c=mix(z,q,.4)*(1.+deh*.12); float yy=dot(c,LW); c=max(mix(vec3(yy),c,1.+deh*.1),0.); }
+     else if(deh>0.){ float tr=clamp(1.-deh*.85*hz,.18,1.); c=max((c-air*exp2(ev*0.))/tr+air,0.); c=mix(c,max(mix(vec3(dot(c,LW)),c,1.+deh*.18),0.),1.); } else c=mix(c,air,-deh*(.2+.35*hz)); }
    c*=exp2(ev);
    // Tone: large-scale light moves, fine detail stays.
    float lb=g.x*lo+g.y+evBase+ev; float x=enc1(exp2(lb));
@@ -90,8 +100,16 @@ export const FS = {
    dl+=sh*(sh>0.?1.7:1.3)*(1.-smoothstep(.02,.55,x))*mix(.45,1.,smoothstep(0.,.12,x)); }
    float mid=smoothstep(0.,.18,x)*(1.-smoothstep(.82,1.05,x)*.8);
    dl+=cla*.85*clamp(lo-(g.z*lo+g.w),-1.6,1.6)*mid;
-   float yb=enc1(yo); dl+=texa*2.6*clamp(yb-b.g,-.2,.2)*(.35+.65*mid);
-   if(sharp>0.){ float d=yb-b.r; float e=smoothstep(sharpM*.10,sharpM*.10+.05,abs(yb-b.g)*2.+abs(d)*2.); float th=mix(.012,0.,sharpD); d=sign(d)*max(abs(d)-th,0.); float lim=mix(.05,.16,sharpD); d=clamp(d,-lim,lim); dl+=sharp*d*2.4*mix(1.,e,step(.001,sharpM))/max(yb+.12,.22); }
+   float yb=enc1(yo); 
+   if(dv<2) dl+=texa*2.6*clamp(yb-b.g,-.2,.2)*(.35+.65*mid);
+   else if(texa!=0.){ float d=yb-b.g; if(texa>0.) d=sign(d)*max(abs(d)-.004,0.); dl+=texa*(texa>0.?4.2:2.6)*d/(1.+pow(d/.09,2.))*(.35+.65*mid); } // strong on fine detail, gentle on hard edges, so no halos
+   if(dv>1&&(sharp>0.||edges)){
+    vec2 q=1./vec2(textureSize(orig,0)); float mn=yb,mx=yb,av=0.; for(int j=-1;j<2;j++) for(int i=-1;i<2;i++){ if(i==0&&j==0) continue; float n=enc1(max(dot(texture(orig,uv+vec2(i,j)*q).rgb,LW),1e-5)); mn=min(mn,n); mx=max(mx,n); av+=n*(i==0||j==0?.15:.1); }
+    float d=yb-b.r, f=yb-av, th=mix(.007,0.,sharpD); float e=sharpM>0.?smoothstep(sharpM*.09,sharpM*.09+.04,max(mx-mn,abs(yb-b.g)*2.)):1.;
+    if(edges){ o=vec4(dec(vec3(e)),1.); return; }
+    d=sign(d)*max(abs(d)-th,0.)*2.+sign(f)*max(abs(f)-th*.6,0.)*sharpD*2.; float room=mix(.012,.07,sharpD); // how far past its neighbours a pixel may go
+    float y=clamp(yb+sharp*d*e*clamp(dsc*1.4,0.,1.),max(mn-room*sharp,0.),mx+room*sharp); dl+=log2((dec(vec3(y)).x+.0015)/(dec(vec3(yb)).x+.0015)); }
+   if(dv<2&&sharp>0.){ float d=yb-b.r; float e=smoothstep(sharpM*.10,sharpM*.10+.05,abs(yb-b.g)*2.+abs(d)*2.); float th=mix(.012,0.,sharpD); d=sign(d)*max(abs(d)-th,0.); float lim=mix(.05,.16,sharpD); d=clamp(d,-lim,lim); dl+=sharp*d*2.4*mix(1.,e,step(.001,sharpM))/max(yb+.12,.22); }
    c*=exp2(dl);
    // Shoulder: anything pushed past white rolls off instead of clipping. White follows the local light moves, so lifting shadows never dims it.
    float Wl=lightV>1?max(W*exp2(dl),1.):W;
@@ -120,7 +138,7 @@ export const FS = {
      if(viz>10&&viz<14) vz=viz==11?ws:viz==12?wm:wh2;
      vec3 d=gS.xyz*ws+gM.xyz*wm+gH.xyz*wh2+gG.xyz; L.yz+=d.xy*(.35+.65*smoothstep(0.,.3,l))*(1.-smoothstep(.93,1.02,l)*.6); L.x+=d.z*(l*(1.15-l)*1.6+.05); }
    if(tint.w>0.){ L.yz=mix(L.yz,L.yz*.4+tint.yz,tint.w); }
-   if(moire>0.){ L.yz*=1.-moire*.75*smoothstep(.01,.06,abs(yb-b.r)+abs(b.r-b.g)); }
+   if(dv<2&&moire>0.){ L.yz*=1.-moire*.75*smoothstep(.01,.06,abs(yb-b.r)+abs(b.r-b.g)); }
    // Keep hue when a colour leaves the display range.
    c=toRgb(L); float lum=dot(c,LW), mn=min(min(c.r,c.g),c.b); if(mn<0.&&lum>0.) c=mix(vec3(lum),c,lum/(lum-mn)); 
    if(viz>0){ c=mix(vec3(dot(c,LW))*.3,mono?max(toRgb(Lc),0.):c,sat(vz*mk)); o=vec4(c,s.a); return; } // range preview

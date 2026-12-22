@@ -487,6 +487,10 @@ export class Engine {
     gl.deleteTexture(s.guide);
     freeBrushes(this, s);
     this.dropSnap();
+    if (s.dn) {
+      gl.deleteTexture(s.dn.t);
+      gl.deleteFramebuffer(s.dn.fb);
+    }
     for (const t of Object.values(s.bmpTex)) gl.deleteTexture(t);
     for (const [k, m] of this.maskCache)
       if (k.startsWith(id + ':')) {
@@ -499,6 +503,9 @@ export class Engine {
   }
   patchSource(s, x, y, cvs) {
     s.ver = (s.ver || 0) + 1;
+    const r = [x, y, cvs.width, cvs.height]; // the denoised copy has to redo this area
+    (s.patched ||= []).push(r);
+    (s.dirty ||= []).push(r);
     const gl = this.gl;
     gl.activeTexture(gl.TEXTURE15);
     gl.bindTexture(gl.TEXTURE_2D, s.t);
@@ -513,6 +520,8 @@ export class Engine {
   }
   resetSource(s) {
     s.ver = (s.ver || 0) + 1;
+    if (s.patched?.length) s.dirty = [...(s.dirty || []), ...s.patched];
+    s.patched = [];
     const gl = this.gl;
     gl.activeTexture(gl.TEXTURE15);
     gl.bindTexture(gl.TEXTURE_2D, s.t);
@@ -574,6 +583,8 @@ export class Engine {
       dims: [s.w / d, s.h / d],
       lod: Math.max(0, lod - 0.2),
       linearSrc: s.lin,
+      dn: s.dn?.t || this.black,
+      dnA: s.dn && !s.dirty?.length ? (p?.dn || 0) / 100 : 0,
       px: [rect[2] / w, rect[3] / h],
       ca: [(lens?.ca?.[0] || 1) + (p?.caR || 0) * 0.00003, (lens?.ca?.[1] || 1) + (p?.caB || 0) * 0.00003],
       vg: lens?.vig || [0, 0, 0],
@@ -617,6 +628,8 @@ export class Engine {
       texa: p.texture / 100,
       cla: p.clarity / 100,
       deh: p.dehaze / 100,
+      dv: p.dv || 1,
+      edges: false,
       sharp: p.sharp / 100,
       sharpD: p.sharpD / 100,
       sharpM: p.sharpM / 100,
@@ -679,6 +692,46 @@ export class Engine {
     gl.bindTexture(gl.TEXTURE_2D, this.crv);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 1024, 2, gl.RGBA, gl.FLOAT, d);
   }
+  // Fast noise reduction in n rounds, fine to coarse. Takes T back.
+  wavelet(T, p, sc, n, keep) {
+    const { w, h } = T;
+    for (let i = 0; i < n; i++) {
+      const a = this.run(
+        'nr',
+        {
+          t: T.t,
+          px: [1 / w, 1 / h],
+          st: 2 ** i * Math.max(0.5, Math.min(1, sc * 1.2)),
+          kl: (((p.nr / 100) * 0.13 * (1.25 - p.nrD / 100)) / 2 ** (i * 0.5)) * Math.min(1, sc + 0.3),
+          kc: ((p.cnr / 100) * 0.22) / 2 ** (i * 0.3),
+        },
+        this.get(w, h),
+      );
+      if (T !== keep) this.put(T);
+      T = a;
+    }
+    return T;
+  }
+  moire(T, amt, sc, own) {
+    const { w, h } = T,
+      sg = Math.max(1, 9 * sc),
+      a = this.run('moire', { t: T.t, src: T.t, dir: [1 / w, 0], sg, amt, last: false }, this.get(w, h)),
+      b = this.run('moire', { t: a.t, src: T.t, dir: [0, 1 / h], sg, amt, last: true }, this.get(w, h));
+    this.put(a);
+    if (own) this.put(T);
+    return b;
+  }
+  // Noise and moiré removal inside one mask.
+  cleanMask(T, m, mt, rect, sc) {
+    const q = m.p;
+    if (!mt || !(q.nr || q.cnr || q.moire)) return T;
+    let C = T;
+    if (q.nr || q.cnr) C = this.wavelet(C, q, sc, 4, T);
+    if (q.moire) C = this.moire(C, q.moire / 100, sc, C !== T);
+    const R = this.run('through', { a: T.t, b: C.t, mask: mt.t, rect, opac: m.opacity / 100 }, this.get(T.w, T.h));
+    this.put(C, T);
+    return R;
+  }
   // Develop a window of the source, before masks: T = source tile, B = its blurs, C = developed colour.
   develop(s, p, rect, w, h, o = {}) {
     const px = [rect[2] / w, rect[3] / h],
@@ -694,26 +747,16 @@ export class Engine {
       this.put(T);
       T = a;
     } else if (p.nr || p.cnr) {
-      const n = o.fast ? 2 : 4;
-      for (let i = 0; i < n; i++) {
-        const a = this.run(
-          'nr',
-          {
-            t: T.t,
-            px: dpx,
-            st: 2 ** i * Math.max(0.5, Math.min(1, sc * 1.2)),
-            kl: (((p.nr / 100) * 0.13 * (1.25 - p.nrD / 100)) / 2 ** (i * 0.5)) * Math.min(1, sc + 0.3),
-            kc: ((p.cnr / 100) * 0.22) / 2 ** (i * 0.3),
-          },
-          this.get(w, h),
-        );
-        this.put(T);
-        T = a;
-      }
+      T = this.wavelet(T, p, sc, o.fast ? 2 : 4);
     }
-    const need = (q) => q.texture || q.clarity || q.sharp || q.moire,
-      viz = o.viz,
-      masks = o.masks || [];
+    const viz = o.viz,
+      masks = o.masks || [],
+      v2 = p.dv > 1,
+      need = (q) => q.texture || q.clarity || q.sharp || (q.moire && !v2) || o.edges;
+    if (v2) {
+      if (p.moire) T = this.moire(T, p.moire / 100, sc, true);
+      masks.forEach((m, i) => (T = this.cleanMask(T, m, o.tex[i], rect, sc)));
+    }
     let B = null;
     if (need(p) || masks.some((m) => need(m.p))) {
       const sg = [Math.max(0.45, p.sharpR * sc), Math.max(0.8, Math.max(s.w, s.h) * 0.0016 * sc)];
@@ -731,6 +774,8 @@ export class Engine {
       'color',
       {
         ...this.colorU(p, s, false, 0),
+        dsc: sc,
+        edges: !!o.edges,
         viz: viz && !viz.mask ? viz.n : 0,
         ...smooth(p),
         t: T.t,
@@ -765,9 +810,9 @@ export class Engine {
     if (keys && !snap) this.dropSnap();
     const at = keys && this.lastKeys?.[0] === keys[0] ? keys.findIndex((k, i) => i && k !== this.lastKeys[i]) - 1 : -1;
     if (keys) this.lastKeys = keys;
-    let { T, B, C } = snap || this.develop(s, p, rect, w, h, { ...o, masks });
+    let { T, B, C } = snap || this.develop(s, p, rect, w, h, { ...o, masks, tex });
     let S = null;
-    for (let i = snap ? snap.i : 0; i < masks.length; i++) {
+    for (let i = snap ? snap.i : 0; i < (o.edges ? 0 : masks.length); i++) {
       const m = masks[i],
         mt = tex[i];
       if (i === at && !this.snap) this.snap = { T, B, C, i, keys: keys.slice(0, i + 1) };
@@ -784,7 +829,8 @@ export class Engine {
       let D = this.run(
         'color',
         {
-          ...this.colorU({ ...m.p, sharpD: p.sharpD, sharpM: p.sharpM }, s, true, p.exposure, p.hdr ? 2 ** p.hdrMax : 1),
+          ...this.colorU({ ...m.p, sharpD: p.sharpD, sharpM: p.sharpM, dv: p.dv }, s, true, p.exposure, p.hdr ? 2 ** p.hdrMax : 1),
+          dsc: sc,
           viz: viz?.mask === m.id ? viz.n : 0,
           ...(usesSmooth(m.p) ? { smoOn: true, smo: S.t } : {}),
           t: C.t,
@@ -866,15 +912,17 @@ export class Engine {
   }
   stageKeys(s, p, rect, w, h, masks, tex) {
     const { masks: _, heals, guides, crop, ...rest } = p;
+    // Noise and moiré inside masks are removed before the color step, so they are part of the base.
+    const clean = masks.map((m, i) => (m.p.nr || m.p.cnr || m.p.moire ? [tex[i]?.sig, m.opacity, m.p.nr, m.p.nrD, m.p.cnr, m.p.moire] : 0)).filter(Boolean);
     return [
-      JSON.stringify([s.id, s.ver, s.lensKey, !!s.lens, rect, w, h, rest]),
+      JSON.stringify([s.id, s.ver, s.lensKey, !!s.lens, rect, w, h, rest, !!s.dn && !s.dirty?.length, clean]),
       ...masks.map((m, i) => JSON.stringify([m.id, tex[i]?.sig, m.opacity, m.blend, m.p, !!this.luts[m.p.look]])),
     ];
   }
   resume(keys, masks, p) {
     const n = this.snap;
     if (!n || n.i >= masks.length || n.keys.some((k, i) => k !== keys[i])) return null;
-    const need = (q) => q.texture || q.clarity || q.sharp || q.moire;
+    const need = (q) => q.texture || q.clarity || q.sharp || (q.moire && !(p.dv > 1));
     return n.B || !(need(p) || masks.some((m) => need(m.p))) ? n : null;
   }
   dropSnap() {
@@ -917,9 +965,11 @@ export class Engine {
       target = null,
       fast = false,
       noGeo = false,
+      edges = false,
       viz = null,
     } = {},
   ) {
+    if (edges) p = { ...p, look: null, grain: 0, vig: 0, bloom: 0, halation: 0, diffusion: 0, lbAmount: 0 }; // the sharpening mask on its own
     if (this.lost) throw new Error('The graphics context was lost. Reload to continue.');
     const m = mapping(p, s.w, s.h, s.lens);
     let x0 = 9,
@@ -960,7 +1010,7 @@ export class Engine {
     th = Math.max(2, th);
     if (!fast && !target) this.dropSnap();
     const rect = [x0, y0, x1 - x0, y1 - y0],
-      T = this.stage(s, p, rect, tw, th, { fast, viz, live: fast && !target && !viz });
+      T = this.stage(s, p, rect, tw, th, { fast, edges, viz, live: fast && !target && !viz && !edges });
     let ga = null,
       gb = null;
     if (p.bloom || p.halation || p.diffusion) {

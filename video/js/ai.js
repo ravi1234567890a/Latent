@@ -90,16 +90,16 @@ async function* lumas(m, a, b, w, every) {
   const go = every
     ? sink.canvasesAtTimestamps(
         (function* () {
-          for (let t = a; t < b; t += every) yield t;
+          for (let t = a; t < b; t += every) yield t + o.base;
         })(),
       )
-    : sink.canvases(a, b);
+    : sink.canvases(a + o.base, b + o.base);
   for await (const f of go) {
     if (!f) continue;
     const d = f.canvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, w, h).data,
       L = new Float32Array(w * h);
     for (let i = 0; i < L.length; i++) L[i] = d[i * 4] * 0.299 + d[i * 4 + 1] * 0.587 + d[i * 4 + 2] * 0.114;
-    yield { t: f.timestamp, L, w, h, d, canvas: f.canvas };
+    yield { t: f.timestamp - o.base, L, w, h, d, canvas: f.canvas };
   }
 }
 const yielder = () => {
