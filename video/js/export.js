@@ -128,10 +128,11 @@ export async function exportSeq(p, q, o, { onProgress, signal, setup, burn = tru
     mp3: () => new MB.Mp3OutputFormat(),
   }[F.ext]();
   const out = new MB.Output({ format: fmt, target: disk ? disk.target : new MB.BufferTarget() });
-  let R, vs, as;
+  let R, vs, as, tv;
   try {
     if (F.v) {
       R = await framer(p, q, o, setup, burn);
+      if (o.range !== 'full') tv = videoRange(W, H);
       vs = new MB.VideoSampleSource({
         codec: F.v,
         bitrate: Math.round((o.mbps || 10) * 1e6),
@@ -186,7 +187,16 @@ export async function exportSeq(p, q, o, { onProgress, signal, setup, burn = tru
             R = await framer(p, q, o, setup, burn);
           }
         }
-        const s = new MB.VideoSample(R.canvas, { timestamp: i / rate, duration: 1 / rate });
+        let vf = null;
+        try {
+          vf = tv?.frame(R.canvas, i / rate, 1 / rate);
+        } catch (e) {
+          console.warn(e);
+        }
+        if (tv && !vf) tv = null; // carry on with the browser's own conversion
+        const s = vf
+          ? new MB.VideoSample(vf, { timestamp: i / rate, duration: 1 / rate })
+          : new MB.VideoSample(R.canvas, { timestamp: i / rate, duration: 1 / rate });
         try {
           await vs.add(s);
         } finally {
@@ -227,7 +237,76 @@ export async function exportSeq(p, q, o, { onProgress, signal, setup, burn = tru
     throw e;
   } finally {
     R?.close();
+    tv?.close();
   }
+}
+// Browsers encode canvas pictures as full-range color, which some players and sites show with crushed blacks.
+// This turns each picture into standard BT.709 video-range 4:2:0 before it is encoded.
+function videoRange(W, H) {
+  if (W % 8) return null; // the planes are packed four pixels at a time
+  const cv = Object.assign(document.createElement('canvas'), { width: W / 4, height: H * 1.5 }),
+    gl = cv.getContext('webgl2', { alpha: true, antialias: false, premultipliedAlpha: false });
+  if (!gl) return null;
+  const sh = (t, src) => {
+    const s = gl.createShader(t);
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    return s;
+  };
+  const P = gl.createProgram();
+  gl.attachShader(
+    P,
+    sh(
+      gl.VERTEX_SHADER,
+      `#version 300 es
+void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(p*2.-1.,0.,1.);}`,
+    ),
+  );
+  // rows 0 to H hold Y; then U, then V, each W/8 texels wide, two picture rows to a line
+  gl.attachShader(
+    P,
+    sh(
+      gl.FRAGMENT_SHADER,
+      `#version 300 es
+precision highp float;precision highp int;uniform sampler2D t;uniform ivec2 s;out vec4 o;
+vec3 c(int x,int y){return texelFetch(t,ivec2(min(x,s.x-1),min(y,s.y-1)),0).rgb;}
+float Y(int x,int y){return dot(c(x,y),vec3(.182586,.614231,.062007))+16./255.;}
+void main(){ivec2 p=ivec2(gl_FragCoord.xy);
+if(p.y<s.y){int x=p.x*4;o=vec4(Y(x,p.y),Y(x+1,p.y),Y(x+2,p.y),Y(x+3,p.y));return;}
+int n=(p.y-s.y)*s.x/8*2+p.x,k=s.x/8,q=k*s.y/2;bool v=n>=q;if(v)n-=q;
+int y=n/k*2,x0=n%k*8;vec3 m=v?vec3(.439216,-.398942,-.040274):vec3(-.100644,-.338572,.439216);
+vec4 r;for(int i=0;i<4;i++){int x=x0+i*2;r[i]=dot((c(x,y)+c(x+1,y)+c(x,y+1)+c(x+1,y+1))*.25,m)+128./255.;}o=r;}`,
+    ),
+  );
+  gl.linkProgram(P);
+  if (!gl.getProgramParameter(P, gl.LINK_STATUS)) {
+    console.warn('Video range shader', gl.getShaderInfoLog(gl.getAttachedShaders(P)[1]));
+    return null;
+  }
+  gl.useProgram(P);
+  gl.uniform2i(gl.getUniformLocation(P, 's'), W, H);
+  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.viewport(0, 0, W / 4, H * 1.5);
+  const px = new Uint8Array(W * H * 1.5);
+  return {
+    frame(canvas, timestamp, duration) {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.readPixels(0, 0, W / 4, H * 1.5, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      if (gl.isContextLost()) return null;
+      return new VideoFrame(px, {
+        format: 'I420',
+        codedWidth: W,
+        codedHeight: H,
+        timestamp: Math.round(timestamp * 1e6),
+        duration: Math.round(duration * 1e6),
+        colorSpace: { primaries: 'bt709', transfer: 'bt709', matrix: 'bt709', fullRange: false },
+      });
+    },
+    close: () => gl.getExtension('WEBGL_lose_context')?.loseContext(),
+  };
 }
 // Draws sequence frames at the output size. When the shape differs it crops, or fits the picture over a backdrop.
 // Titles are laid out for the full picture, so a crop would cut them. Make them fit what is left of it.
