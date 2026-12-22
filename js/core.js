@@ -5,7 +5,7 @@ import { decode, MAXDIM } from './decode.js';
 import * as AI from './ai.js';
 import { applyHeals } from './heal.js';
 import { complete, defaults, effective, SECTIONS } from './params.js';
-import { lensModel, constrainCrop } from './geometry.js';
+import { lensModel, constrainCrop, refit } from './geometry.js';
 import { canvas, clone, clamp, toBlob, loadJSON, uid, job, toast } from './util.js';
 
 export const app = { E: null, cur: null, s: null, sel: new Set(), view: 'library', autoSync: false };
@@ -354,11 +354,21 @@ export async function dropSnap(rec, i) {
   emit('hist', rec);
 }
 
+// Edits copied from another photo may not fit this one: refit the crop, and forget the other photo's remembered crop.
+const SHAPE = ['gVert', 'gHorz', 'gRot', 'gSkew', 'gAsp', 'gScale', 'gX', 'gY', 'gProj', 'dist', 'lpDist'];
+async function settleCrop(r, was) {
+  const crop = JSON.stringify(was.crop) !== JSON.stringify(r.p.crop);
+  if (!r.w || (!crop && SHAPE.every((k) => (was[k] ?? defaults()[k]) === r.p[k]))) return;
+  if (crop) delete r.p.crop.o;
+  r.p.crop = refit(effective(r.p), r.w, r.h, await lensFor(r, r.w, r.h).catch(() => null));
+}
 // Set a recipe on several photos at once.
 export async function applyTo(recs, fn, label) {
   for (const r of recs) {
     await hist(r);
+    const was = r.p;
     r.p = complete(fn(clone(r.p), r));
+    await settleCrop(r, was);
     await commit(r, label, { quiet: r.id !== app.cur?.id });
   }
 }

@@ -377,7 +377,8 @@ const BODY = {
             changed('Lens profile', ['optics']);
           }),
       ),
-      SECTIONS.optics.sliders.map((s) => (s.key === 'dist' ? fitted(s, 'optics') : sl(s.key))),
+      row(tbtn('Remove color fringes', removeFringes, '', 'wand')),
+      SECTIONS.optics.sliders.map((s) => (['dist', 'lpDist'].includes(s.key) ? fitted(s, 'optics') : sl(s.key))),
     ];
   },
   geometry: () => [
@@ -761,6 +762,28 @@ function gradeUI() {
 }
 
 // ---------- geometry, optics, blur ----------
+async function removeFringes() {
+  const s = D.s,
+    p = D.rec.p;
+  setBusy('Looking for color fringes');
+  await sleep(30);
+  try {
+    const { how, ...v } = (await import('./fringe.js')).autoFringe(s, p);
+    if (D.s !== s) return;
+    const none = Math.abs(v.caR) < 4 && Math.abs(v.caB) < 4 && !v.dfP && !v.dfG;
+    if (none) toast('No color fringes found.');
+    else {
+      Object.assign(p, v);
+      draw();
+      sync();
+      changed('Remove color fringes', ['optics']);
+    }
+  } catch (e) {
+    toast(e.message);
+  } finally {
+    setBusy('');
+  }
+}
 async function pickLens() {
   const { lenses } = await loadJSON('data/lenses.json');
   const q = h('input', { type: 'search', placeholder: 'Search 1,580 lenses', 'aria-label': 'Search lenses' }),
