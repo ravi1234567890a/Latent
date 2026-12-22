@@ -149,7 +149,7 @@ export const cropView = (p) => {
   return { x: 0.5, y: 0.5, w: (m.ow * c + m.oh * n) / m.ow, h: (m.ow * n + m.oh * c) / m.oh, a: p.crop.a };
 };
 const shown = () => {
-  const e = effective(D.rec.p);
+  const e = effective(D.preview || D.rec.p); // D.preview: a preset being tried, not applied
   if (D.tool === 'crop') {
     e.crop = cropView(e);
     e.vig = 0;
