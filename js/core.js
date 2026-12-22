@@ -86,14 +86,18 @@ async function source(rec) {
   }
   if (loading.has(rec.id)) return loading.get(rec.id);
   const pr = (async () => {
-    // RAW photos edited before raw version 2 keep the development they were edited with.
-    const old = rec.kind === 'raw' && !rec.rv && !!rec.touched && !!rec.matched,
+    // Photos edited before wide color (rv 3), or before the new RAW decoder (rv 2), keep the colors they were edited with.
+    const old = rec.touched ? (rec.kind === 'raw' ? (rec.rv ? (rec.rv < 3 ? 2 : 0) : rec.matched ? 1 : 0) : rec.rv ? 0 : 1) : 0,
       d = await decode(await fileBlob(rec), rec.name, Math.min(MAXDIM, E.max), old);
     if (E.lost) return source(rec); // reset while the file was opening
-    const s = E.addSource(rec.id, d.img, d.w, d.h, { headroom: d.headroom });
+    const s = E.addSource(rec.id, d.img, d.w, d.h, { headroom: d.headroom, wide: d.wide });
     s.file = rec.file;
     s.rec = rec;
     s.note = d.note;
+    if (d.rv && !d.curve && !rec.rv) {
+      rec.rv = d.rv;
+      savePhoto(rec, true);
+    }
     if (rec.w !== d.w || rec.h !== d.h) {
       rec.w = d.w;
       rec.h = d.h;

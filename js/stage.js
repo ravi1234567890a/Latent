@@ -246,6 +246,7 @@ function place() {
     y = ax(D.cy, dh, R.height);
   return (G = { p, ow, oh, x, y, dw, dh, sc, fit, SW: R.width, SH: R.height, dpr, m: mapping(p, D.s.w, D.s.h, D.s.lens), px: sc * dpr });
 }
+const p3Screen = matchMedia('(color-gamut: p3)');
 function paint() {
   raf = 0;
   if (!D.s || !D.rec || app.view !== 'develop' || !wrap.clientWidth) return;
@@ -263,18 +264,23 @@ function paint() {
     H = Math.max(2, Math.round(hh * k)),
     view = [(x0 - g.x) / g.dw, (y0 - g.y) / g.dh, w / g.dw, hh / g.dh];
   for (const c of [E.cv, bcv]) Object.assign(c.style, { left: x0 + 'px', top: y0 + 'px', width: w + 'px', height: hh + 'px' });
+  // Photos with colors beyond sRGB show them on screens that can.
+  const wide = D.s.wide && !D.proof && p3Screen.matches && 'drawingBufferColorSpace' in E.gl,
+    out = wide ? 1 : 0,
+    space = wide ? 'display-p3' : 'srgb';
+  if ('drawingBufferColorSpace' in E.gl && E.gl.drawingBufferColorSpace !== space) E.gl.drawingBufferColorSpace = space;
   try {
     const bp = D.split || D.before ? beforeP(g.p) : null;
     bcv.hidden = !D.split;
     splitBar.hidden = !D.split;
     if (D.split) {
       if (D.tool === 'crop') bp.crop = g.p.crop;
-      E.render(D.s, bp, { view, W, H, fast: wantFast });
+      E.render(D.s, bp, { view, W, H, fast: wantFast, out });
       if (bcv.width !== W || bcv.height !== H) {
         bcv.width = W;
         bcv.height = H;
       }
-      bcv.getContext('2d').drawImage(E.cv, 0, 0);
+      bcv.getContext('2d', { colorSpace: p3Screen.matches ? 'display-p3' : 'srgb' }).drawImage(E.cv, 0, 0);
       const sx = g.x + g.dw * D.split;
       bcv.style.clipPath = `inset(0 ${clamp(100 - ((sx - x0) / w) * 100, 0, 100)}% 0 0)`;
       splitBar.style.left = clamp(sx, 0, g.SW) + 'px';
@@ -285,6 +291,7 @@ function paint() {
     E.render(D.s, D.before ? { ...bp, crop: g.p.crop } : vz ? plain(g.p) : D.lbMap ? { ...plain(g.p), masks: [] } : g.p, {
       viz: vz || null,
       lbMap: D.lbMap && !D.before && !vz,
+      out,
       view,
       W,
       H,

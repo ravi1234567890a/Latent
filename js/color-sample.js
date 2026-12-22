@@ -35,7 +35,7 @@ export function sampleColor(E, s, p, [u, v], size, at, mask) {
   const [w, h] = size,
     n = 5,
     view = [Math.min(1 - w, Math.max(0, u - w / 2)), Math.min(1 - h, Math.max(0, v - h / 2)), w, h],
-    d = E.floats(s, recipeAt(p, at, mask), n, n, { view, out: 2 }),
+    d = E.floats(s, recipeAt(p, at, mask), n, n, { view, out: 5 }),
     o = [0, 0, 0];
   let k = 0;
   for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 0.5) for (let c = (k++, 0); c < 3; c++) o[c] += d[i + c];

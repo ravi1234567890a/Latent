@@ -53,7 +53,7 @@ export async function saveAll(files, name = 'Latent export') {
 }
 
 // ---------- color spaces ----------
-// The editor works in sRGB primaries. `m` takes linear sRGB to the linear space, `enc` is its tone curve, `icc` its profile
+// The engine hands over linear sRGB; wide colors have negative numbers there. `m` takes linear sRGB to the linear space, `enc` is its tone curve, `icc` its profile
 // (Compact ICC Profiles by Clinton Ingram, CC0).
 const srgbEnc = (x) => (x <= 0.0031308 ? x * 12.92 : 1.055 * x ** (1 / 2.4) - 0.055);
 export const SPACES = {
@@ -137,7 +137,7 @@ export async function fullCanvas(s, p, W, H, space = 'srgb', onp) {
     H,
     (u, v, w, h, view) => {
       if (space === 'srgb' || space === 'p3') return x.putImageData(E.pixels(s, p, w, h, { out: space === 'p3' ? 1 : 0, view }), u, v);
-      const f = E.floats(s, p, w, h, { out: 4, view }),
+      const f = E.floats(s, p, w, h, { out: 6, view }), // keeps what sRGB has no room for
         d = new ImageData(w, h);
       encodeRow(f, 0, w * h, space, d.data, 0, 4, 255, 0, true);
       for (let i = 3; i < f.length; i += 4) d.data[i] = 255;
@@ -155,7 +155,7 @@ async function fullDeep(s, p, W, H, space, onp) {
     W,
     H,
     (u, v, w, h, view) => {
-      const f = E.floats(s, p, w, h, { out: 4, view });
+      const f = E.floats(s, p, w, h, { out: space && space !== 'srgb' ? 6 : 4, view });
       for (let j = 0; j < h; j++) {
         const at = ((v + j) * W + u) * 3;
         if (space) encodeRow(f, j * w * 4, w, space, o, at, 3, 65535, 0.5);

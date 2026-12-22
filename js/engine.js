@@ -474,6 +474,7 @@ export class Engine {
       bmpTex: {},
       lens: meta.lens || null,
       headroom: lin ? meta.headroom || 1 : 1,
+      wide: !!meta.wide, // the numbers are Display P3, not sRGB; the last pass converts them
     };
     this.sources.set(id, s);
     this.analyse(s);
@@ -1172,6 +1173,7 @@ export class Engine {
         grainV: p.grainV ?? 1,
         glow: [p.bloom / 100, p.halation / 100, p.diffusion / 100],
         out_: out,
+        wide: !!s.wide,
         show: (show === 1 || show === 2 || show === 5) && !mt ? 0 : show,
         ovc: ov,
         seed: 1.7,
