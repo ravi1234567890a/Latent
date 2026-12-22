@@ -1,5 +1,6 @@
 // Titles, shapes and captions, drawn with canvas text and handed to the compositor as textures.
 import { val, clamp } from './model.js';
+import { INS, OUTS, LOOPS, isMove, moveTime, pose, usePose } from './moves.js';
 export const FONTS = [
   ['Geist', 'geist', '100 900'],
   ['Inter', 'inter', '100 900'],
@@ -57,6 +58,8 @@ export const TITLE = {
   anim: 'fade',
   animOut: 'fade',
   animD: 0.5,
+  stagger: 0.06,
+  sub: 1,
 };
 export const TITLES = [
   // starting points, all editable
@@ -127,6 +130,350 @@ export const TITLES = [
   ['Rectangle', { shape: 'rect', w: 800, h: 160, color: '#ff5a3c', round: 0, anim: 'wipe', animOut: 'wipe' }, 0, 0],
   ['Ellipse', { shape: 'ellipse', w: 400, h: 400, color: '#ffffff', anim: 'pop' }, 0, 0],
   ['Line', { shape: 'rect', w: 900, h: 6, color: '#ffffff', anim: 'wipe', animOut: 'wipe' }, 0, 0],
+  // From here on: after the text templates in Remotion Templates (MIT), with motion from animate.css (MIT)
+  [
+    'Name bar',
+    {
+      text: 'John Smith\nSenior Producer',
+      size: 58,
+      weight: 700,
+      align: 'left',
+      bg: '#000000b3',
+      bgPad: 34,
+      bgRound: 4,
+      shadow: 0,
+      lines: [{}, { size: 0.62, weight: 300, color: '#ffffffb3', ls: 2, at: 0.5 }],
+      side: { w: 0.14, color: '#3b82f6' },
+      anim: 'slideInLeft',
+      animOut: 'slideOutLeft',
+      animD: 0.6,
+    },
+    -560,
+    340,
+    'Lower thirds',
+  ],
+  [
+    'Banner',
+    {
+      text: 'Start building\nThere has never been a better time',
+      font: 'Inter',
+      size: 100,
+      weight: 900,
+      align: 'left',
+      bg: '#1e3a8a',
+      bg2: '#3b82f6',
+      bgPad: 60,
+      bgRound: 32,
+      lh: 1.25,
+      lines: [{}, { size: 0.5, weight: 500, at: 0.5 }],
+      anim: 'bounceInLeft',
+      animOut: 'bounceOutRight',
+      animD: 0.9,
+    },
+    -640,
+    0,
+    'Lower thirds',
+  ],
+  [
+    'Subscribe',
+    {
+      text: 'Subscribe\n@yourchannel',
+      font: 'Inter',
+      size: 48,
+      weight: 600,
+      align: 'left',
+      bg: '#000000bf',
+      bgPad: 40,
+      bgRound: 200,
+      shadow: 0,
+      lines: [{}, { size: 0.74, weight: 400, color: '#9ca3af' }],
+      side: { w: 1.1, color: '#3b82f6', round: true },
+      anim: 'fadeInUpBig',
+      animOut: 'fadeOutDownBig',
+      animD: 0.7,
+    },
+    360,
+    400,
+    'Lower thirds',
+  ],
+  [
+    'Cinematic',
+    {
+      text: 'Your story begins\nA cinematic experience',
+      size: 130,
+      weight: 700,
+      ls: 6,
+      lines: [{}, { size: 0.38, weight: 300, ls: 6, color: '#ffffffcc', at: 1.2 }],
+      rule: { after: 0, w: 5, h: 0.06, color: '#4361ee', color2: '#7209b7', at: 0.6 },
+      anim: 'settleUp',
+      animOut: 'fade',
+      animD: 0.9,
+    },
+    0,
+    0,
+    'Openers',
+  ],
+  [
+    'Chapter number',
+    {
+      text: 'CHAPTER\n1\nThe beginning',
+      font: 'Inter',
+      size: 230,
+      weight: 800,
+      lines: [
+        { size: 0.13, weight: 500, ls: 10, color: '#9ca3af', at: 0.15 },
+        {},
+        { size: 0.2, weight: 300, ls: 6, color: '#d1d5db', at: 0.7 },
+      ],
+      rule: { after: 1, w: 1.8, h: 0.012, color: '#3b82f6', dot: true, at: 0.35 },
+      anim: 'zoomIn',
+      animOut: 'zoomOut',
+      animD: 0.7,
+    },
+    0,
+    0,
+    'Openers',
+  ],
+  [
+    'Split title',
+    {
+      text: 'CREATIVE\nSTUDIO',
+      font: 'Inter',
+      size: 160,
+      weight: 800,
+      ls: 22,
+      lines: [{ hollow: 4 }, {}],
+      anim: 'meetIn',
+      animOut: 'fade',
+      unit: 'line',
+      stagger: 0,
+      animD: 1.1,
+      loop: 'glow',
+      glow: '#3b82f6',
+    },
+    0,
+    0,
+    'Openers',
+  ],
+  [
+    'Glitch',
+    { text: 'GLITCH', font: 'Space Mono', size: 200, weight: 700, shadow: 0, anim: 'fade', loop: 'glitch' },
+    0,
+    0,
+    'Openers',
+  ],
+  [
+    'Quote',
+    {
+      text: '“\nThe best way out\nis always through.\nRobert Frost',
+      font: 'Playfair Display',
+      size: 72,
+      weight: 400,
+      lh: 1.45,
+      lines: [
+        { size: 2.4, weight: 700, color: '#3b82f6', lh: 0.75 },
+        { at: 0.35 },
+        { at: 0.5 },
+        { size: 0.6, font: 'Inter', weight: 500, color: '#c3c8d0', at: 1.1, lh: 2.6 },
+      ],
+      anim: 'fade',
+      animOut: 'fade',
+    },
+    0,
+    0,
+    'Openers',
+  ],
+  [
+    'Spring letters',
+    {
+      text: 'BINGO!',
+      font: 'Anton',
+      size: 260,
+      weight: 400,
+      color: '#3b82f6',
+      strokeW: 14,
+      stroke: '#ffffff',
+      ls: 8,
+      anim: 'popIn',
+      animOut: 'zoomOut',
+      unit: 'char',
+      stagger: 0.16,
+      animD: 0.8,
+    },
+    0,
+    0,
+    'Letters',
+  ],
+  [
+    'Bubbles',
+    {
+      text: 'HELLO',
+      size: 130,
+      weight: 700,
+      ls: 125,
+      shadow: 0,
+      chip: { color: '#1e3a8a', color2: '#3b82f6' },
+      anim: 'popIn',
+      animOut: 'bounceOut',
+      unit: 'char',
+      stagger: 0.16,
+      animD: 0.8,
+    },
+    0,
+    0,
+    'Letters',
+  ],
+  [
+    'Tumble',
+    { text: 'Hello there', size: 170, weight: 700, anim: 'tumbleIn', animOut: 'fade', unit: 'char', stagger: 0.09, animD: 0.9 },
+    0,
+    0,
+    'Letters',
+  ],
+  [
+    'Letter drop',
+    {
+      text: 'LETTER DROP',
+      font: 'Bebas Neue',
+      size: 240,
+      weight: 400,
+      ls: 4,
+      anim: 'bounceInDown',
+      animOut: 'bounceOutDown',
+      unit: 'char',
+      stagger: 0.06,
+      animD: 0.9,
+    },
+    0,
+    0,
+    'Letters',
+  ],
+  [
+    'Flip board',
+    { text: 'DEPARTURES', font: 'Oswald', size: 180, weight: 600, ls: 6, anim: 'flipInX', animOut: 'flipOutX', unit: 'char', stagger: 0.07, animD: 0.8 },
+    0,
+    0,
+    'Letters',
+  ],
+  [
+    'Typing',
+    { text: 'I like typing...', font: 'Space Mono', size: 90, weight: 700, shadow: 0, anim: 'type', caret: '#60a5fa' },
+    0,
+    0,
+    'Letters',
+  ],
+  [
+    'Marker words',
+    {
+      text: 'Build amazing videos',
+      font: 'Inter',
+      size: 130,
+      weight: 700,
+      shadow: 0,
+      mark: { color: '#3b82f6', color2: '#7209b7' },
+      anim: 'fade',
+      animOut: 'fade',
+    },
+    0,
+    0,
+    'Words',
+  ],
+  [
+    'Word zoom',
+    { text: 'ONE WORD AT A TIME', font: 'Archivo Black', size: 120, weight: 400, anim: 'zoomIn', animOut: 'zoomOut', unit: 'word', stagger: 0.16, animD: 0.5 },
+    0,
+    0,
+    'Words',
+  ],
+  [
+    'Light speed',
+    { text: 'FAST FORWARD', font: 'Oswald', size: 180, weight: 700, anim: 'lightSpeedIn', animOut: 'lightSpeedOut', unit: 'word', stagger: 0.12, animD: 0.7 },
+    0,
+    0,
+    'Words',
+  ],
+  [
+    'Floating chip',
+    {
+      text: 'Floating',
+      size: 120,
+      weight: 700,
+      bg: '#1e3a8a',
+      bg2: '#3b82f6',
+      bgPad: 56,
+      bgRound: 40,
+      shadow: 0,
+      anim: 'popIn',
+      animOut: 'bounceOut',
+      animD: 0.8,
+      loop: 'float',
+    },
+    0,
+    0,
+    'Social',
+  ],
+  [
+    'Pulse',
+    { text: 'Pulse', size: 190, weight: 700, anim: 'bounceIn', animOut: 'bounceOut', unit: 'char', stagger: 0.1, animD: 0.75, loop: 'heartBeat' },
+    0,
+    0,
+    'Social',
+  ],
+  [
+    'Look here',
+    { text: 'LOOK HERE', font: 'Permanent Marker', size: 170, weight: 400, color: '#ffd23c', anim: 'jackInTheBox', animOut: 'hinge', animD: 1, loop: 'tada' },
+    0,
+    0,
+    'Social',
+  ],
+  [
+    'Number count',
+    {
+      text: '{n}\nTotal users',
+      font: 'Inter',
+      size: 210,
+      weight: 700,
+      ls: -4,
+      count: { from: 0, to: 1247, dur: 1.7 },
+      lines: [{}, { size: 0.26, weight: 500, ls: 2, color: '#ffffffb3' }],
+      bg: '#00000066',
+      bgPad: 90,
+      bgRound: 28,
+      anim: 'zoomIn',
+      animOut: 'zoomOut',
+      animD: 0.6,
+    },
+    0,
+    0,
+    'Social',
+  ],
+  [
+    'Countdown',
+    { text: '{n}', font: 'Inter', size: 360, weight: 700, count: { from: 5, to: 1, step: 0.8 }, anim: 'none', animOut: 'fade' },
+    0,
+    0,
+    'Social',
+  ],
+  [
+    'Thanks for watching',
+    {
+      text: 'Thanks for watching\nSubscribe for more',
+      size: 120,
+      weight: 700,
+      ls: 3,
+      bg: '#111827cc',
+      bgPad: 80,
+      bgRound: 30,
+      bgLine: '#4361ee',
+      lines: [{}, { size: 0.42, weight: 600, ls: 3, at: 0.7, lh: 2.2, color: '#93a5ff' }],
+      anim: 'zoomIn',
+      animOut: 'fade',
+      animD: 0.7,
+    },
+    0,
+    0,
+    'Social',
+  ],
 ];
 export const ANIMS = [
   ['none', 'None'],
@@ -137,6 +484,15 @@ export const ANIMS = [
   ['pop', 'Pop'],
   ['wipe', 'Wipe'],
   ['track', 'Letters settle'],
+];
+export const ANIMS_IN = [...ANIMS, ...INS];
+export const ANIMS_OUT = [...ANIMS.filter(a => !['type', 'words'].includes(a[0])), ...OUTS];
+export const KEEPS = [['', 'Nothing'], ['float', 'Float'], ['glitch', 'Glitch'], ['glow', 'Glow'], ...LOOPS];
+export const UNITS = [
+  ['all', 'All at once'],
+  ['line', 'Line by line'],
+  ['word', 'Word by word'],
+  ['char', 'Letter by letter'],
 ];
 export const CAPS = {
   font: 'Montserrat',
@@ -209,32 +565,102 @@ function wrap(x, text, w) {
   }
   return out;
 }
-export function titleLayout(x, T) {
-  // lines with sizes and widths, in sequence pixels
-  const f = s => `${T.weight || 400} ${s}px "${T.font}", sans-serif`;
-  const txt = T.upper ? T.text.toUpperCase() : T.text;
-  let first = true;
-  const L = [];
-  for (const para of txt.split('\n')) {
-    const s = first || !T.sub ? T.size : T.size * T.sub;
-    x.font = f(s);
-    x.letterSpacing = (T.ls || 0) + 'px';
-    for (const l of wrap(x, para, T.w)) L.push({ t: l, s, w: x.measureText(l).width, f: f(s), h: s * (T.lh || 1.15) });
-    first = false;
+const joined = /[\u0590-\u08ff\u0900-\u0dff\u0e00-\u0eff\u1000-\u109f]/; // scripts whose letters must stay together
+const letters = t =>
+  typeof Intl.Segmenter === 'function' ? [...new Intl.Segmenter().segment(t)].map(s => s.segment) : [...t];
+function pieces(x, t, unit) {
+  // the parts of a line that move on their own, with their place in the line
+  if (unit === 'char' && joined.test(t)) unit = 'word';
+  if (unit !== 'char' && unit !== 'word') return [{ t, X: 0, w: x.measureText(t).width }];
+  const out = [];
+  let s = '';
+  for (const p of unit === 'char' ? letters(t) : t.split(/(\s+)/)) {
+    if (p.trim()) out.push({ t: p, X: x.measureText(s).width, w: x.measureText(p).width });
+    s += p;
   }
+  return out;
+}
+const countOf = (T, unit) => {
+  const L = (T.text || '').split('\n').filter(l => l.trim());
+  if (unit === 'line') return L.length || 1;
+  if (unit === 'word' || (unit === 'char' && joined.test(T.text))) return L.join(' ').split(/\s+/).length || 1;
+  return unit === 'char' ? letters(L.join('').replace(/\s/g, '')).length || 1 : 1;
+};
+function counted(T, lt) {
+  // the number a counting title shows at a moment
+  const { from = 0, to = 100, dur = 1.7, step } = T.count;
+  if (step) return from + Math.sign(to - from) * Math.min(Math.abs(to - from), Math.floor(Math.max(0, lt) / step));
+  return Math.round(from + (to - from) * clamp((lt - 0.33) / dur, 0, 1));
+}
+// When a title has settled and when it starts to leave, in seconds.
+function titleTimes(T, D) {
+  const d = Math.min(T.animD || 0.5, D / 2),
+    mv = isMove(T.anim) || isMove(T.animOut) || isMove(T.loop),
+    unit = mv && !['type', 'words'].includes(T.anim) ? T.unit || 'all' : 'all',
+    n = T.shape ? 1 : countOf(T, unit),
+    st = n > 1 ? Math.max(0, Math.min(T.stagger ?? 0.06, (D / 2 - d) / (n - 1))) : 0;
+  return { d, unit, n, st, in: d + (n - 1) * st, out: D - d - (isMove(T.animOut) ? (n - 1) * st : 0) };
+}
+const rowAt = (at, D) => Math.min(at || 0, D * 0.4);
+export function titleStill(T, lt, D) {
+  if (T.roll || T.loop || T.caret || (T.count?.step && lt < Math.abs(T.count.to - T.count.from) * T.count.step + 0.5))
+    return false;
+  const m = titleTimes(T, D),
+    n = T.text?.length || 1;
+  let e = m.in;
+  if (T.anim === 'type') e = Math.max(e, Math.min(0.06 * n, D * 0.6));
+  if (T.anim === 'words') e = Math.max(e, Math.min(0.18 * n, D * 0.5) + 0.4);
+  if (T.mark) e = Math.max(e, D * 0.75);
+  if (T.count) e = Math.max(e, 0.34 + (T.count.dur ?? 1.7));
+  for (const r of [...(T.lines || []), T.rule]) if (r?.at) e = Math.max(e, rowAt(r.at, D) + 1.05);
+  return lt > e && lt < m.out;
+}
+export function titleLayout(x, T, num) {
+  // lines with sizes and widths, in sequence pixels
+  let txt = T.upper ? T.text.toUpperCase() : T.text;
+  if (T.count) txt = txt.replace(/\{n\}/gi, (num ?? T.count.to).toLocaleString('en-US'));
+  const L = [];
+  txt.split('\n').forEach((para, pi) => {
+    const o = T.lines?.[pi] || {},
+      s = T.size * (o.size ?? (pi && T.sub ? T.sub : 1)),
+      f = `${o.weight || T.weight || 400} ${s}px "${o.font || T.font}", sans-serif`,
+      ls = (o.ls ?? T.ls ?? 0) + (T.lsAdd || 0);
+    x.font = f;
+    x.letterSpacing = ls + 'px';
+    for (const l of wrap(x, para, T.w))
+      L.push({ t: l, s, w: x.measureText(l).width, f, ls, o, h: s * (o.lh || T.lh || 1.15) });
+    if (T.rule && T.rule.after === pi)
+      L.push({ rule: T.rule, t: '', s, w: T.rule.w * T.size, f, ls, o, h: Math.max(T.rule.h * T.size * 4, T.size * 0.2) });
+  });
   const W = Math.max(1, ...L.map(l => l.w)),
     H = L.reduce((a, l) => a + l.h, 0);
   return { L, W, H };
 }
-export function drawTitle(x, c, lt, q, k) {
+const blend = (x, a, b, x0, y0, x1, y1) => {
+  if (!b) return a;
+  const g = x.createLinearGradient(x0, y0, x1, y1);
+  g.addColorStop(0, a);
+  g.addColorStop(1, b);
+  return g;
+};
+export function drawTitle(x, ...a) {
+  // the wipe clips the canvas, so the canvas state has to be put back or every later title is cut off too
+  x.save();
+  paintTitle(x, ...a);
+  x.restore();
+}
+function paintTitle(x, c, lt, q, k, ox = 0) {
+  // ox shifts the picture sideways, for previews
   const T = { ...TITLE, ...c.text },
     D = c.d / q.fps,
-    d = Math.min(T.animD || 0.5, D / 2),
+    m = titleTimes(T, D),
+    d = m.d,
     a = lt / d,
-    b = (D - lt) / d;
+    b = (D - lt) / d,
+    px = Math.min(q.w, q.h) / 1080;
   x.setTransform(k, 0, 0, k, 0, 0);
   x.clearRect(0, 0, q.w, q.h);
-  x.translate(q.w / 2, q.h / 2);
+  x.translate(q.w / 2 + ox, q.h / 2);
   let al = 1,
     dy = 0,
     sc = 1,
@@ -243,7 +669,7 @@ export function drawTitle(x, c, lt, q, k) {
   const cu = lt < D / 2,
     an = cu ? T.anim : T.animOut,
     p = cu ? a : b;
-  if (p < 1) {
+  if (p < 1 && !isMove(an)) {
     const e = ez(p);
     if (an === 'fade') al = clamp(p, 0, 1);
     if (an === 'rise') {
@@ -264,10 +690,28 @@ export function drawTitle(x, c, lt, q, k) {
   x.globalAlpha = al;
   x.translate(0, dy);
   x.scale(sc, sc);
+  // moves a piece w by h, whose middle is the origin, to where it is at this moment
+  const move = (i, w, h) => {
+    if (isMove(T.anim)) {
+      const u = (lt - i * m.st) / d;
+      if (u < 1) return usePose(x, pose(T.anim, Math.max(0, u), w, h, px, i), w, h);
+    }
+    if (isMove(T.animOut)) {
+      const u = (lt - m.out - i * m.st) / d;
+      if (u > 0) return usePose(x, pose(T.animOut, Math.min(1, u), w, h, px, i), w, h);
+    }
+    if (isMove(T.loop)) {
+      const cy = (T.loopD || 1.6) * Math.max(1, moveTime(T.loop) / 1.3),
+        t = lt - m.in - i * m.st;
+      if (t > 0) usePose(x, pose(T.loop, (t % cy) / cy, w, h, px, i), w, h);
+    }
+  };
+  if (T.loop === 'float') x.translate(0, Math.sin(lt * 2) * 20 * px);
   if (T.shape) {
     const w = T.w,
       h = T.h,
       W = wipe == null ? w : w * wipe;
+    move(0, w, h);
     x.fillStyle = T.color;
     if (T.shape === 'ellipse') {
       x.beginPath();
@@ -283,43 +727,129 @@ export function drawTitle(x, c, lt, q, k) {
     x.globalAlpha = 1;
     return;
   }
-  if (ls) T.ls = (T.ls || 0) + ls;
+  if (ls) T.lsAdd = ls;
   const { L, W, H } = titleLayout(x, T);
+  if (T.count) titleLayout(x, T, counted(T, lt)).L.forEach((l, i) => L[i] && Object.assign(L[i], { t: l.t, w: l.w }));
   const left = T.align === 'left' ? 0 : T.align === 'right' ? -W : -W / 2;
   let y = -H / 2;
   if (T.roll) y = q.h / 2 - (q.h + H) * clamp(lt / D, 0, 1);
+  const side = T.side ? T.side.w * T.size + (T.side.round ? T.bgPad * 0.6 : 0) : 0;
+  if (m.unit === 'all') {
+    x.translate(left + W / 2, 0);
+    move(0, W + (T.bg ? 2 * T.bgPad : 0), H + (T.bg ? 1.4 * T.bgPad : 0));
+    x.translate(-left - W / 2, 0);
+  }
   if (wipe != null) {
     x.beginPath();
     const P = T.bg ? T.bgPad : 10;
-    x.rect(left - P - 2, -H / 2 - P - 2, (W + 2 * P + 4) * wipe, H + 2 * P + 4);
+    x.rect(left - side - P - 2, -H / 2 - P - 2, (W + side + 2 * P + 4) * wipe, H + 2 * P + 4);
     x.clip();
   }
+  // things behind the letters come and go with the whole title when the letters move one by one
+  const veil = m.unit === 'all' ? 1 : clamp(Math.min(isMove(T.anim) ? a : 1, isMove(T.animOut) ? b : 1), 0, 1);
   if (T.bg) {
-    x.fillStyle = T.bg;
-    rr(x, left - T.bgPad, y - T.bgPad * 0.7, W + 2 * T.bgPad, H + T.bgPad * 1.4, T.bgRound);
+    const X = left - T.bgPad - side,
+      Y = y - T.bgPad * 0.7,
+      w = W + 2 * T.bgPad + side,
+      h = H + T.bgPad * 1.4;
+    x.save();
+    x.globalAlpha *= veil;
+    x.fillStyle = blend(x, T.bg, T.bg2, X, Y + h, X + w, Y);
+    rr(x, X, Y, w, h, T.bgRound);
     x.fill();
+    if (T.bgLine) {
+      x.lineWidth = Math.max(2, T.size * 0.03);
+      x.strokeStyle = T.bgLine;
+      x.stroke();
+    }
+    x.restore();
   }
-  let chars = Infinity,
-    words = Infinity;
+  if (T.side) {
+    const w = T.side.w * T.size,
+      P = T.bg ? T.bgPad : 0;
+    x.save();
+    x.globalAlpha *= veil;
+    x.fillStyle = T.side.color;
+    if (T.side.round) rr(x, left - side, y + H / 2 - w / 2, w, w, w);
+    else rr(x, left - P - side, y - P * 0.7, w, H + P * 1.4, 0);
+    x.fill();
+    x.restore();
+  }
+  let chars = Infinity;
   const typed = T.anim === 'type',
-    tot = L.reduce((n, l) => n + l.t.length, 0),
-    nw = L.reduce((n, l) => n + l.t.split(' ').length, 0);
+    rows = L.filter(l => !l.rule),
+    tot = rows.reduce((n, l) => n + l.t.length, 0),
+    nw = rows.reduce((n, l) => n + l.t.split(' ').length, 0);
   if (typed) chars = Math.floor(lt / Math.min(0.06, (D * 0.6) / tot));
-  const wd = Math.min(0.18, (D * 0.5) / nw);
-  let wi = 0;
+  const wd = Math.min(0.18, (D * 0.5) / nw),
+    mk = Math.min(0.6, (D * 0.7) / nw);
+  let wi = 0,
+    ui = 0,
+    caret = null;
   x.textBaseline = 'middle';
   x.textAlign = 'left';
   x.lineJoin = 'round';
   for (const l of L) {
     x.font = l.f;
-    x.letterSpacing = (T.ls || 0) + 'px';
+    x.letterSpacing = l.ls + 'px';
     const X = T.align === 'left' ? left : T.align === 'right' ? left + W - l.w : -l.w / 2,
-      Y = y + l.h / 2;
+      Y = y + l.h / 2,
+      late = l.o.at && !l.rule ? clamp((lt - rowAt(l.o.at, D)) / 0.5, 0, 1) : 1;
+    y += l.h;
+    if (l.rule) {
+      const R = l.rule,
+        g = ez((lt - rowAt(R.at, D)) / 1) * ez(b),
+        h = Math.max(2, R.h * T.size),
+        cx = X + l.w / 2;
+      if (g > 0) {
+        x.save();
+        x.fillStyle = blend(x, R.color, R.color2, X, 0, X + l.w, 0);
+        const gap = R.dot ? h * 6 : 0,
+          half = (l.w / 2 - gap) * g;
+        rr(x, cx - gap - half, Y - h / 2, half, h, R.dot ? 0 : h / 2);
+        x.fill();
+        rr(x, cx + gap, Y - h / 2, half, h, R.dot ? 0 : h / 2);
+        x.fill();
+        if (R.dot) {
+          x.beginPath();
+          x.arc(cx, Y, h * 2, 0, 7);
+          x.fill();
+        } else x.fillRect(cx - 1, Y - h / 2, 2, h);
+        x.restore();
+      }
+      continue;
+    }
+    if (late <= 0) {
+      ui += pieces(x, l.t, m.unit).length;
+      wi += l.t.split(' ').length;
+      continue;
+    }
     const put = (t, X, Y) => {
       if (T.shadow) {
         x.shadowColor = `rgba(0,0,0,${T.shadow / 100})`;
         x.shadowBlur = T.size * 0.12 * k;
         x.shadowOffsetY = T.size * 0.03 * k;
+      }
+      if (T.loop === 'glow') {
+        x.shadowColor = T.glow || T.color;
+        x.shadowBlur = T.size * (0.1 + 0.16 * (0.5 + 0.5 * Math.sin(lt * 3))) * k;
+        x.shadowOffsetY = 0;
+      }
+      if (T.loop === 'glitch') {
+        const g = (T.size / 80) * Math.max(0.35, clamp(1 - (lt % 2.4) / 1.4, 0, 1)),
+          dx = Math.sin(lt * 6) * 5 * g,
+          dyy = Math.sin(lt * 3) * 6 * g;
+        x.fillStyle = '#00ffff';
+        x.fillText(t, X + dx, Y + dyy);
+        x.fillStyle = '#ff00ff';
+        x.fillText(t, X - dx, Y - dyy);
+      }
+      if (l.o.hollow) {
+        x.lineWidth = l.o.hollow;
+        x.strokeStyle = l.o.color || T.color;
+        x.strokeText(t, X, Y);
+        x.shadowColor = 'transparent';
+        return;
       }
       if (T.strokeW) {
         x.lineWidth = T.strokeW;
@@ -327,18 +857,32 @@ export function drawTitle(x, c, lt, q, k) {
         x.strokeText(t, X, Y);
         x.shadowColor = 'transparent';
       }
-      x.fillStyle = T.color;
-      if (T.color2) {
-        const g = x.createLinearGradient(0, Y - l.s / 2, 0, Y + l.s / 2);
-        g.addColorStop(0, T.color);
-        g.addColorStop(1, T.color2);
-        x.fillStyle = g;
-      }
+      x.fillStyle = l.o.color || blend(x, T.color, T.color2, 0, Y - l.s / 2, 0, Y + l.s / 2);
       x.fillText(t, X, Y);
       x.shadowColor = 'transparent';
     };
+    x.save();
+    if (late < 1) {
+      x.globalAlpha *= late;
+      x.translate(0, (1 - ez(late)) * 20 * px);
+    }
+    if (T.mark) {
+      const h = l.s * 1.2,
+        pad = l.s * 0.12;
+      for (const w of pieces(x, l.t, 'word')) {
+        const u = clamp((lt - wi++ * mk) / (mk * 0.5), 0, 1);
+        if (!u) continue;
+        x.fillStyle = blend(x, T.mark.color, T.mark.color2, X + w.X, Y - h / 2, X + w.X + w.w, Y + h / 2);
+        rr(x, X + w.X - pad, Y - h / 2, (w.w + 2 * pad) * u, h, l.s * 0.1);
+        x.fill();
+      }
+    }
     if (typed) {
-      if (chars > 0) put(l.t.slice(0, chars), X, Y);
+      if (chars > 0) {
+        const t = l.t.slice(0, chars);
+        put(t, X, Y);
+        caret = [X + x.measureText(t).width, Y, l.s];
+      }
       chars -= l.t.length;
     } else if (T.anim === 'words' && cu) {
       let wx = X;
@@ -352,8 +896,39 @@ export function drawTitle(x, c, lt, q, k) {
         }
         wx += x.measureText(w + ' ').width;
       }
+    } else if (m.unit !== 'all' || T.chip) {
+      for (const u of pieces(x, l.t, T.chip ? 'char' : m.unit)) {
+        // letter spacing trails each letter, so the visible letter is a little narrower than its place
+        const w = Math.max(1, u.w - (T.chip ? l.ls : 0));
+        x.save();
+        x.translate(X + u.X + w / 2, Y);
+        if (m.unit !== 'all') move(ui++, w, l.s);
+        if (T.chip) {
+          const r = l.s * 0.78;
+          x.fillStyle = blend(x, T.chip.color, T.chip.color2, -r, r, r, -r);
+          x.beginPath();
+          x.arc(0, 0, r, 0, 7);
+          x.fill();
+        }
+        if (T.chip) x.letterSpacing = '0px';
+        put(u.t, -w / 2, 0);
+        x.restore();
+      }
+    } else if (T.count?.step) {
+      const u = (lt % T.count.step) / T.count.step,
+        last = counted(T, lt) === T.count.to && lt > Math.abs(T.count.to - T.count.from) * T.count.step + 0.3,
+        s = last ? 1 : 0.4 + 0.6 * back(u * 2.4);
+      x.globalAlpha *= last ? 1 : clamp(u * 6, 0, 1) * clamp((1 - u) * 5, 0.0, 1);
+      x.translate(0, Y);
+      x.scale(s, s);
+      put(l.t, X, 0);
     } else put(l.t, X, Y);
-    y += l.h;
+    x.restore();
+  }
+  if (T.caret && lt % 0.5 < 0.25) {
+    const [X, Y, s] = caret || [left, -H / 2 + (L[0]?.h || 0) / 2, T.size];
+    x.fillStyle = T.caret;
+    x.fillRect(X + s * 0.1, Y - s * 0.45, s * 0.45, s * 0.9);
   }
   x.setTransform(1, 0, 0, 1, 0, 0);
   x.globalAlpha = 1;
@@ -515,19 +1090,7 @@ export class TextLayer {
   }
   title(c, lt, q, k) {
     k = Math.min(1.5, k * Math.max(1, Math.min(2, val(c, 'scale', lt) / 100)));
-    const T = { ...TITLE, ...c.text },
-      D = c.d / q.fps,
-      d = Math.min(T.animD || 0.5, D / 2),
-      n = T.text?.length || 1;
-    const still =
-      !T.roll &&
-      lt >
-        Math.max(
-          d,
-          T.anim === 'type' ? Math.min(0.06 * n, D * 0.6) : 0,
-          T.anim === 'words' ? Math.min(0.18 * n, D * 0.5) + 0.4 : 0,
-        ) &&
-      lt < D - d;
+    const still = titleStill({ ...TITLE, ...c.text }, lt, c.d / q.fps);
     return this.slot(
       c.id,
       JSON.stringify([c.text, c.d, q.w, q.h, k, still ? 0 : lt.toFixed(3)]),

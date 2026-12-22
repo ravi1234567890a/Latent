@@ -19,9 +19,10 @@ import {
   clock,
   bytes,
 } from './ui.js';
+import { isMove, moveTime } from './moves.js';
 import { FX, BLENDS, curveFn } from './gl.js';
 import * as MD from './media.js';
-import { TITLE, TITLES, ANIMS, CAPS, CAPSTYLES, fontSet } from './text.js';
+import { TITLE, TITLES, ANIMS_IN, ANIMS_OUT, KEEPS, UNITS, CAPS, CAPSTYLES, fontSet } from './text.js';
 import { FORMATS, PRESETS, supported, exportSeq } from './export.js';
 import * as AI from './ai.js';
 import { setParam, finishPath, COLOR } from './app.js';
@@ -592,6 +593,13 @@ export function buildPanels(A) {
                 'https://github.com/YahiaAngelo/Film-Luts',
               ],
               ['Transitions', 'GL Transitions, by many authors', 'MIT', 'https://gl-transitions.com'],
+              ['Title motion', 'animate.css 3.7.2, by Daniel Eden', 'MIT', 'https://github.com/animate-css/animate.css'],
+              [
+                'Title templates',
+                'Remotion Templates, by React Video Editor',
+                'MIT',
+                'https://github.com/reactvideoeditor/remotion-templates',
+              ],
               ['Media library', 'Mediabunny', 'MPL 2.0', 'https://mediabunny.dev'],
               ['Speech model', 'NVIDIA NeMo Conformer CTC small', 'CC BY 4.0', 'https://github.com/k2-fsa/sherpa-onnx'],
               ['People and faces', 'MediaPipe', 'Apache 2.0', 'https://github.com/google-ai-edge/mediapipe'],
@@ -818,91 +826,7 @@ export function buildPanels(A) {
       draw();
     });
   };
-  P.addTitle = i => {
-    const [n, t, x, y] = TITLES[i],
-      q = A.q,
-      k = Math.min(q.w / 1920, q.h / 1080),
-      T = { ...t, anim: t.anim };
-    for (const f of ['size', 'w', 'h', 'bgPad']) if (T[f]) T[f] = Math.round(T[f] * k * (q.h > q.w ? 1.4 : 1));
-    if (q.h > q.w && !T.shape) T.w = Math.round(q.w * 0.86);
-    A.addSpecial('title', {
-      name: n,
-      dur: t.roll ? 8 : 4,
-      p: { x: q.h > q.w ? 0 : Math.round((x * q.w) / 1920), y: Math.round((y * q.h) / 1080) },
-      x: { text: T },
-    });
-    P.show('clip', 'text');
-  };
-  V.left.titles = b => {
-    b.append(
-      h(
-        'p',
-        { class: 'note' },
-        'Added at the playhead on a free track. Everything about a title can be changed in the Clip panel.',
-      ),
-    );
-    const g = h('div', { class: 'grid' });
-    TITLES.forEach(([n, t], i) => {
-      const s = h(
-        'div',
-        {
-          class: 'im',
-          style: t.shape
-            ? {}
-            : {
-                color: '#fff',
-                fontFamily: `"${t.font || 'Geist'}"`,
-                fontWeight: t.weight,
-                fontSize: '15px',
-                whiteSpace: 'pre-line',
-                textAlign: t.align || 'center',
-                lineHeight: 1.2,
-                background: t.bg ? t.bg.slice(0, 7) : '#111',
-                padding: '6px',
-              },
-        },
-        t.shape
-          ? h('span', {
-              style: {
-                width: t.w > t.h * 4 ? '70%' : '34px',
-                height: Math.min(34, Math.max(3, t.h / 10)) + 'px',
-                background: t.color,
-                borderRadius: t.shape === 'ellipse' ? '50%' : 0,
-              },
-            })
-          : t.text.split('\n').slice(0, 2).join('\n'),
-      );
-      g.append(
-        h(
-          'button',
-          { class: 'card', onclick: () => P.addTitle(i) },
-          s,
-          h('span', { class: 'c', style: { display: 'block' } }, h('b', null, n)),
-        ),
-      );
-    });
-    b.append(
-      g,
-      h(
-        'div',
-        { class: 'bar', style: { marginTop: '12px' } },
-        h('button', { class: 'b', onclick: () => A.pick('.ttf,.otf,.woff,.woff2') }, icon('plus'), 'Add your own font'),
-      ),
-    );
-    const miss = A.p.seqs
-      .flatMap(s => s.clips)
-      .filter(c => c.type === 'title' && c.text?.font && !fontSet.has(c.text.font));
-    if (miss.length)
-      b.append(
-        h(
-          'p',
-          { class: 'note' },
-          'Missing fonts: ' +
-            [...new Set(miss.map(c => c.text.font))].join(', ') +
-            '. Add the font files to bring those titles back.',
-        ),
-      );
-  };
+  // the Titles tab lives in titles.js
 
   // ----- captions and transcript
   const capStyle = f => {
@@ -2409,9 +2333,23 @@ export function buildPanels(A) {
       ),
       n('ls', 'Letter space', -20, 80, 0.5),
       n('lh', 'Line height', 0.7, 3, 0.01),
+      !T.lines && T.text.includes('\n') && n('sub', 'Lower lines', 0.2, 2, 0.01),
       n('w', 'Wrap width', 0, A.q.w),
       n('strokeW', 'Outline', 0, 60),
       T.strokeW ? field('Outline color', col('stroke', 'Outline color')) : null,
+      T.count && [
+        field(
+          'Counts',
+          ['from', 'to'].map(k =>
+            h('input', {
+              type: 'number',
+              value: T.count[k],
+              'aria-label': k === 'from' ? 'Count from' : 'Count to',
+              onchange: e => set({ count: { ...T.count, [k]: Math.round(+e.target.value) || 0 } }),
+            }),
+          ),
+        ),
+      ],
       n('shadow', 'Shadow', 0, 100),
       field(
         'Background',
@@ -2428,20 +2366,31 @@ export function buildPanels(A) {
       animRows(T, set, n),
     ]);
   };
+  // a preset plays at its own pace until the length is changed by hand
+  const pace = (T, v) => (isMove(v) && (T.animD || 0.5) === 0.5 ? { animD: moveTime(v) } : {});
   const animRows = (T, set, n) => [
     field(
       'Comes in',
-      select(ANIMS, T.anim, v => set({ anim: v })),
+      select(ANIMS_IN, T.anim, v => set({ anim: v, ...pace(T, v) })),
     ),
     field(
       'Goes out',
-      select(
-        ANIMS.filter(a => !['type', 'words'].includes(a[0])),
-        T.animOut,
-        v => set({ animOut: v }),
+      select(ANIMS_OUT, T.animOut, v => set({ animOut: v, ...pace(T, v) })),
+    ),
+    !T.shape &&
+      (isMove(T.anim) || isMove(T.animOut) || isMove(T.loop)) &&
+      field(
+        'Moves',
+        select(UNITS, T.unit || 'all', v => set({ unit: v })),
+      ),
+    field(
+      'Keeps moving',
+      select(T.shape ? KEEPS.filter(k => !['glitch', 'glow'].includes(k[0])) : KEEPS, T.loop || '', v =>
+        set({ loop: v || undefined }),
       ),
     ),
     n('animD', 'Seconds', 0.1, 3, 0.05),
+    !T.shape && T.unit && T.unit !== 'all' && n('stagger', 'Seconds apart', 0, 0.5, 0.01),
   ];
 
   // ----- color: everything in one panel
