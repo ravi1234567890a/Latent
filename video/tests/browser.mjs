@@ -4,8 +4,23 @@ import { execSync } from 'child_process';
 const need = createRequire(execSync('npm root -g').toString().trim() + '/');
 const { chromium } = need('playwright');
 export async function open({ w = 1440, h = 900, phone = false, port = 8123 } = {}) {
-  const b = await chromium.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required'] }),
-    x = await b.newContext({ viewport: { width: w, height: h }, isMobile: phone, hasTouch: phone, deviceScaleFactor: phone ? 2 : 1 }),
+  const b = await chromium.launch({
+      executablePath: process.env.CHROME || '/usr/bin/google-chrome',
+      args: [
+        '--no-sandbox',
+        '--use-gl=angle',
+        '--use-angle=swiftshader',
+        '--enable-unsafe-swiftshader',
+        '--ignore-gpu-blocklist',
+        '--autoplay-policy=no-user-gesture-required',
+      ],
+    }),
+    x = await b.newContext({
+      viewport: { width: w, height: h },
+      isMobile: phone,
+      hasTouch: phone,
+      deviceScaleFactor: phone ? 2 : 1,
+    }),
     p = await x.newPage(),
     errors = [];
   p.on('pageerror', e => errors.push(String(e.stack || e).slice(0, 500)));

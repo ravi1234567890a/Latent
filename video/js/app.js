@@ -2225,6 +2225,7 @@ A.demo = async function () {
 async function boot() {
   try {
     A.C = new Compositor($('#view'));
+    A.C.deep = !touch();
   } catch (e) {
     $('#boot').textContent = e.message;
     return;

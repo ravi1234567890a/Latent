@@ -8,6 +8,7 @@ import * as titles from './titles.js';
 import * as sound from './sound.js';
 import * as timelineTools from './timeline-tools.js';
 
+// prettier-ignore
 export const MODS = [
   workspace.mount,
   previews.mount,

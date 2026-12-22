@@ -20,7 +20,7 @@ import {
   bytes,
 } from './ui.js';
 import { isMove, moveTime } from './moves.js';
-import { FX, BLENDS, curveFn } from './gl.js';
+import { FX, BLENDS, BLEND_MENU, curveFn } from './gl.js';
 import * as MD from './media.js';
 import { TITLE, TITLES, ANIMS_IN, ANIMS_OUT, KEEPS, UNITS, CAPS, CAPSTYLES, fontSet } from './text.js';
 import { FORMATS, PRESETS, supported, exportSeq } from './export.js';
@@ -1608,6 +1608,8 @@ export function buildPanels(A) {
     const b = h('div', { class: 'body' });
     V[S.itab](b);
     if (mobile()) ph.dress(b);
+    // an edit redraws the panel, so stay where the person was
+    const at = R.dataset.at === S.itab + S.sel.size ? R.querySelector('.body')?.scrollTop : 0;
     R.replaceChildren(
       tabs(RT, S.itab, k => {
         S.itab = k;
@@ -1616,6 +1618,8 @@ export function buildPanels(A) {
       }),
       b,
     );
+    R.dataset.at = S.itab + S.sel.size;
+    if (at) b.scrollTop = at;
     P.scopes(true);
   }
   const section = (k, t, kids, tools, open) => {
@@ -1686,6 +1690,7 @@ export function buildPanels(A) {
             param(c, 'y', 'Position Y', -q.h, q.h, 1, { nmin: -9999, nmax: 9999 }),
             param(c, 'scale', 'Scale', 0, 400, 0.1, { nmax: 5000 }),
             param(c, 'rot', 'Rotation', -180, 180, 0.1, { nmin: -3600, nmax: 3600 }),
+            param(c, 'mb', 'Motion blur', 0, 100),
             c.type === 'av' &&
               field(
                 'Fit',
@@ -1765,7 +1770,7 @@ export function buildPanels(A) {
               ),
             ),
           ],
-          [reset(c, ['x', 'y', 'scale', 'sx', 'sy', 'rot', 'ax', 'ay', 'fit', 'flipH', 'flipV'], 'motion')],
+          [reset(c, ['x', 'y', 'scale', 'sx', 'sy', 'rot', 'ax', 'ay', 'mb', 'fit', 'flipH', 'flipV'], 'motion')],
         ),
       );
     b.append(
@@ -1777,7 +1782,7 @@ export function buildPanels(A) {
           field(
             'Blend',
             select(
-              BLENDS.map((n, i) => [i, n]),
+              BLEND_MENU.map(i => [i, BLENDS[i]]),
               c.p?.blend | 0,
               v =>
                 A.edit('Blend mode', () => {
@@ -1833,8 +1838,7 @@ export function buildPanels(A) {
                   },
                   'Speed ramp',
                 ),
-                ramp &&
-                  h('button', { class: 'b', onclick: () => P.show('clip', 'keys') }, 'Edit the speed curve'),
+                ramp && h('button', { class: 'b', onclick: () => P.show('clip', 'keys') }, 'Edit the speed curve'),
                 h(
                   'button',
                   {
@@ -2099,17 +2103,22 @@ export function buildPanels(A) {
           ),
         ),
       ),
+      P.fxTools?.(c, e),
       d[2].map(([n, l, a, z, df]) =>
-        slider(
-          l.replace(' (0 or 1)', ''),
-          () => val(live(), n, A.local(c), df),
-          v => setParam(live(), n, v, A.local(c)),
-          a,
-          z,
-          z - a <= 1 ? 1 : z - a <= 12 ? 0.1 : 1,
-          df,
-          { key: keyBtn(e, n, c, l, df) },
-        ),
+        l.endsWith(' (0 or 1)')
+          ? check(l.slice(0, -9), val(live(), n, A.local(c), df) > 0.5, v =>
+              A.edit(l.slice(0, -9), () => setParam(live(), n, v ? 1 : 0, A.local(c))),
+            )
+          : slider(
+              l,
+              () => val(live(), n, A.local(c), df),
+              v => setParam(live(), n, v, A.local(c)),
+              a,
+              z,
+              z - a <= 1 ? 1 : z - a <= 12 ? 0.1 : 1,
+              df,
+              { key: keyBtn(e, n, c, l, df) },
+            ),
       ),
       e.type === 'person'
         ? h('p', { class: 'note' }, 'Runs on this device for each frame, so preview is slower. Export is exact.')
