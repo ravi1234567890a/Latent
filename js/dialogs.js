@@ -377,6 +377,7 @@ export async function addResult(blob, name, from, extra = {}) {
 }
 
 // ---------- export ----------
+const PART = 3e8; // bigger exports are saved as several ZIP files, so phones do not run out of memory
 export function exportDlg() {
   const rs = selected();
   if (!rs.length) return toast('Select some photos first.');
@@ -598,14 +599,33 @@ export function exportDlg() {
   const run = async (share) => {
     lib.settings.exp = clone(keepIt());
     saveKV('settings');
-    const files = [];
-    let i = 0;
-    await batch('Exporting', rs, async (r, j) => {
-      const k = i++;
-      const out = await exportOne(r, o, k, (v) => j.set((k + v) / rs.length), j.signal);
-      files.push(...out);
-    });
-    if (!files.length) return;
+    let files = [],
+      size = 0,
+      part = 0;
+    const flush = async (last) => {
+      if (!files.length) return;
+      const l = files;
+      files = [];
+      size = 0;
+      if (!last || part) part++;
+      await deliver(l, share, part ? `Latent export part ${part}` : undefined);
+    };
+    // Stopping saves what is finished; Resume then saves the rest.
+    await batch(
+      'Exporting',
+      rs,
+      async (r, j) => {
+        const k = rs.indexOf(r);
+        const out = await exportOne(r, o, k, (v) => j.set((k + v) / rs.length), j.signal);
+        const add = out.reduce((n, f) => n + f[1].size, 0);
+        if (!share && size && size + add > PART) await flush();
+        files.push(...out);
+        size += add;
+      },
+      (res) => flush(!res.stopped),
+    );
+  };
+  const deliver = async (files, share, name) => {
     if (share && navigator.canShare) {
       const fs = files.map(([n, bl]) => new File([bl], n, { type: bl.type }));
       if (navigator.canShare({ files: fs })) {
@@ -619,9 +639,9 @@ export function exportDlg() {
     }
     toast(files.length > 1 ? `${files.length} files are ready.` : `${files[0][0]} is ready.`, 9000, {
       label: 'Save',
-      fn: () => saveAll(files),
+      fn: () => saveAll(files, name),
     });
-    saveAll(files).then((ok) => ok && toast('Saved.'));
+    saveAll(files, name).then((ok) => ok && toast('Saved.'));
   };
   dialog(
     `Export ${rs.length} photo${rs.length > 1 ? 's' : ''}`,
