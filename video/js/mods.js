@@ -5,6 +5,7 @@ import * as workspace from './workspace.js';
 import * as exporting from './export-panel.js';
 import * as previews from './previews.js';
 import * as keys from './keys.js';
+import * as source from './source.js';
 import * as titles from './titles.js';
 import * as captions from './captions.js';
 import * as sound from './sound.js';
@@ -15,6 +16,7 @@ export const MODS = [
   workspace.mount,
   previews.mount,
   keys.mount,
+  source.mount,
   titles.mount,
   captions.mount,
   sound.mount,

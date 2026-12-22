@@ -192,8 +192,13 @@ export function buildPanels(A) {
     if (m.thumb || m.poster) im.style.backgroundImage = `url("${m.thumb || m.poster}")`;
     const info = own
       ? [
-          m.kind === 'image' ? `${m.width} × ${m.height}` : clock(m.duration),
+          m.kind === 'image'
+            ? `${m.width} × ${m.height}`
+            : m.mi != null || m.mo != null
+              ? `${clock((m.mo ?? m.duration) - (m.mi ?? 0))} of ${clock(m.duration)}`
+              : clock(m.duration),
           m.fps && `${m.fps} fps${m.vfr ? ', variable' : ''}`,
+          m.proxy && 'light copy',
           own && mediaUse(m) ? `used ${mediaUse(m)}×` : '',
         ]
       : [clock(m.duration), m.lic];
@@ -206,7 +211,12 @@ export function buildPanels(A) {
         tabIndex: 0,
         'aria-label': m.name,
         title: m.credit || m.name,
-        onclick: () => (mobile() ? get().then(x => P.take(x)) : get().then(x => A.openSource(x))),
+        onclick: () => 
+          MD.missing.has(m.id)
+            ? A.relink()
+            : mobile()
+              ? get().then(x => P.take(x))
+              : get().then(x => A.openSource(x)),
         onkeydown: e => {
           if (e.key === 'Enter' && e.target === e.currentTarget) act();
         },
@@ -225,7 +235,7 @@ export function buildPanels(A) {
             }
             return x;
           },
-          len: m.duration || 5,
+          len: (m.mo ?? m.duration) - (m.mi ?? 0) || 5,
         }),
       },
       im,
@@ -233,7 +243,7 @@ export function buildPanels(A) {
         'div',
         { class: 'c' },
         h('b', null, m.name),
-        h('small', null, MD.missing.has(m.id) ? 'Offline. Import it again.' : info.filter(Boolean).join(' · ')),
+        h('small', null, MD.missing.has(m.id) ? 'Missing. Tap to find it.' : info.filter(Boolean).join(' · ')),
       ),
       btn(
         'plus',
@@ -244,11 +254,23 @@ export function buildPanels(A) {
         },
         { class: 'add' },
       ),
+      mobile() &&
+        m.kind !== 'image' &&
+        btn(
+          'scissors',
+          'Choose part of ' + m.name,
+          e => {
+            e.stopPropagation();
+            get().then(x => A.openSource(x));
+          },
+          { class: 'part' },
+        ),
     );
   };
   const mediaMenu = (m, e) =>
     menu(e.clientX, e.clientY, [
-      ['Open in source monitor', () => A.openSource(m)],
+      [mobile() ? 'Choose part of it' : 'Open in source viewer', () => A.openSource(m)],
+      m.kind !== 'image' && ['Make subclip from the chosen part', () => A.subclip(m)],
       ['Insert at playhead', () => A.addMedia(m, 'insert')],
       [
         'Rename',
@@ -280,14 +302,12 @@ export function buildPanels(A) {
             const x = f.files[0];
             if (!x) return;
             try {
-              const n = { kind: m.kind };
-              await MD.probe(x, n);
-              MD.setFile(m.id, x);
-              await MD.store.put('files', { id: m.id, blob: x }).catch(() => {});
-              A.F.clear();
-              A.edit('Replace file', () => {
-                Object.assign(m, n, { name: x.name, src: { type: 'file' }, thumb: n.thumb, proxy: false });
-              });
+              const n = await MD.probe(x, { kind: MD.kindOf(x) }),
+                w = A.unlike(m, n);
+              if (w && !(await confirmBox('Use this file?', `“${x.name}” is not like the one it replaces: ${w}.`, 'Use it')))
+                return;
+              await A.setMediaFile(m, x, n, true);
+              A.commit('Replace file', A.view());
             } catch (e) {
               toast(e.message);
             }
@@ -296,19 +316,8 @@ export function buildPanels(A) {
         },
       ],
       m.kind === 'video' && [
-        m.proxy ? 'Proxy is ready' : 'Make a light editing copy (proxy)',
-        async () => {
-          const p = progress('Making a proxy');
-          try {
-            await MD.makeProxy(m, f => p.set('Encoding a 540p copy. Export still uses the original.', f));
-            A.F.clear();
-            A.commit('Proxy', A.view());
-            toast('Proxy ready');
-          } catch (e) {
-            toast(e.message);
-          }
-          p.close();
-        },
+        m.proxy ? 'Light copy (proxy) is ready' : 'Make a light editing copy (proxy)',
+        () => A.proxies.add([m]),
         '',
         { disabled: m.proxy },
       ],
@@ -356,6 +365,13 @@ export function buildPanels(A) {
         }),
       ),
     );
+    const off = A.offline().length;
+    if (off)
+      b.append(
+        h('button', { class: 'b offbar', onclick: () => A.relink() }, `Find ${off} missing file${off > 1 ? 's' : ''}`),
+      );
+    b.append(A.proxies.bar);
+    A.proxies.show();
     if (bins.length)
       b.append(
         h(
@@ -601,6 +617,7 @@ export function buildPanels(A) {
                 'https://github.com/reactvideoeditor/remotion-templates',
               ],
               ['Media library', 'Mediabunny', 'MPL 2.0', 'https://mediabunny.dev'],
+              ['ProRes decoding', 'TurboRes and @mediabunny/prores', 'MPL 2.0', 'https://github.com/Vanilagy/turbores'],
               ['Speech model', 'NVIDIA NeMo Conformer CTC small', 'CC BY 4.0', 'https://github.com/k2-fsa/sherpa-onnx'],
               ['People and faces', 'MediaPipe', 'Apache 2.0', 'https://github.com/google-ai-edge/mediapipe'],
               ['Fonts', 'Fontsource, open font licences', 'OFL and Apache', 'https://fontsource.org'],
