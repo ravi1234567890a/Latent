@@ -20,7 +20,7 @@ import {
   bytes,
 } from './ui.js';
 import { isMove, moveTime } from './moves.js';
-import { FX, BLENDS, curveFn } from './gl.js';
+import { FX, BLENDS, BLEND_MENU, curveFn } from './gl.js';
 import * as MD from './media.js';
 import { TITLE, TITLES, ANIMS_IN, ANIMS_OUT, KEEPS, UNITS, CAPS, CAPSTYLES, fontSet } from './text.js';
 import { FORMATS, PRESETS, supported, exportSeq } from './export.js';
@@ -193,8 +193,13 @@ export function buildPanels(A) {
     if (m.thumb || m.poster) im.style.backgroundImage = `url("${m.thumb || m.poster}")`;
     const info = own
       ? [
-          m.kind === 'image' ? `${m.width} × ${m.height}` : clock(m.duration),
+          m.kind === 'image'
+            ? `${m.width} × ${m.height}`
+            : m.mi != null || m.mo != null
+              ? `${clock((m.mo ?? m.duration) - (m.mi ?? 0))} of ${clock(m.duration)}`
+              : clock(m.duration),
           m.fps && `${m.fps} fps${m.vfr ? ', variable' : ''}`,
+          m.proxy && 'light copy',
           own && mediaUse(m) ? `used ${mediaUse(m)}×` : '',
         ]
       : [clock(m.duration), m.lic];
@@ -207,7 +212,12 @@ export function buildPanels(A) {
         tabIndex: 0,
         'aria-label': m.name,
         title: m.credit || m.name,
-        onclick: () => (mobile() ? get().then(x => P.take(x)) : get().then(x => A.openSource(x))),
+        onclick: () => 
+          MD.missing.has(m.id)
+            ? A.relink()
+            : mobile()
+              ? get().then(x => P.take(x))
+              : get().then(x => A.openSource(x)),
         onkeydown: e => {
           if (e.key === 'Enter' && e.target === e.currentTarget) act();
         },
@@ -226,7 +236,7 @@ export function buildPanels(A) {
             }
             return x;
           },
-          len: m.duration || 5,
+          len: (m.mo ?? m.duration) - (m.mi ?? 0) || 5,
         }),
       },
       im,
@@ -234,7 +244,7 @@ export function buildPanels(A) {
         'div',
         { class: 'c' },
         h('b', null, m.name),
-        h('small', null, MD.missing.has(m.id) ? 'Offline. Import it again.' : info.filter(Boolean).join(' · ')),
+        h('small', null, MD.missing.has(m.id) ? 'Missing. Tap to find it.' : info.filter(Boolean).join(' · ')),
       ),
       btn(
         'plus',
@@ -245,11 +255,23 @@ export function buildPanels(A) {
         },
         { class: 'add' },
       ),
+      mobile() &&
+        m.kind !== 'image' &&
+        btn(
+          'scissors',
+          'Choose part of ' + m.name,
+          e => {
+            e.stopPropagation();
+            get().then(x => A.openSource(x));
+          },
+          { class: 'part' },
+        ),
     );
   };
   const mediaMenu = (m, e) =>
     menu(e.clientX, e.clientY, [
-      ['Open in source monitor', () => A.openSource(m)],
+      [mobile() ? 'Choose part of it' : 'Open in source viewer', () => A.openSource(m)],
+      m.kind !== 'image' && ['Make subclip from the chosen part', () => A.subclip(m)],
       ['Insert at playhead', () => A.addMedia(m, 'insert')],
       [
         'Rename',
@@ -281,14 +303,12 @@ export function buildPanels(A) {
             const x = f.files[0];
             if (!x) return;
             try {
-              const n = { kind: m.kind };
-              await MD.probe(x, n);
-              MD.setFile(m.id, x);
-              await MD.store.put('files', { id: m.id, blob: x }).catch(() => {});
-              A.F.clear();
-              A.edit('Replace file', () => {
-                Object.assign(m, n, { name: x.name, src: { type: 'file' }, thumb: n.thumb, proxy: false });
-              });
+              const n = await MD.probe(x, { kind: MD.kindOf(x) }),
+                w = A.unlike(m, n);
+              if (w && !(await confirmBox('Use this file?', `“${x.name}” is not like the one it replaces: ${w}.`, 'Use it')))
+                return;
+              await A.setMediaFile(m, x, n, true);
+              A.commit('Replace file', A.view());
             } catch (e) {
               toast(e.message);
             }
@@ -297,19 +317,8 @@ export function buildPanels(A) {
         },
       ],
       m.kind === 'video' && [
-        m.proxy ? 'Proxy is ready' : 'Make a light editing copy (proxy)',
-        async () => {
-          const p = progress('Making a proxy');
-          try {
-            await MD.makeProxy(m, f => p.set('Encoding a 540p copy. Export still uses the original.', f));
-            A.F.clear();
-            A.commit('Proxy', A.view());
-            toast('Proxy ready');
-          } catch (e) {
-            toast(e.message);
-          }
-          p.close();
-        },
+        m.proxy ? 'Light copy (proxy) is ready' : 'Make a light editing copy (proxy)',
+        () => A.proxies.add([m]),
         '',
         { disabled: m.proxy },
       ],
@@ -357,6 +366,13 @@ export function buildPanels(A) {
         }),
       ),
     );
+    const off = A.offline().length;
+    if (off)
+      b.append(
+        h('button', { class: 'b offbar', onclick: () => A.relink() }, `Find ${off} missing file${off > 1 ? 's' : ''}`),
+      );
+    b.append(A.proxies.bar);
+    A.proxies.show();
     if (bins.length)
       b.append(
         h(
@@ -594,6 +610,7 @@ export function buildPanels(A) {
               ],
               ['Transitions', 'GL Transitions, by many authors', 'MIT', 'https://gl-transitions.com'],
               ['Title motion', 'animate.css 3.7.2, by Daniel Eden', 'MIT', 'https://github.com/animate-css/animate.css'],
+              ['Caption styles', 'pycaps, by Franco Zanardi', 'MIT', 'https://github.com/francozanardi/pycaps'],
               [
                 'Title templates',
                 'Remotion Templates, by React Video Editor',
@@ -601,6 +618,7 @@ export function buildPanels(A) {
                 'https://github.com/reactvideoeditor/remotion-templates',
               ],
               ['Media library', 'Mediabunny', 'MPL 2.0', 'https://mediabunny.dev'],
+              ['ProRes decoding', 'TurboRes and @mediabunny/prores', 'MPL 2.0', 'https://github.com/Vanilagy/turbores'],
               ['Speech model', 'NVIDIA NeMo Conformer CTC small', 'CC BY 4.0', 'https://github.com/k2-fsa/sherpa-onnx'],
               ['People and faces', 'MediaPipe', 'Apache 2.0', 'https://github.com/google-ai-edge/mediapipe'],
               ['Fonts', 'Fontsource, open font licences', 'OFL and Apache', 'https://fontsource.org'],
@@ -829,405 +847,7 @@ export function buildPanels(A) {
   // the Titles tab lives in titles.js
 
   // ----- captions and transcript
-  const capStyle = f => {
-    A.edit('Caption style', () => {
-      Object.assign(A.q.caps.style, f);
-      A.q.caps.on = true;
-    });
-  };
-  P.transcribe = async () => {
-    const q = A.q;
-    if (!q.clips.some(c => M.track(q, c.tr).kind === 'audio' && !M.track(q, c.tr).mute))
-      return toast('There is no sound on the timeline to transcribe.');
-    if (
-      q.caps.items.length &&
-      !(await confirmBox(
-        'Replace captions?',
-        'This sequence already has captions. Transcribing replaces them. You can undo it.',
-        'Replace',
-      ))
-    )
-      return;
-    const p = progress('Transcribing on this device');
-    try {
-      const w = await AI.transcribeSeq(A.p, q, (m, f) =>
-        p.set(
-          m === 'Loading speech model'
-            ? 'Loading the speech model (46 MB, first time only)'
-            : 'Listening to the timeline',
-          f,
-        ),
-      );
-      if (!w.length) toast('No speech was found.');
-      else {
-        A.edit('Transcribe', () => {
-          q.caps.items = M.chunkWords(w, { max: q.caps.style.max || CAPS.max });
-          q.caps.on = true;
-        });
-        toast(`${w.length} words. Check them, especially names.`);
-      }
-    } catch (e) {
-      toast(e.message, null, 7000);
-    }
-    p.close();
-  };
-  V.left.captions = b => {
-    const q = A.q,
-      c = q.caps,
-      st = { ...CAPS, ...c.style };
-    b.append(
-      h(
-        'div',
-        { class: 'bar' },
-        h('button', { class: 'go', onclick: P.transcribe }, icon('mic'), 'Transcribe'),
-        h('button', { class: 'b', onclick: () => A.pick('.srt,.vtt') }, 'Import'),
-        h(
-          'button',
-          {
-            class: 'b',
-            disabled: !c.items.length,
-            onclick: e => {
-              menu(e.clientX, e.clientY, [
-                [
-                  'Subtitles (.srt)',
-                  () =>
-                    A.saveBlob(A.fname('srt'), new Blob([M.toSRT(c.items)], { type: 'text/plain' })).catch(() => {}),
-                ],
-                [
-                  'Web captions (.vtt)',
-                  () =>
-                    A.saveBlob(A.fname('vtt'), new Blob([M.toVTT(c.items)], { type: 'text/plain' })).catch(() => {}),
-                ],
-                [
-                  'Plain transcript (.txt)',
-                  () =>
-                    A.saveBlob(
-                      A.fname('txt'),
-                      new Blob([c.items.map(i => i.text).join(' ')], { type: 'text/plain' }),
-                    ).catch(() => {}),
-                ],
-              ]);
-            },
-          },
-          'Save',
-        ),
-        btn(
-          'plus',
-          'Add a caption at the playhead',
-          () =>
-            A.edit('Add caption', () => {
-              const s = S.f / q.fps,
-                nx = c.items.find(i => i.s > s),
-                e = Math.min(s + 2, nx ? nx.s : 1e9);
-              if (e - s < 0.2) return;
-              const i = { id: uid(), s, e, text: 'New caption', words: M.spreadWords('New caption', s, e) };
-              c.items.push(i);
-              c.items.sort((a, b) => a.s - b.s);
-            }),
-          { class: 'b' },
-        ),
-      ),
-    );
-    if (!c.items.length)
-      return b.append(
-        h(
-          'p',
-          { class: 'note' },
-          'Speech is turned into text on this device, in English, with a time for every word. Nothing is uploaded. Once there is a transcript you can cut the video by deleting words.',
-        ),
-      );
-    b.append(
-      h(
-        'div',
-        { class: 'chips' },
-        [
-          ['list', 'Captions'],
-          ['words', 'Edit by text'],
-          ['style', 'Style'],
-        ].map(([k, l]) =>
-          h(
-            'button',
-            {
-              'aria-pressed': String((V.cm || 'list') === k),
-              onclick: () => {
-                V.cm = k;
-                left();
-              },
-            },
-            l,
-          ),
-        ),
-      ),
-    );
-    const mode = V.cm || 'list';
-    if (mode === 'list') {
-      b.append(
-        check('Show captions in the video', c.on !== false, v =>
-          A.edit('Show captions', () => {
-            c.on = v;
-          }),
-        ),
-      );
-      for (const i of c.items)
-        b.append(
-          h(
-            'div',
-            { class: 'cap', 'data-s': i.s, 'data-e': i.e },
-            h(
-              'button',
-              {
-                class: 'tc',
-                onclick: () => {
-                  A.seek(Math.ceil(i.s * q.fps));
-                  A.tl.follow();
-                },
-              },
-              clock(i.s),
-            ),
-            h('textarea', {
-              rows: 1,
-              value: i.text,
-              'aria-label': 'Caption text',
-              onchange: e =>
-                A.edit('Edit caption', () => {
-                  const t = e.target.value.trim();
-                  if (!t) {
-                    c.items.splice(c.items.indexOf(i), 1);
-                    return;
-                  }
-                  const w = t.split(/\s+/);
-                  i.words =
-                    i.words?.length === w.length
-                      ? i.words.map((o, n) => ({ ...o, w: w[n] }))
-                      : M.spreadWords(t, i.s, i.e);
-                  i.text = t;
-                }),
-            }),
-            btn('trash-2', 'Delete caption', () =>
-              A.edit('Delete caption', () => c.items.splice(c.items.indexOf(i), 1)),
-            ),
-          ),
-        );
-    }
-    if (mode === 'words') {
-      const all = c.items.flatMap(i => (i.words || []).map(w => ({ ...w, i })));
-      let a = V.wa,
-        z = V.wz;
-      const sel = () => (a != null ? [Math.min(a, z ?? a), Math.max(a, z ?? a)] : null);
-      const box = h('div', { class: 'words' }),
-        bar = h('div', { class: 'bar' });
-      const cut = (from, to, l) => {
-        const f0 = Math.round(from * q.fps),
-          f1 = Math.round(to * q.fps);
-        V.wa = V.wz = a = z = null;
-        A.edit(l, () => M.extract(q, f0, f1));
-        A.seek(f0);
-      };
-      const paint = () => {
-        const s = sel();
-        [...box.children].forEach(e => {
-          const n = +e.dataset.n;
-          if (!isNaN(n)) e.classList.toggle('s', !!s && n >= s[0] && n <= s[1]);
-        });
-        bar.replaceChildren(
-          ...(s
-            ? [
-                h(
-                  'button',
-                  {
-                    class: 'go',
-                    onclick: () =>
-                      cut(
-                        all[s[0]].s,
-                        s[1] + 1 < all.length ? Math.min(all[s[1] + 1].s, all[s[1]].e + 0.35) : all[s[1]].e,
-                        'Cut words',
-                      ),
-                  },
-                  icon('scissors'),
-                  `Cut ${s[1] - s[0] + 1} word${s[1] > s[0] ? 's' : ''} from the video`,
-                ),
-                h(
-                  'button',
-                  {
-                    class: 'b',
-                    onclick: () => {
-                      V.wa = V.wz = a = z = null;
-                      paint();
-                    },
-                  },
-                  'Clear',
-                ),
-              ]
-            : [
-                h(
-                  'button',
-                  {
-                    class: 'b',
-                    onclick: () => {
-                      const hit = all
-                        .map((w, n) => [w, n])
-                        .filter(([w]) => AI.FILLER.has(w.w.toLowerCase().replace(/[^a-z]/g, '')));
-                      if (!hit.length) return toast('No filler words found.');
-                      A.edit('Remove filler words', () => {
-                        for (const [w, n] of hit.reverse())
-                          M.extract(
-                            q,
-                            Math.round(w.s * q.fps),
-                            Math.round(Math.min(w.e, all[n + 1]?.s ?? w.e) * q.fps),
-                          );
-                      });
-                      toast(`${hit.length} filler word${hit.length > 1 ? 's' : ''} removed`);
-                    },
-                  },
-                  'Remove filler words',
-                ),
-                h('button', { class: 'b', onclick: P.pauses }, 'Shorten pauses'),
-              ]),
-        );
-      };
-      b.append(
-        h(
-          'p',
-          { class: 'note' },
-          'Tap a word, then another, to select a phrase. Cutting it removes the picture and sound on every track.',
-        ),
-        bar,
-        box,
-      );
-      all.forEach((w, n) => {
-        const g = n ? w.s - all[n - 1].e : 0;
-        if (g > 0.8)
-          box.append(
-            h(
-              'span',
-              {
-                class: 'gap',
-                title: 'Pause. Tap to cut it.',
-                onclick: () => cut(all[n - 1].e + 0.1, w.s - 0.1, 'Cut pause'),
-              },
-              g.toFixed(1) + ' s',
-            ),
-            ' ',
-          );
-        box.append(
-          h(
-            'span',
-            {
-              'data-n': n,
-              'data-s': w.s,
-              'data-e': w.e,
-              class: w.c < 0.55 ? 'low' : '',
-              title: w.c < 0.55 ? 'Low confidence' : null,
-              onclick: () => {
-                if (a == null || z != null) {
-                  a = V.wa = n;
-                  z = V.wz = null;
-                  A.seek(Math.round(w.s * q.fps));
-                } else z = V.wz = n;
-                paint();
-              },
-            },
-            w.w,
-          ),
-          ' ',
-        );
-      });
-      paint();
-    }
-    if (mode === 'style') {
-      b.append(
-        h(
-          'div',
-          { class: 'grid', style: { marginBottom: '12px' } },
-          CAPSTYLES.map(([n, s]) =>
-            h(
-              'button',
-              {
-                class: 'card' + (CAPSTYLES.find(x => x[0] === n)[1].mode === st.mode ? ' sel' : ''),
-                onclick: () => capStyle(s),
-              },
-              h(
-                'div',
-                {
-                  class: 'im',
-                  style: { fontFamily: `"${s.font}"`, fontWeight: s.weight, color: '#fff', fontSize: '15px' },
-                },
-                h(
-                  'span',
-                  {
-                    style:
-                      s.mode === 'box' ? { background: s.hi, padding: '0 5px', borderRadius: '3px' } : { color: s.hi },
-                  },
-                  s.upper ? 'WORD' : 'word',
-                ),
-              ),
-              h('span', { class: 'c', style: { display: 'block' } }, h('b', null, n)),
-            ),
-          ),
-        ),
-      );
-      const num = (l, k, a, z, stp = 1) =>
-        slider(
-          l,
-          () => ({ ...CAPS, ...c.style })[k],
-          v => {
-            c.style[k] = v;
-          },
-          a,
-          z,
-          stp,
-          CAPS[k],
-        );
-      b.append(
-        field(
-          'Font',
-          select([...fontSet], st.font, v => capStyle({ font: v })),
-        ),
-        field(
-          'Colors',
-          h('input', {
-            type: 'color',
-            value: st.color,
-            'aria-label': 'Text color',
-            onchange: e => capStyle({ color: e.target.value }),
-          }),
-          h('input', {
-            type: 'color',
-            value: st.hi,
-            'aria-label': 'Highlight color',
-            onchange: e => capStyle({ hi: e.target.value }),
-          }),
-          h('input', {
-            type: 'color',
-            value: st.stroke,
-            'aria-label': 'Outline color',
-            onchange: e => capStyle({ stroke: e.target.value }),
-          }),
-        ),
-        num('Size', 'size', 20, 200),
-        num('Position', 'y', 5, 95),
-        num('Outline', 'strokeW', 0, 30),
-        num('Line length', 'max', 8, 60),
-        check('Always one line', st.single, v => capStyle({ single: v })),
-        check('Capital letters', st.upper, v => capStyle({ upper: v })),
-        check('Dark background', !!st.bg, v => capStyle({ bg: v ? '#000000b0' : '' })),
-        h(
-          'button',
-          {
-            class: 'b',
-            onclick: () =>
-              A.edit('Regroup captions', () => {
-                c.items = M.chunkWords(
-                  c.items.flatMap(i => (i.words?.length ? i.words : M.spreadWords(i.text, i.s, i.e))),
-                  { max: c.style.max || CAPS.max },
-                );
-              }),
-          },
-          'Regroup lines to this length',
-        ),
-      );
-    }
-  };
+  // the Captions tab lives in captions.js
   P.pauses = async () => {
     const q = A.q;
     let min = 0.6;
@@ -1608,6 +1228,8 @@ export function buildPanels(A) {
     const b = h('div', { class: 'body' });
     V[S.itab](b);
     if (mobile()) ph.dress(b);
+    // an edit redraws the panel, so stay where the person was
+    const at = R.dataset.at === S.itab + S.sel.size ? R.querySelector('.body')?.scrollTop : 0;
     R.replaceChildren(
       tabs(RT, S.itab, k => {
         S.itab = k;
@@ -1616,6 +1238,8 @@ export function buildPanels(A) {
       }),
       b,
     );
+    R.dataset.at = S.itab + S.sel.size;
+    if (at) b.scrollTop = at;
     P.scopes(true);
   }
   const section = (k, t, kids, tools, open) => {
@@ -1686,6 +1310,7 @@ export function buildPanels(A) {
             param(c, 'y', 'Position Y', -q.h, q.h, 1, { nmin: -9999, nmax: 9999 }),
             param(c, 'scale', 'Scale', 0, 400, 0.1, { nmax: 5000 }),
             param(c, 'rot', 'Rotation', -180, 180, 0.1, { nmin: -3600, nmax: 3600 }),
+            param(c, 'mb', 'Motion blur', 0, 100),
             c.type === 'av' &&
               field(
                 'Fit',
@@ -1765,7 +1390,7 @@ export function buildPanels(A) {
               ),
             ),
           ],
-          [reset(c, ['x', 'y', 'scale', 'sx', 'sy', 'rot', 'ax', 'ay', 'fit', 'flipH', 'flipV'], 'motion')],
+          [reset(c, ['x', 'y', 'scale', 'sx', 'sy', 'rot', 'ax', 'ay', 'mb', 'fit', 'flipH', 'flipV'], 'motion')],
         ),
       );
     b.append(
@@ -1777,7 +1402,7 @@ export function buildPanels(A) {
           field(
             'Blend',
             select(
-              BLENDS.map((n, i) => [i, n]),
+              BLEND_MENU.map(i => [i, BLENDS[i]]),
               c.p?.blend | 0,
               v =>
                 A.edit('Blend mode', () => {
@@ -1833,8 +1458,7 @@ export function buildPanels(A) {
                   },
                   'Speed ramp',
                 ),
-                ramp &&
-                  h('button', { class: 'b', onclick: () => P.show('clip', 'keys') }, 'Edit the speed curve'),
+                ramp && h('button', { class: 'b', onclick: () => P.show('clip', 'keys') }, 'Edit the speed curve'),
                 h(
                   'button',
                   {
@@ -2099,17 +1723,22 @@ export function buildPanels(A) {
           ),
         ),
       ),
+      P.fxTools?.(c, e),
       d[2].map(([n, l, a, z, df]) =>
-        slider(
-          l.replace(' (0 or 1)', ''),
-          () => val(live(), n, A.local(c), df),
-          v => setParam(live(), n, v, A.local(c)),
-          a,
-          z,
-          z - a <= 1 ? 1 : z - a <= 12 ? 0.1 : 1,
-          df,
-          { key: keyBtn(e, n, c, l, df) },
-        ),
+        l.endsWith(' (0 or 1)')
+          ? check(l.slice(0, -9), val(live(), n, A.local(c), df) > 0.5, v =>
+              A.edit(l.slice(0, -9), () => setParam(live(), n, v ? 1 : 0, A.local(c))),
+            )
+          : slider(
+              l,
+              () => val(live(), n, A.local(c), df),
+              v => setParam(live(), n, v, A.local(c)),
+              a,
+              z,
+              z - a <= 1 ? 1 : z - a <= 12 ? 0.1 : 1,
+              df,
+              { key: keyBtn(e, n, c, l, df) },
+            ),
       ),
       e.type === 'person'
         ? h('p', { class: 'note' }, 'Runs on this device for each frame, so preview is slower. Export is exact.')
@@ -3204,20 +2833,7 @@ export function buildPanels(A) {
               'button',
               {
                 class: 'b',
-                onclick: async () => {
-                  const pr = progress('Listening for speech');
-                  try {
-                    const before = A.view(),
-                      n = await AI.duck(A.p, q);
-                    if (n) {
-                      A.commit('Duck music', before);
-                      toast(`Music now dips under ${n} stretch${n > 1 ? 'es' : ''} of speech`);
-                    } else toast('Set one clip to Dialogue and one to Music first.');
-                  } catch (e) {
-                    toast(e.message);
-                  }
-                  pr.close();
-                },
+                onclick: () => P.duck(),
               },
               'Duck music under speech',
             ),
@@ -3432,112 +3048,13 @@ export function buildPanels(A) {
               },
               'Add audio track',
             ),
-            recBtn(),
+            h('button', { class: 'b', onclick: () => P.record() }, icon('mic'), 'Voiceover'),
           ),
         ],
         null,
         true,
       ),
     );
-  };
-  P.duck = async () => {
-    const pr = progress('Listening for speech');
-    try {
-      const before = A.view(),
-        n = await AI.duck(A.p, A.q);
-      if (n) {
-        A.commit('Duck music', before);
-        toast(`Music now dips under ${n} stretch${n > 1 ? 'es' : ''} of speech`);
-      } else toast('Set one clip to Dialogue and one to Music first.');
-    } catch (e) {
-      toast(e.message);
-    }
-    pr.close();
-  };
-  // Voiceover: records from the playhead while the video plays, then places the take there.
-  let take = null;
-  P.recording = () => !!take;
-  P.record = async () => {
-    if (take) return take.stop();
-    let mic;
-    try {
-      mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false } });
-    } catch {
-      return toast('The microphone is not available. Check that this site is allowed to use it.');
-    }
-    const at = S.f,
-      parts = [],
-      rec = new MediaRecorder(mic);
-    rec.ondataavailable = e => parts.push(e.data);
-    rec.onstop = async () => {
-      take = null;
-      A.S.recording = false;
-      mic.getTracks().forEach(t => t.stop());
-      A.pause();
-      nav();
-      const type = parts[0]?.type || 'audio/webm',
-        ext = type.includes('mp4') ? 'm4a' : 'webm',
-        name = `Voiceover ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.${ext}`,
-        [m] = await A.importFiles([new File(parts, name, { type })]);
-      if (!m) return;
-      m.role = 'dialogue';
-      A.seek(at);
-      A.addSound(m, 'dialogue');
-    };
-    take = rec;
-    A.S.recording = true;
-    rec.start();
-    A.play();
-    nav();
-  };
-  const recBtn = () => {
-    let rec;
-    const b = h(
-      'button',
-      {
-        class: 'b',
-        onclick: async () => {
-          if (rec) return rec.stop();
-          let st;
-          try {
-            st = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false } });
-          } catch {
-            return toast('The microphone is not available here.');
-          }
-          const at = S.f,
-            ch = [];
-          rec = new MediaRecorder(st);
-          rec.ondataavailable = e => ch.push(e.data);
-          rec.onstop = async () => {
-            rec = null;
-            b.replaceChildren(icon('mic'), 'Voiceover');
-            b.classList.remove('on');
-            st.getTracks().forEach(t => t.stop());
-            A.pause();
-            const bl = new Blob(ch, { type: ch[0]?.type || 'audio/webm' }),
-              f = new File(
-                [bl],
-                `Voiceover ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.webm`,
-                { type: bl.type },
-              );
-            const [m] = await A.importFiles([f]);
-            if (m) {
-              m.role = 'dialogue';
-              S.f = at;
-              A.addMedia(m);
-              for (const c of A.sel) c.role = 'dialogue';
-            }
-          };
-          rec.start();
-          b.replaceChildren(icon('square'), 'Stop recording');
-          b.classList.add('on');
-          A.play();
-        },
-      },
-      icon('mic'),
-      'Voiceover',
-    );
-    return b;
   };
   P.meters = L2 => {
     for (const c of R.querySelectorAll('canvas[data-vu]')) {
@@ -3988,7 +3505,7 @@ export function buildPanels(A) {
           ['↑ ↓', 'Previous or next cut'],
           ['I O', 'Mark in and out'],
           ['X', 'Mark the clip'],
-          ['M', 'Marker'],
+          ['M', 'Marker. Shift for the next one, Alt for the list'],
         ],
       ],
       [
@@ -3996,12 +3513,15 @@ export function buildPanels(A) {
         [
           ['Ctrl K', 'Split. Shift for all tracks'],
           ['Q W', 'Trim start or end to the playhead and close the gap'],
+          ['Shift T', 'Trim mode at the nearest cut. Shift click a clip edge to add it'],
+          ['[ ]', 'In trim mode, trim one frame. Shift for five'],
+          ['E', 'Move the edit to the playhead'],
           ['Del', 'Delete. Shift closes the gap'],
           ["; '", 'Lift or extract the marked range'],
           ['Alt ← →', 'Move clips one frame'],
           ['Ctrl drag', 'Insert instead of overwrite'],
           ['Alt drag', 'Duplicate'],
-          ['1 to 9', 'Cut to that camera angle'],
+          ['1 to 9', 'Cut to that camera angle. Shift 0 shows all cameras'],
         ],
       ],
       [
@@ -4266,10 +3786,7 @@ export function buildPanels(A) {
       ({
         transcribe: P.transcribe,
         pauses: P.pauses,
-        duck: async () => {
-          const b = A.view();
-          if (await AI.duck(A.p, A.q)) A.commit('Duck music', b);
-        },
+        duck: () => P.duckNow(),
         scene_cuts: () => A.scenes(),
         auto_color: () => {
           P.show('color');

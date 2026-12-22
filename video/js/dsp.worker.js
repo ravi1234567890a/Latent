@@ -250,6 +250,38 @@ function xcorr(a, b) {
   }
   return { offset: B > n / 2 ? B - n : B, score: r[B] / (s || 1) };
 }
+// lag of b against a in samples, within +-max, from the phase of the cross-spectrum so different microphones still match
+function align(a, b, max) {
+  const n = 1 << Math.ceil(Math.log2(a.length + max)),
+    f = x => {
+      const r = new Float32Array(n),
+        i = new Float32Array(n);
+      r.set(x);
+      fft(r, i);
+      return [r, i];
+    },
+    [ar, ai] = f(a),
+    [br, bi] = f(b),
+    lo = Math.round((120 / RATE) * n),
+    hi = Math.round((6000 / RATE) * n);
+  for (let k = 0; k < n; k++) {
+    const h = Math.min(k, n - k),
+      x = ar[k] * br[k] + ai[k] * bi[k],
+      y = ai[k] * br[k] - ar[k] * bi[k],
+      m = h < lo || h > hi ? 0 : 1 / (Math.hypot(x, y) ** 0.8 + 1e-12);
+    ar[k] = x * m;
+    ai[k] = y * m;
+  }
+  fft(ar, ai, true);
+  let B = 0,
+    s = 0;
+  for (let l = -max; l <= max; l++) {
+    const v = ar[(l + n) % n];
+    s += v * v;
+    if (v > ar[(B + n) % n]) B = l;
+  }
+  return { lag: B, score: ar[(B + n) % n] / Math.sqrt(s / (2 * max + 1) || 1) };
+}
 onmessage = ({ data: d }) => {
   try {
     let r,
@@ -262,6 +294,7 @@ onmessage = ({ data: d }) => {
       t = r.map(c => c.buffer);
     } else if (d.op === 'loud') r = loud(d.ch);
     else if (d.op === 'xcorr') r = xcorr(d.a, d.b);
+    else if (d.op === 'align') r = align(d.a, d.b, d.max);
     postMessage({ id: d.id, r }, t);
   } catch (e) {
     postMessage({ id: d.id, e: String(e.stack || e) });

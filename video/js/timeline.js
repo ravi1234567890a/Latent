@@ -202,6 +202,11 @@ export class Timeline {
     const mod = e.shiftKey || e.metaKey || e.ctrlKey;
     const base = () => ({ p, q: JSON.stringify(q), before: A.view(), moved: false, alt: e.altKey });
     if (h.z === 'ruler') {
+      const m = q.markers.find(m => p.y > 13 && Math.abs(this.X(m.f) - p.x) < 7);
+      if (m) {
+        this.dr = { ...base(), k: 'mark', id: m.id };
+        return;
+      }
       A.pause();
       this.dr = { k: 'scrub' };
       A.seek(clamp(this.f(p.x), 0, 1e9));
@@ -240,7 +245,12 @@ export class Timeline {
       return;
     }
     const c = h.c,
-      lk = h.row.t.lock;
+      lk = h.row.t.lock,
+      eds = S.edits;
+    if (h.edge && e.shiftKey && !lk && A.pickEdit && ['select', 'ripple', 'roll'].includes(S.tool)) {
+      A.pickEdit(c.id, h.edge, true);
+      return;
+    }
     if (S.tool === 'razor') {
       const f = this.snap(this.f(p.x), new Set([c.id]));
       if (!lk)
@@ -286,6 +296,7 @@ export class Timeline {
       if (!s.has(c.id)) return;
     } else if (!S.sel.has(c.id) || e.altKey) A.select([...L]);
     if (lk) return;
+    if (h.edge && eds?.some(o => o.id === c.id && o.edge === h.edge)) S.edits = eds;
     let k = 'move';
     if (S.tool === 'slip') k = 'slip';
     else if (S.tool === 'slide') k = 'slide';
@@ -381,7 +392,12 @@ export class Timeline {
         .map(g)
         .filter(o => o && o !== c && o.s === c.s && o.d === c.d && M.unlocked(q, o)),
       set = c ? [c, ...pair] : [];
-    if (D.k === 'cap') {
+    if (D.k === 'mark') {
+      const m = q.markers.find(m => m.id === D.id);
+      this.pts = this.pts.filter(f => f !== m.f);
+      m.f = Math.max(0, this.snap(m.f + df, new Set()));
+      tip = M.tc(m.f, q.fps);
+    } else if (D.k === 'cap') {
       const i = q.caps.items.find(i => i.id === D.id),
         d = dx / this.ppf / q.fps,
         sh = (o, d) => {
@@ -475,7 +491,11 @@ export class Timeline {
     } else {
       const st = D.edge === 'start',
         ids = new Set([c, ...M.mates(q, c)].map(o => o.id)),
+        eds = A.S.edits || [],
         d = E.trim(q, c, D.edge, this.snap((st ? c.s : end(c)) + df, ids) - (st ? c.s : end(c)), D.k, media, D.alt);
+      if (eds.some(o => o.id === c.id && o.edge === D.edge))
+        // several edit points picked: they all move
+        for (const o of eds) if (!ids.has(o.id) && g(o.id)) E.trim(q, g(o.id), o.edge, d, D.k, media, D.alt);
       tip = sg(d);
       D.look = st ? c.s : end(c) - 1;
     }
@@ -522,9 +542,12 @@ export class Timeline {
             trim: 'Trim',
             trans: 'Transition length',
             cap: 'Move caption',
+            mark: 'Move marker',
           }[D.k],
           D.before,
         );
+      else if (D.k === 'mark') A.seek(A.q.markers.find(m => m.id === D.id).f);
+      else if (D.edge && ['trim', 'ripple', 'roll'].includes(D.k)) A.pickEdit?.(D.c, D.edge);
       else if (D.k === 'move' && D.was > 1 && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
         A.select([...M.linked(A.q, new Set([D.c]))]);
       }
@@ -632,18 +655,18 @@ export class Timeline {
   // extra lines for the clip menu: put picture and sound back in step
   clipItems(c) {
     const A = this.A,
-      n = E.syncOffset(A.q, c);
-    if (!n) return [];
+      n = E.syncOffset(A.q, c),
+      marks = A.clipMarkItems?.(c) || [];
+    if (!n) return marks;
     const fix = slip =>
       A.edit(slip ? 'Slip into sync' : 'Move into sync', () => {
         const k = A.q.clips.find(o => o.id === c.id);
         if (!E.resync(A.q, k, slip, id => A.p.media.find(m => m.id === id)))
-          toast(slip ? 'There is not enough media to slip this clip into sync.' : 'There is no room to move this clip.');
+          toast(
+            slip ? 'There is not enough media to slip this clip into sync.' : 'There is no room to move this clip.',
+          );
       });
-    return [
-      ['Move into sync', () => fix(false)],
-      ['Slip into sync', () => fix(true)],
-    ];
+    return [['Move into sync', () => fix(false)], ['Slip into sync', () => fix(true)], ...marks];
   }
   ctx(e) {
     const h = this.hit(this.pt(e));
@@ -760,6 +783,22 @@ export class Timeline {
     }
     for (const r of R) for (const c of M.clipsOn(q, r.t.id)) this.clip(c, r, q, S);
     for (const r of R) for (const c of M.clipsOn(q, r.t.id)) this.trans(c, r, q);
+    for (const o of S.edits || []) {
+      const c = q.clips.find(c => c.id === o.id),
+        r = c && R.find(r => r.t.id === c.tr);
+      if (!r) continue;
+      const st = o.edge === 'start',
+        X = this.X(st ? c.s : end(c)),
+        i = st ? 1 : -1;
+      x.strokeStyle = '#ffd98a';
+      x.lineWidth = 3;
+      x.beginPath();
+      x.moveTo(X + 8 * i, r.y + 2);
+      x.lineTo(X + 1.5 * i, r.y + 2);
+      x.lineTo(X + 1.5 * i, r.y + r.h - 2);
+      x.lineTo(X + 8 * i, r.y + r.h - 2);
+      x.stroke();
+    }
     if (q.caps.items.length) {
       const y = RULER;
       x.fillStyle = '#1b1b1c';
@@ -839,6 +878,11 @@ export class Timeline {
     for (const m of q.markers) {
       const X = this.X(m.f);
       x.fillStyle = m.color || '#ffc24a';
+      if (m.d) {
+        x.globalAlpha = 0.45;
+        x.fillRect(X, 15, m.d * this.ppf, 6);
+        x.globalAlpha = 1;
+      }
       x.beginPath();
       x.moveTo(X - 5, 15);
       x.lineTo(X + 5, 15);
@@ -1036,7 +1080,7 @@ export class Timeline {
         x.fillStyle = mix(base, '#ffffff', 0.35);
         const i0 = Math.max(0, Math.floor(this.hw - a)),
           i1 = Math.min(W, this.w - a),
-          vk = c.k?.vol?.length,
+          vk = c.k?.vol?.length || c.k?.dk?.length,
           ramp = c.k?.sp?.length;
         let per = (sp / (this.ppf * q.fps)) * PPS;
         for (let i = i0; i < i1; i++) {
@@ -1046,7 +1090,7 @@ export class Timeline {
           let v = 0;
           const e = Math.max(1, Math.ceil(per));
           for (let k = 0, stp = Math.max(1, e >> 4); k < e; k += stp) v = Math.max(v, P.d[Math.floor(t0) + k] || 0);
-          let G = vk ? 10 ** (M.val(c, 'vol', i / this.ppf / q.fps) / 20) : g;
+          let G = vk ? 10 ** (M.volAt(c, i / this.ppf / q.fps) / 20) : g;
           const lt = i / this.ppf / q.fps,
             D = c.d / q.fps,
             fi = c.p?.fadeIn || 0,
@@ -1057,15 +1101,15 @@ export class Timeline {
           x.fillRect(a + i, mid - hh, 1, hh * 2);
         }
       }
-      if (c.k?.vol?.length) {
+      if (c.k?.vol?.length || c.k?.dk?.length) {
         x.strokeStyle = '#ffffffc0';
         x.fillStyle = '#fff';
         x.lineWidth = 1;
         x.beginPath();
         const Y = v => y + 13 + (H - 16) * (1 - (clamp(v, -36, 12) + 36) / 48);
-        for (let i = 0; i <= W; i += 3) x.lineTo(a + i, Y(M.val(c, 'vol', i / this.ppf / q.fps)));
+        for (let i = 0; i <= W; i += 3) x.lineTo(a + i, Y(M.volAt(c, i / this.ppf / q.fps)));
         x.stroke();
-        for (const k of c.k.vol) x.fillRect(a + k.t * q.fps * this.ppf - 1.5, Y(k.v) - 1.5, 3, 3);
+        for (const k of c.k.vol || []) x.fillRect(a + k.t * q.fps * this.ppf - 1.5, Y(k.v) - 1.5, 3, 3);
       }
     }
     if (c.k?.sp?.length) {
@@ -1103,6 +1147,16 @@ export class Timeline {
         tx,
         y + 7.5,
       );
+    }
+    for (const [f, k] of M.clipMarks(c, q.fps)) {
+      const X = this.X(f);
+      x.fillStyle = k.color || '#ffc24a';
+      x.beginPath();
+      x.moveTo(X - 4, y);
+      x.lineTo(X + 4, y);
+      x.lineTo(X, y + 9);
+      x.fill();
+      x.fillRect(X - 0.5, y, 1, H);
     }
     x.restore();
     if (sel) {
