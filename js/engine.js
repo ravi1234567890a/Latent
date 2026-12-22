@@ -466,12 +466,8 @@ export class Engine {
     const gl = this.gl;
     gl.activeTexture(gl.TEXTURE15);
     gl.bindTexture(gl.TEXTURE_2D, s.t);
-    if (s.lin) {
-      const d = cvs.data,
-        o = new Uint16Array(d.length);
-      for (let i = 0; i < d.length; i++) o[i] = i % 4 === 3 ? 0x3c00 : toHalf(decS(d[i] / 255));
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, cvs.width, cvs.height, gl.RGBA, gl.HALF_FLOAT, o);
-    } else gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, gl.RGBA, gl.UNSIGNED_BYTE, cvs);
+    if (s.lin) gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, cvs.w, cvs.h, gl.RGBA, gl.HALF_FLOAT, cvs.half);
+    else gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, gl.RGBA, gl.UNSIGNED_BYTE, cvs);
   }
   mips(s) {
     const gl = this.gl;
