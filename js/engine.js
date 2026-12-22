@@ -624,6 +624,8 @@ export class Engine {
       gBal: p.gBal / 100,
       nP: pts.length,
       pc: pad((q) => [...q.lab, q.r / 100]),
+      pr: pad((q) => [q.rh, q.rs, q.rl, 50].map((v) => 2 ** (((v ?? 50) - 50) / 25))),
+      viz: 0,
       pa: pad((q) => [q.h / 100, q.s / 100, q.l / 100, (q.v || 0) / 100]),
       tint: [0, td[0] * 0.14, td[1] * 0.14, (p.tintS || 0) / 100],
       moire: p.moire / 100,
@@ -693,6 +695,7 @@ export class Engine {
       }
     }
     const need = (q) => q.texture || q.clarity || q.sharp || q.moire,
+      viz = o.viz,
       masks = o.masks || [];
     let B = null;
     if (need(p) || masks.some((m) => need(m.p))) {
@@ -705,6 +708,7 @@ export class Engine {
       'color',
       {
         ...this.colorU(p, s, false, 0),
+        viz: viz && !viz.mask ? viz.n : 0,
         t: T.t,
         orig: T.t,
         bl: B?.t || this.black,
@@ -725,7 +729,9 @@ export class Engine {
       sc = w / (rect[2] * s.w);
     this.frame++;
     const all = p.masks || [],
-      masks = all.filter((m) => m.on !== false && m.opacity > 0 && changesPhoto(m.p)),
+      viz = o.viz, // range preview: stop at the photo or mask it belongs to
+      last = viz?.mask ? all.findIndex((m) => m.id === viz.mask) + 1 : viz ? 0 : undefined,
+      masks = all.slice(0, last).filter((m) => (m.on !== false && m.opacity > 0 && changesPhoto(m.p)) || m.id === viz?.mask),
       tex = masks.map((m) => buildMask(this, s, m, all.length));
     sweepMasks(this, all.length);
     // While one mask is being changed, everything before it is reused from the last frame.
@@ -751,6 +757,7 @@ export class Engine {
         'color',
         {
           ...this.colorU({ ...m.p, sharpD: p.sharpD, sharpM: p.sharpM }, s, true, p.exposure),
+          viz: viz?.mask === m.id ? viz.n : 0,
           t: C.t,
           orig: T.t,
           bl: B?.t || this.black,
@@ -858,7 +865,19 @@ export class Engine {
   render(
     s,
     p,
-    { view = [0, 0, 1, 1], W, H, show = 0, maskId = null, ov = [1, 0.2, 0.15], out = 0, target = null, fast = false, noGeo = false } = {},
+    {
+      view = [0, 0, 1, 1],
+      W,
+      H,
+      show = 0,
+      maskId = null,
+      ov = [1, 0.2, 0.15],
+      out = 0,
+      target = null,
+      fast = false,
+      noGeo = false,
+      viz = null,
+    } = {},
   ) {
     if (this.lost) throw new Error('The graphics context was lost. Reload to continue.');
     const m = mapping(p, s.w, s.h, s.lens);
@@ -900,7 +919,7 @@ export class Engine {
     th = Math.max(2, th);
     if (!fast && !target) this.dropSnap();
     const rect = [x0, y0, x1 - x0, y1 - y0],
-      T = this.stage(s, p, rect, tw, th, { fast, live: fast && !target });
+      T = this.stage(s, p, rect, tw, th, { fast, viz, live: fast && !target && !viz });
     let ga = null,
       gb = null;
     if (p.bloom || p.halation || p.diffusion) {
@@ -954,6 +973,7 @@ export class Engine {
         ang: (cr.a * Math.PI) / 180,
         proj: m.proj,
         pl: l ? [l.a, l.b, l.c, l.n] : [0, 0, 0, 1],
+        ls: l?.s || 1,
         lm: l ? l.m : 0,
         man: m.man,
         ori: m.A,

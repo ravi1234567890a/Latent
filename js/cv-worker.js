@@ -64,7 +64,7 @@ function homography(cv, A, B) {
     k = new cv.Mat(),
     H = cv.findHomography(s, d, cv.RANSAC, 3, k);
   let inl = 0;
-  for (let i = 0; i < k.rows; i++) inl += k.data[i];
+  for (const v of k.data) inl += v;
   const r = H.empty() || inl < 12 ? null : { H: [...H.data64F], inl, total: g.length };
   s.delete();
   d.delete();
@@ -89,21 +89,6 @@ const ops = {
       }
     F.forEach((f) => f.ds.delete());
     return out;
-  },
-  lines: (cv, { image }) => {
-    const g = gray(cv, image),
-      e = new cv.Mat(),
-      l = new cv.Mat();
-    cv.GaussianBlur(g, g, new cv.Size(3, 3), 0);
-    cv.Canny(g, e, 60, 160);
-    const m = Math.max(image.width, image.height);
-    cv.HoughLinesP(e, l, 1, Math.PI / 360, 45, m * 0.06, m * 0.012);
-    const o = [];
-    for (let i = 0; i < l.rows; i++) o.push([...l.data32S.subarray(i * 4, i * 4 + 4)]);
-    g.delete();
-    e.delete();
-    l.delete();
-    return o;
   },
 };
 onmessage = async ({ data: m }) => {

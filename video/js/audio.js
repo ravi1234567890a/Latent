@@ -295,7 +295,7 @@ export class Mixer {
       const s = x.createBufferSource();
       s.buffer = buf;
       s.connect(n.in);
-      s.start(at);
+      s.start(Math.max(0, at));
       (v.src ??= []).push(s);
       s.onended = () => {
         v.src = v.src?.filter(o => o !== s);

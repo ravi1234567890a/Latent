@@ -20,7 +20,7 @@ Then open http://localhost:8000. Any static web host works too.
 
 - **Edit:** light, color, curves, HSL, point color, grading, profiles, detail, optics, crop, geometry, lens blur, grain and vignette, with undo history and before/after.
 - **On-device AI:** subject, sky, people and depth masks, object removal, enlarging, face grouping and plain-word search.
-- **Looks:** 129 film looks, adaptive presets, and import of Lightroom `.xmp` and `.lrtemplate` presets and `.cube` files.
+- **Presets and looks:** 407 presets, 129 film looks and adaptive presets, previewed on your own photo. Reads Lightroom `.xmp`, `.lrtemplate`, `.zip` and phone presets shared as `.dng`, masks included, and `.cube` files. Exports presets for Lightroom.
 - **Library:** albums, folders, ratings, flags, labels, keywords, duplicates, stacks, virtual copies, batch edits, and one-file backup and restore.
 - **Merge:** HDR, panorama and focus stacking.
 - **Files:** opens JPEG, PNG, WebP, TIFF, HEIC, DNG and camera RAW. Exports JPEG, HDR JPEG, PNG, WebP, TIFF and DNG, plus print PDF, book PDF and web gallery.

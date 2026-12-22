@@ -120,6 +120,7 @@ small {
   height: 100dvh;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr); /* a long photo title must never widen the page */
 }
 .view {
   min-height: 0;
@@ -134,6 +135,12 @@ small {
   gap: 4px;
   background: var(--panel);
   border-bottom: 1px solid #000;
+}
+#bar .tb {
+  flex: none;
+}
+#bar .nm {
+  flex: 0 1 auto;
 }
 #bar .ws {
   display: flex;
