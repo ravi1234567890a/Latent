@@ -437,12 +437,17 @@ function align(a, b, max) {
 onmessage = async ({ data: d }) => {
   try {
     let r,
-      t = [];
+      t = [],
+      noVoice = false;
     if (d.op === 'clip') {
       let ch = d.ch;
       if (d.hum) ch = hum(ch, d.hum);
       if (d.dn) ch = denoise(ch, d.dn);
-      if (d.vi) ch = await isolate(ch, d.vi);
+      if (d.vi)
+        ch = await isolate(ch, d.vi).catch(() => {
+          noVoice = true; // better the untreated sound than silence
+          return ch;
+        });
       if (d.es) ch = deess(ch, d.es);
       if (d.reverse) ch.forEach(c => c.reverse());
       r = d.map ? stretch(ch, d.map, d.n) : ch;
@@ -450,7 +455,7 @@ onmessage = async ({ data: d }) => {
     } else if (d.op === 'loud') r = loud(d.ch);
     else if (d.op === 'xcorr') r = xcorr(d.a, d.b);
     else if (d.op === 'align') r = align(d.a, d.b, d.max);
-    postMessage({ id: d.id, r }, t);
+    postMessage({ id: d.id, r, noVoice }, t);
   } catch (e) {
     postMessage({ id: d.id, e: String(e.stack || e) });
   }

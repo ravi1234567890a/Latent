@@ -1,7 +1,9 @@
 // Sound engine. One chain per clip, used the same way for playback and export.
 import { val, volAt, sourceAdvance, srcSpan, end, track, prevClip, nextClip, seqEnd, clamp } from './model.js';
 import { RATE, BLOCK, audioBlock, pcm, missing } from './media.js';
+import { toast } from './ui.js';
 let W,
+  told = false,
   seq = 0;
 const jobs = new Map();
 export function dsp(op, d, tr = []) {
@@ -10,6 +12,10 @@ export function dsp(op, d, tr = []) {
     W.onmessage = ({ data }) => {
       const j = jobs.get(data.id);
       jobs.delete(data.id);
+      if (data.noVoice && !told) {
+        told = true;
+        toast('Voice isolation could not load, so you hear the original sound.');
+      }
       data.e ? j.no(new Error(data.e)) : j.ok(data.r);
     };
     W.onerror = e => {
