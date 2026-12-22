@@ -25,6 +25,7 @@ import * as MD from './media.js';
 import { TITLE, TITLES, ANIMS_IN, ANIMS_OUT, KEEPS, UNITS, CAPS, CAPSTYLES, fontSet } from './text.js';
 import * as AI from './ai.js';
 import { setParam, finishPath, COLOR } from './app.js';
+import { LOGS, parseCube, saveCube, loadCube, lookAt } from './color.js';
 import { dsp } from './audio.js';
 import { buildPhone } from './phone.js';
 import { MODS } from './mods.js';
@@ -2109,7 +2110,7 @@ export function buildPanels(A) {
                 if (x.p) delete x.p[n];
                 if (x.k) delete x.k[n];
               }
-              for (const k of ['curves', 'hsl', 'lut', 'colorOff']) delete x[k];
+              for (const k of ['curves', 'hsl', 'lut', 'colorOff', 'log']) delete x[k];
             }),
           { class: 'b' },
         ),
@@ -2121,6 +2122,7 @@ export function buildPanels(A) {
         'basic',
         'Light and color',
         [
+          logField(c),
           p('temp', 'Temperature'),
           p('tint', 'Tint'),
           p('exp', 'Exposure', -4, 4, 0.01),
@@ -2166,6 +2168,40 @@ export function buildPanels(A) {
     );
     b.append(h('button', { class: 'b', onclick: () => P.savePreset(c) }, 'Save as preset'));
   };
+  const logField = c => [
+    field(
+      'Camera log',
+      select([['', 'Off (normal video)'], ...Object.entries(LOGS).map(([k, l]) => [k, l.name])], c.log?.id || '', v =>
+        setAll(v ? 'Convert camera log' : 'Remove log conversion', x => {
+          if (v) x.log = { ...x.log, id: v };
+          else delete x.log;
+        }),
+      ),
+    ),
+    c.log &&
+      check('Legal levels (try this if shadows look crushed)', c.log.legal, v =>
+        setAll('Log levels', x => {
+          if (x.log) x.log.legal = v;
+        }),
+      ),
+    c.log &&
+      h(
+        'button',
+        {
+          class: 'b',
+          style: { marginBottom: '8px' },
+          onclick: () => {
+            const m = A.media(c.m),
+              all = A.q.clips.filter(x => x.type === 'av' && M.track(A.q, x.tr).kind === 'video' && x.m === c.m);
+            A.edit('Convert log on every clip of this file', () => {
+              for (const x of all) x.log = { ...c.log };
+            });
+            toast(`${m?.name || 'This file'}: ${all.length} clip${all.length === 1 ? '' : 's'} converted`);
+          },
+        },
+        'Use on every clip of this file',
+      ),
+  ];
   const clipPixels = c => {
     const o = A.C.last;
     void o;
@@ -2218,8 +2254,8 @@ export function buildPanels(A) {
     return lutData[i];
   };
   const useLut = l => {
-    if (!A.C.luts[l.id]) A.C.setLut(l.id, l.n, l.d);
-    A.cubes[l.id] = { n: l.n, d: l.d };
+    if (!A.C.luts[l.id] || A.cubes[l.id]?.d !== l.d) A.C.setLut(l.id, l.n, l.d, l);
+    A.cubes[l.id] = { n: l.n, d: l.d, lo: l.lo, hi: l.hi };
   };
   P.luts = async p => {
     const ids = new Set(
@@ -2231,7 +2267,7 @@ export function buildPanels(A) {
     for (const id of ids) {
       if (id.startsWith('my/')) {
         const u = p.cubes?.[id];
-        if (u) useLut({ id, n: u.n, d: Uint8Array.from(atob(u.d), x => x.charCodeAt(0)) });
+        if (u) useLut({ id, ...loadCube(u) });
         continue;
       }
       try {
@@ -2241,33 +2277,20 @@ export function buildPanels(A) {
     }
   };
   P.addCube = (name, txt) => {
-    let n = 0;
-    const v = [];
-    for (const s of txt.split('\n')) {
-      const l = s.trim();
-      if (l.startsWith('LUT_3D_SIZE')) n = +l.split(/\s+/)[1];
-      else if (/^[-\d.]/.test(l)) v.push(...l.split(/\s+/).slice(0, 3).map(Number));
+    let l;
+    try {
+      l = parseCube(txt);
+    } catch (e) {
+      return toast(e.message);
     }
-    if (!n || v.length < n ** 3 * 3) return toast('That is not a 3D .cube look.');
-    const N = Math.min(n, 33),
-      d = new Uint8Array(N ** 3 * 3);
-    for (let b = 0; b < N; b++)
-      for (let g = 0; g < N; g++)
-        for (let r = 0; r < N; r++) {
-          const f = x => Math.round((x * (n - 1)) / (N - 1));
-          for (let k = 0; k < 3; k++)
-            d[((b * N + g) * N + r) * 3 + k] = clamp(v[((f(b) * n + f(g)) * n + f(r)) * 3 + k], 0, 1) * 255;
-        }
-    const id = 'my/' + name;
-    useLut({ id, n: N, d });
-    let s = '';
-    for (let i = 0; i < d.length; i += 8192) s += String.fromCharCode(...d.subarray(i, i + 8192));
+    let id = 'my/' + name;
+    for (let i = 2; A.p.cubes?.[id]; i++) id = `my/${name} ${i}`;
+    useLut({ id, ...l });
     A.edit('Import look', () => {
-      (A.p.cubes ??= {})[id] = { n: N, d: btoa(s) };
-      const c = A.vclip;
-      if (c) c.lut = id;
+      (A.p.cubes ??= {})[id] = saveCube(l);
+      for (const c of kindSel(false)) c.lut = id;
     });
-    toast('Look added: ' + name);
+    toast('Look added: ' + id.slice(3));
   };
   const looks = c => {
     const chips = h('div', { class: 'chips' }),
@@ -2313,23 +2336,11 @@ export function buildPanels(A) {
         ...l.map(k => {
           const cv = h('canvas', { width: W, height: H });
           const go = () => {
-            const im = new ImageData(W, H),
-              N = k.n,
-              D = k.d;
-            for (let p = 0; p < W * H; p++) {
-              const r = Math.round((src[p * 4] / 255) * (N - 1)),
-                gg = Math.round((src[p * 4 + 1] / 255) * (N - 1)),
-                b = Math.round((src[p * 4 + 2] / 255) * (N - 1)),
-                o = ((b * N + gg) * N + r) * 3;
-              const f = (ch, v, n0) => {
-                const q = (v / 255) * (N - 1) - n0;
-                void q;
-                return D[o + ch];
-              };
-              im.data[p * 4] = f(0, src[p * 4], r);
-              im.data[p * 4 + 1] = f(1, src[p * 4 + 1], gg);
-              im.data[p * 4 + 2] = f(2, src[p * 4 + 2], b);
-              im.data[p * 4 + 3] = 255;
+            const im = new ImageData(W, H);
+            for (let p = 0; p < W * H * 4; p += 4) {
+              const o = lookAt(k, [src[p] / 255, src[p + 1] / 255, src[p + 2] / 255]);
+              for (let j = 0; j < 3; j++) im.data[p + j] = o[j] * 255;
+              im.data[p + 3] = 255;
             }
             cv.getContext('2d').putImageData(im, 0, 0);
           };
