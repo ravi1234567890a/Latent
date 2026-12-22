@@ -1,10 +1,13 @@
 // The photo on screen: zoom, pan, compare, overlays and every tool that works directly on the picture.
-import { app, engine, load, prepare, commit, constrainCrop, AI, bmpKey, ensureComp, paintBrush } from './core.js';
+import { app, engine, load, prepare, commit, AI, bmpKey, ensureComp, paintBrush } from './core.js';
 import { effective, defaults, HUE_DEG } from './params.js';
-import { mapping, cropInside } from './geometry.js';
+import { mapping, cropInside, refit } from './geometry.js';
 import { h, $, clamp, canvas, toast, uid, icon, debounce } from './util.js';
-import { rgb2lab, decS } from './engine.js';
+import { rgb2lab, spline } from './engine.js';
 import { wbFrom } from './recipes.js';
+import { sampleColor } from './color-sample.js';
+import { curveInput } from './light-curve.js';
+import { beforeCurve } from './light-tone.js';
 import { emit, lib } from './store.js';
 
 export const D = {
@@ -81,6 +84,7 @@ export async function openPhoto(rec) {
   D.rec = app.cur = rec;
   D.mask = D.comp = D.heal = null;
   D.pick = null;
+  D.viz = null;
   D.zoom = 0;
   D.cx = D.cy = 0.5;
   svg.replaceChildren();
@@ -145,7 +149,7 @@ export const cropView = (p) => {
   return { x: 0.5, y: 0.5, w: (m.ow * c + m.oh * n) / m.ow, h: (m.ow * n + m.oh * c) / m.oh, a: p.crop.a };
 };
 const shown = () => {
-  const e = effective(D.rec.p);
+  const e = effective(D.preview || D.rec.p); // D.preview: a preset being tried, not applied
   if (D.tool === 'crop') {
     e.crop = cropView(e);
     e.vig = 0;
@@ -156,9 +160,24 @@ export const beforeP = (p) => ({
   ...defaults(),
   curves: { ...defaults().curves, l: D.rec.matched || defaults().curves.l },
   ...Object.fromEntries(
-    ['crop', 'orient', 'flipH', 'flipV', 'dist', 'gVert', 'gHorz', 'gRot', 'gAsp', 'gScale', 'gX', 'gY', 'gProj', 'lensOn', 'lens'].map(
-      (k) => [k, p[k]],
-    ),
+    [
+      'crop',
+      'orient',
+      'flipH',
+      'flipV',
+      'dist',
+      'gVert',
+      'gHorz',
+      'gRot',
+      'gSkew',
+      'gAsp',
+      'gScale',
+      'gX',
+      'gY',
+      'gProj',
+      'lensOn',
+      'lens',
+    ].map((k) => [k, p[k]]),
   ),
 });
 export function draw(fast) {
@@ -172,6 +191,8 @@ export function draw(fast) {
   } else wantFast = false;
   go();
 }
+// Range previews leave out looks, glow, grain and vignette, which would tint the dark areas.
+const plain = (p) => ({ ...p, look: null, vig: 0, grain: 0, bloom: 0, halation: 0, diffusion: 0, lbAmount: 0 });
 const go = () => {
   if (!raf) raf = requestAnimationFrame(paint);
 };
@@ -224,13 +245,15 @@ function paint() {
       bcv.style.clipPath = `inset(0 ${clamp(100 - ((sx - x0) / w) * 100, 0, 100)}% 0 0)`;
       splitBar.style.left = clamp(sx, 0, g.SW) + 'px';
     }
-    const mk = D.tool === 'masks' && D.mask && D.showMask && !D.hideOv && !D.before;
-    E.render(D.s, D.before ? { ...bp, crop: g.p.crop } : g.p, {
+    const vz = !D.before && D.viz,
+      mk = D.tool === 'masks' && D.mask && D.showMask && !D.hideOv && !D.before && !vz;
+    E.render(D.s, D.before ? { ...bp, crop: g.p.crop } : vz ? plain(g.p) : g.p, {
+      viz: vz || null,
       view,
       W,
       H,
       fast: wantFast,
-      show: D.before ? 0 : D.clip ? 3 : D.proof ? 4 : mk ? [0, 1, 2, 5][D.showMask] : 0,
+      show: D.before ? 0 : D.peek ? D.peek : D.clip ? 3 : D.proof ? 4 : mk ? [0, 1, 2, 5][D.showMask] : 0,
       maskId: D.mask?.id,
       ov: D.ov,
     });
@@ -584,12 +607,20 @@ export function overlay() {
       );
     });
   }
-  if (D.pick?.guides || (D.sec === 'geometry' && D.tool === 'edit'))
-    for (const l of [...(D.rec.p.guides || []), D.gline].filter(Boolean)) {
+  if (D.pick?.guides || D.pick?.type === 'level' || (D.sec === 'geometry' && D.tool === 'edit')) {
+    const line = (l, i) => {
       const a = toScr(l[0], l[1]),
-        b = toScr(l[2], l[3]);
-      o.push(sv('line', { x1: a[0], y1: a[1], x2: b[0], y2: b[1], stroke: l[4] === 'v' ? '#6cf' : '#fc6', 'stroke-width': 2 }));
-    }
+        b = toScr(l[2], l[3]),
+        at = { x1: a[0], y1: a[1], x2: b[0], y2: b[1] };
+      o.push(
+        sv('line', { ...at, stroke: '#0008', 'stroke-width': 4 }),
+        sv('line', { ...at, stroke: l[4] === 'v' ? '#6cf' : '#fc6', 'stroke-width': 2 }),
+      );
+      if (i != null) o.push(hnd(...a, `g${i}a`, 6), hnd(...b, `g${i}b`, 6));
+    };
+    if (D.tool === 'edit') (D.rec.p.guides || []).forEach(line);
+    if (D.gline) line(D.gline);
+  }
   if (D.sec === 'geometry' && D.tool === 'edit')
     for (let i = 1; i < 12; i++)
       o.push(
@@ -662,10 +693,10 @@ const colourAt = (u, v) => {
   for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) for (let c = 0; c < 3; c++) o[c] += px[((y + j) * w + x + i) * 4 + c] / 9;
   return o;
 };
-export const shownAt = (X, Y) => {
+export const shownAt = (X, Y, p = G.p) => {
   const [u, v] = fromScr(X, Y),
     E = engine(),
-    d = E.pixels(D.s, G.p, 3, 3, { view: [clamp(u, 0, 0.99), clamp(v, 0, 0.99), 0.004, 0.004], fast: true }).data;
+    d = E.pixels(D.s, p, 3, 3, { view: [clamp(u, 0, 0.99), clamp(v, 0, 0.99), 0.004, 0.004], fast: true }).data;
   let r = 0,
     g = 0,
     b = 0;
@@ -676,6 +707,9 @@ export const shownAt = (X, Y) => {
   }
   return [r, g, b];
 };
+// The color under the pointer as a color tool sees it. See color-sample.js.
+const colourFor = (X, Y, at) =>
+  sampleColor(engine(), D.s, G.p, fromScr(X, Y), [6 / G.dw, 6 / G.dh], at, D.tool === 'masks' ? D.mask : null);
 const label = (t) => {
   info.hidden = !t;
   info.textContent = t || '';
@@ -903,6 +937,7 @@ function tool(x, y, hd, e) {
   const rec = D.rec,
     p = rec.p,
     S = srcAt(x, y);
+  if (/^g\d[ab]$/.test(hd || '')) return moveGuide(+hd[1], hd[2] === 'a' ? 0 : 2);
   if (D.pick) return pickAct(x, y, S);
   if (D.tool === 'crop') {
     const f0 = cropFrame(),
@@ -916,9 +951,13 @@ function tool(x, y, hd, e) {
         move(a, b) {
           let d = ((Math.atan2(b - cy, a - cx) - a0) * 180) / Math.PI;
           d = ((d + 540) % 360) - 180;
-          setAngle(clamp(c0.a - d, -45, 45), c0);
+          setAngle(clamp(c0.a - d, -45, 45), c0, true);
         },
-        up: (_, __, m) => m && done('Straighten'),
+        up(_, __, m) {
+          if (!m) return;
+          setAngle(p.crop.a, { ...c0 });
+          done('Straighten');
+        },
       };
     }
     const ar = ratioOf(p);
@@ -1172,29 +1211,48 @@ export const ratioOf = (p) => {
   const [a, b] = String(p.ratio).split(':').map(Number);
   return a / b;
 };
+// Move the frame from a towards b. At the edge of the picture it slides along instead of stopping.
 function tryCrop(a, b) {
   const p = D.rec.p,
-    ok = (c) => cropInside({ ...effective(p), crop: c }, D.s.w, D.s.h, D.s.lens),
-    mix = (t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, w: a.w + (b.w - a.w) * t, h: a.h + (b.h - a.h) * t });
-  let c = setFrame(b);
-  if (!ok(c)) {
+    e = effective(p),
+    ok = (f) => cropInside({ ...e, crop: setFrame(f) }, D.s.w, D.s.h, D.s.lens);
+  const reach = (from, to) => {
+    const mix = (t) => Object.fromEntries(['x', 'y', 'w', 'h'].map((k) => [k, from[k] + (to[k] - from[k]) * t]));
+    if (ok(to)) return to;
     let lo = 0,
       hi = 1;
     for (let i = 0; i < 9; i++) {
       const m = (lo + hi) / 2;
-      ok(setFrame(mix(m))) ? (lo = m) : (hi = m);
+      ok(mix(m)) ? (lo = m) : (hi = m);
     }
-    c = setFrame(mix(lo));
-    if (!ok(c)) return;
+    return mix(lo);
+  };
+  let f = b;
+  if (!ok(b)) {
+    if (!ok(a) && D.keepCrop !== false) {
+      // Already over the edge, for example after the edge option was off.
+      p.crop = refit({ ...e, crop: setFrame(b) }, D.s.w, D.s.h, D.s.lens);
+      delete p.crop.o;
+      draw(true);
+      return emit('crop');
+    }
+    f = reach(a, b);
+    // The sides can each go on alone, as long as no fixed shape ties them together.
+    const move = Math.abs(a.w - b.w) + Math.abs(a.h - b.h) < 1e-9;
+    if (move || !ratioOf(p))
+      for (let i = 0; i < 3; i++) {
+        f = reach(f, { ...f, x: b.x, w: b.w });
+        f = reach(f, { ...f, y: b.y, h: b.h });
+      }
   }
-  p.crop = c;
+  p.crop = setFrame(f);
   draw(true);
   emit('crop');
 }
-export function setAngle(a, c0 = D.rec.p.crop) {
+export function setAngle(a, c0 = D.rec.p.crop, quick) {
   const p = D.rec.p;
   p.crop = { ...c0, a: +a.toFixed(2) };
-  p.crop = constrainCrop(effective(p), D.s.w, D.s.h, D.s.lens);
+  p.crop = refit(effective(p), D.s.w, D.s.h, D.s.lens, quick);
   draw(true);
   emit('crop');
 }
@@ -1212,7 +1270,7 @@ export function setRatio(r) {
       w = (oh * ar) / ow;
     }
     p.crop = { x: 0.5, y: 0.5, w, h: hh, a: p.crop.a };
-    p.crop = constrainCrop(effective(p), D.s.w, D.s.h, D.s.lens);
+    p.crop = refit(effective(p), D.s.w, D.s.h, D.s.lens);
   }
   draw();
   done('Crop');
@@ -1222,9 +1280,12 @@ export function rotate90(d) {
   const p = D.rec.p;
   p.orient = (p.orient + d + 4) % 4;
   const c = p.crop;
-  p.crop = { a: c.a, w: c.h, h: c.w, x: d > 0 ? 1 - c.y : c.y, y: d > 0 ? c.x : 1 - c.x };
+  const turn = (x, y, w, h) => [d > 0 ? 1 - y : y, d > 0 ? x : 1 - x, h, w],
+    [x, y, cw, ch] = turn(c.x, c.y, c.w, c.h);
+  p.crop = { a: c.a, x, y, w: cw, h: ch };
+  if (c.o) p.crop.o = turn(...c.o);
   if (/^\d/.test(p.ratio)) p.ratio = p.ratio.split(':').reverse().join(':');
-  p.crop = constrainCrop(effective(p), D.s.w, D.s.h, D.s.lens);
+  p.crop = refit(effective(p), D.s.w, D.s.h, D.s.lens);
   draw();
   done('Rotate');
   emit('crop');
@@ -1232,9 +1293,12 @@ export function rotate90(d) {
 export function flip(k) {
   const p = D.rec.p;
   p[k] = !p[k];
-  if (k === 'flipH') p.crop.x = 1 - p.crop.x;
-  else p.crop.y = 1 - p.crop.y;
-  p.crop.a = -p.crop.a;
+  const { o, ...c } = p.crop,
+    i = k === 'flipH' ? 0 : 1;
+  c[i ? 'y' : 'x'] = 1 - c[i ? 'y' : 'x'];
+  c.a = -c.a;
+  if (o) c.o = o.map((v, j) => (j === i ? 1 - v : v));
+  p.crop = c;
   draw();
   done('Flip');
   emit('crop');
@@ -1245,7 +1309,12 @@ function pickAct(x, y, S) {
   const k = D.pick,
     target = D.mask && D.tool === 'masks' ? D.mask.p : D.rec.p;
   if (k.type === 'wb') {
-    const q = colourAt(...S);
+    const q = colourFor(x, y, 'input'),
+      m = Math.max(...q);
+    if (m < 0.004 || m > 0.98) {
+      toast(m > 0.5 ? 'That spot is too bright to judge. Tap a darker gray.' : 'That spot is too dark to judge. Tap a lighter gray.');
+      return {};
+    }
     Object.assign(target, wbFrom(...q));
     endPick();
     draw();
@@ -1254,7 +1323,7 @@ function pickAct(x, y, S) {
     return {};
   }
   if (k.type === 'point') {
-    const lab = rgb2lab(...colourAt(...S));
+    const lab = rgb2lab(...colourFor(x, y, 'point'));
     if (target.points.length >= 8) {
       toast('A photo can hold 8 point colors.');
       endPick();
@@ -1264,7 +1333,7 @@ function pickAct(x, y, S) {
     endPick();
     draw();
     done('Point color');
-    emit('sections');
+    emit('sections', 'point');
     return {};
   }
   if (k.type === 'color') {
@@ -1299,8 +1368,11 @@ function pickAct(x, y, S) {
     return {};
   }
   if (k.type === 'mixer') {
-    const c = shownAt(x, y).map((v) => decS(v / 255)),
-      l = rgb2lab(...c);
+    const l = rgb2lab(...colourFor(x, y, 'mixer'));
+    if (Math.hypot(l[1], l[2]) < 0.012) {
+      toast('That spot has almost no color.');
+      return {};
+    }
     const deg = ((Math.atan2(l[2], l[1]) * 180) / Math.PI + 360) % 360,
       d = HUE_DEG.map((v) => Math.abs(((v - deg + 540) % 360) - 180)),
       o = d.map((v, i) => [v, i]).sort((a, b) => a[0] - b[0]),
@@ -1320,12 +1392,14 @@ function pickAct(x, y, S) {
     };
   }
   if (k.type === 'curve') {
-    const c = shownAt(x, y),
-      v = clamp((0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) / 255, 0.03, 0.97),
-      cv = target.curves.l;
-    let i = cv.findIndex((q) => Math.abs(q[0] - v) < 0.07);
+    const plain = effective(D.tool === 'masks' && D.mask ? { ...D.rec.p, masks: [] } : beforeCurve(D.rec.p)),
+      c = shownAt(x, y, plain).map((v) => v / 255),
+      ch = k.chan || 'l',
+      v = +clamp(curveInput(target, ch, c), 0.02, 0.98).toFixed(4),
+      cv = target.curves[ch];
+    let i = cv.findIndex((q) => Math.abs(q[0] - v) < 0.05);
     if (i < 0) {
-      cv.push([v, v]);
+      cv.push([v, +spline(cv)(v).toFixed(4)]);
       cv.sort((a, b) => a[0] - b[0]);
       i = cv.findIndex((q) => q[0] === v);
     }
@@ -1339,29 +1413,79 @@ function pickAct(x, y, S) {
       up: () => done('Curve'),
     };
   }
-  if (k.guides) {
+  if (k.guides || k.type === 'level') {
     D.gline = [...S, ...S];
+    const end = () => {
+      D.gline = null;
+      loupe();
+      overlay();
+    };
+    loupe(x, y);
     return {
       move(a, b) {
-        const t = srcAt(a, b);
-        D.gline = [...S, ...t, Math.abs((t[0] - S[0]) * D.s.w) > Math.abs((t[1] - S[1]) * D.s.h) ? 'h' : 'v'];
+        D.gline = [...S, ...srcAt(a, b), Math.abs(a - x) > Math.abs(b - y) ? 'h' : 'v'];
         overlay();
+        loupe(a, b);
       },
-      up(_, __, m) {
+      up(a, b, m) {
         const g = D.gline;
-        D.gline = null;
-        if (m) {
-          D.rec.p.guides = [...(D.rec.p.guides || []), g].slice(-4);
-          emit('guides');
+        end();
+        if (!m || Math.hypot(a - x, b - y) < 20) return;
+        if (k.guides) {
+          D.rec.p.guides = [...(D.rec.p.guides || []), g.map((v) => (typeof v === 'number' ? +v.toFixed(5) : v))].slice(-4);
+          return emit('guides');
         }
-        overlay();
+        // The drawn line becomes level or upright, whichever is nearer.
+        const t = (Math.atan2(b - y, a - x) * 180) / Math.PI;
+        endPick();
+        setAngle(clamp(D.rec.p.crop.a + t - 90 * Math.round(t / 90), -45, 45));
+        draw();
+        done('Straighten');
       },
-      cancel() {
-        D.gline = null;
-      },
+      cancel: end,
     };
   }
   return null;
+}
+function moveGuide(i, end) {
+  const g = D.rec.p.guides[i],
+    was = [...g];
+  return {
+    move(a, b) {
+      const t = srcAt(a, b);
+      g[end] = +t[0].toFixed(5);
+      g[end + 1] = +t[1].toFixed(5);
+      overlay();
+      loupe(a, b);
+    },
+    up(_, __, m) {
+      loupe();
+      if (m) emit('guides');
+    },
+    cancel() {
+      loupe();
+      D.rec.p.guides[i] = was;
+      overlay();
+    },
+  };
+}
+// A magnified view next to the finger, for placing the end of a line exactly.
+let glass;
+function loupe(x, y) {
+  if (x == null) {
+    if (glass) glass.hidden = true;
+    return;
+  }
+  if (!glass) wrap.append((glass = h('div.loupe', h('canvas', { width: 220, height: 220 }))));
+  const R = 24,
+    [u, v] = fromScr(x, y),
+    view = [u - R / G.dw, v - R / G.dh, (2 * R) / G.dw, (2 * R) / G.dh],
+    up = y > 150;
+  glass.hidden = false;
+  Object.assign(glass.style, { left: clamp(x, 58, G.SW - 58) + 'px', top: (up ? y - 92 : y + 92) + 'px' });
+  try {
+    glass.firstChild.getContext('2d').putImageData(engine().pixels(D.s, G.p, 220, 220, { view, fast: true }), 0, 0);
+  } catch {}
 }
 export function startPick(k, msg) {
   D.pick = D.pick && D.pick.type === k.type && !k.force ? null : k;

@@ -1,7 +1,8 @@
 // Applies the retouching list to the source texture. Each result is cached, so moving a slider never redoes a removal.
 import { canvas, clamp, hash } from './util.js';
-import { encS } from './engine.js';
+import { encS, decS, toHalf } from './engine.js';
 import { dbGet } from './store.js';
+import { blurMask } from './blur.js';
 let w,
   n = 0;
 const pend = new Map();
@@ -37,32 +38,58 @@ function base(s) {
       reset: () => x.drawImage(s.img, 0, 0),
     });
   }
-  const lut = new Uint8Array(65536);
-  for (let i = 0; i < 0x7c00; i++) lut[i] = clamp(encS(fromHalf(i))) * 255;
-  const over = new Map(); // RAW: read from the float data, patches on top
-  const read = (a, b, W, H) => {
-    const d = new ImageData(W, H),
+  // RAW: the original stays as float data and each repair sits on top of it, so highlights above white survive.
+  const over = [];
+  const half = (a, b, W, H) => {
+    const o = new Uint16Array(W * H * 4),
       q = s.img.data;
-    for (let y = 0; y < H; y++)
-      for (let x = 0; x < W; x++) {
-        const i = ((b + y) * s.tw + a + x) * 4,
-          o = (y * W + x) * 4;
-        for (let c = 0; c < 3; c++) d.data[o + c] = lut[q[i + c]];
-        d.data[o + 3] = 255;
-      }
-    for (const [p, X, Y] of over.values())
-      for (let y = Math.max(b, Y); y < Math.min(b + H, Y + p.height); y++)
-        for (let x = Math.max(a, X); x < Math.min(a + W, X + p.width); x++) {
-          const i = ((y - Y) * p.width + x - X) * 4,
-            o = ((y - b) * W + x - a) * 4;
-          for (let c = 0; c < 3; c++) d.data[o + c] = p.data[i + c];
-        }
-    return d;
+    for (let y = 0; y < H; y++) o.set(q.subarray(((b + y) * s.tw + a) * 4, ((b + y) * s.tw + a + W) * 4), y * W * 4);
+    for (const [p, X, Y] of over) {
+      const x0 = Math.max(a, X),
+        x1 = Math.min(a + W, X + p.w);
+      if (x1 > x0)
+        for (let y = Math.max(b, Y); y < Math.min(b + H, Y + p.h); y++)
+          o.set(p.half.subarray(((y - Y) * p.w + x0 - X) * 4, ((y - Y) * p.w + x1 - X) * 4), ((y - b) * W + x0 - a) * 4);
+    }
+    return o;
+  };
+  const luts = new Map();
+  const lutFor = (hr) => {
+    if (!luts.has(hr)) {
+      const l = new Uint8Array(65536);
+      for (let i = 0; i < 0x7c00; i++) l[i] = Math.round(clamp(encS(fromHalf(i) / hr)) * 255);
+      luts.set(hr, l);
+    }
+    return luts.get(hr);
   };
   return (s.work = {
-    get: read,
-    put: (d, a, b) => over.set(a + ',' + b + ',' + d.width + ',' + over.size, [d, a, b]),
-    reset: () => over.clear(),
+    lin: true,
+    // Brightest value in an area, in steps, so that repairs in a bright sky keep their real brightness.
+    peak(a, b, W, H) {
+      const o = half(a, b, W, H);
+      let m = 0;
+      for (let i = 0; i < o.length; i++) if ((i & 3) < 3 && o[i] > m && o[i] < 0x7c00) m = o[i];
+      return clamp(2 ** (Math.ceil(Math.log2(Math.max(1, fromHalf(m))) * 2) / 2), 1, 16);
+    },
+    get(a, b, W, H, hr = 1) {
+      const o = half(a, b, W, H),
+        l = lutFor(hr),
+        d = new ImageData(W, H);
+      for (let i = 0; i < o.length; i++) d.data[i] = (i & 3) === 3 ? 255 : l[o[i]];
+      return d;
+    },
+    // Turn an 8-bit result back into float data. Pixels the repair did not touch keep their exact values.
+    bake(d, a, b, hr = 1) {
+      const o = half(a, b, d.width, d.height),
+        l = lutFor(hr),
+        q = d.data,
+        back = Uint16Array.from({ length: 256 }, (_, i) => toHalf(decS(i / 255) * hr));
+      for (let i = 0; i < o.length; i += 4)
+        if (l[o[i]] !== q[i] || l[o[i + 1]] !== q[i + 1] || l[o[i + 2]] !== q[i + 2]) for (let c = 0; c < 3; c++) o[i + c] = back[q[i + c]];
+      return { half: o, w: d.width, h: d.height };
+    },
+    put: (p, a, b) => over.push([p, a, b]),
+    reset: () => (over.length = 0),
   });
 }
 function strokeMask(s, hl) {
@@ -85,9 +112,11 @@ function strokeMask(s, hl) {
     y1 = clamp(Math.ceil(Math.max(...ys) + pad), y0 + 2, s.th),
     W = x1 - x0,
     H = y1 - y0,
-    c = canvas(W, H),
+    soft = hl.feather ? Math.max(0.1, ((r * hl.feather) / 100) * 0.5) : 0,
+    e = Math.ceil(soft * 3), // room for paint that runs past the edge of the photo
+    c = canvas(W + 2 * e, H + 2 * e),
     x = c.getContext('2d', { willReadFrequently: true });
-  if (hl.feather) x.filter = `blur(${Math.max(0.1, ((r * hl.feather) / 100) * 0.5)}px)`;
+  x.translate(e, e);
   x.strokeStyle = x.fillStyle = '#fff';
   x.lineCap = x.lineJoin = 'round';
   x.lineWidth = r * 2 * (1 - ((hl.feather || 0) / 100) * 0.3);
@@ -95,9 +124,12 @@ function strokeMask(s, hl) {
   xs.forEach((v, i) => (i ? x.lineTo(v - x0, ys[i] - y0) : x.moveTo(v - x0, ys[i] - y0)));
   if (xs.length === 1) x.lineTo(xs[0] - x0 + 0.01, ys[0] - y0);
   x.stroke();
-  const d = x.getImageData(0, 0, W, H).data,
-    m = new Uint8Array(W * H);
-  for (let i = 0; i < m.length; i++) m[i] = d[i * 4 + 3];
+  const d = x.getImageData(0, 0, c.width, c.height).data;
+  let q = new Uint8Array(c.width * c.height);
+  for (let i = 0; i < q.length; i++) q[i] = d[i * 4 + 3];
+  q = blurMask(q, c.width, c.height, soft);
+  const m = new Uint8Array(W * H);
+  for (let y = 0; y < H; y++) m.set(q.subarray((y + e) * c.width + e, (y + e) * c.width + e + W), y * W);
   return { x0, y0, W, H, m, r };
 }
 export async function applyHeals(E, s, heals) {
@@ -117,7 +149,8 @@ export async function applyHeals(E, s, heals) {
       let chain = '';
       for (const hl of list) {
         chain = hash(chain + JSON.stringify({ ...hl, sel: 0 }));
-        let p = s.healCache.get(chain);
+        let p = s.healCache.get(chain),
+          hr = 1;
         if (!p && (hl.mode === 'patch' || hl.mode === 'redeye')) {
           p = await (hl.mode === 'patch' ? patch : redEye)(s, b, hl);
           if (!p) continue;
@@ -125,8 +158,9 @@ export async function applyHeals(E, s, heals) {
         }
         if (!p) {
           const k = strokeMask(s, hl),
-            d = b.get(k.x0, k.y0, k.W, k.H);
+            peak = (x, y) => (b.lin ? b.peak(x, y, k.W, k.H) : 1);
           let src = null;
+          hr = peak(k.x0, k.y0);
           if (hl.mode !== 'remove') {
             if (hl.dx == null) {
               const pad = Math.ceil(Math.max(k.W, k.H) * 1.8),
@@ -151,16 +185,20 @@ export async function applyHeals(E, s, heals) {
             }
             const sx = clamp(Math.round(k.x0 + hl.dx * s.tw), 0, s.tw - k.W),
               sy = clamp(Math.round(k.y0 + hl.dy * s.th), 0, s.th - k.H);
-            src = b.get(sx, sy, k.W, k.H).data;
+            hr = Math.max(hr, peak(sx, sy));
+            src = b.get(sx, sy, k.W, k.H, hr).data;
           }
+          const d = b.get(k.x0, k.y0, k.W, k.H, hr);
           const r = await work('heal', { mode: hl.mode, data: d.data, w: k.W, h: k.H, mask: k.m, src, opacity: (hl.opacity ?? 100) / 100 });
           p = { d: new ImageData(r, k.W, k.H), x: k.x0, y: k.y0 };
           s.healCache.set(chain, p);
           if (s.healCache.size > 60) s.healCache.delete(s.healCache.keys().next().value);
         }
-        b.put(p.d, p.x, p.y);
+        if (b.lin && p.d) p = { ...b.bake(p.d, p.x, p.y, hr), x: p.x, y: p.y };
+        if (b.lin) s.healCache.set(chain, p);
+        b.put(b.lin ? p : p.d, p.x, p.y);
         if (!E.sources.has(s.id)) return false;
-        E.patchSource(s, p.x, p.y, p.d);
+        E.patchSource(s, p.x, p.y, b.lin ? p : p.d);
       }
       E.mips(s);
       s.healSig = hash(JSON.stringify(list));

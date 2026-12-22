@@ -1,6 +1,7 @@
 // WebGL2 editing engine. Works in tiles, so phones can zoom to 1:1 and export full size without running out of memory.
 import { VS, FS } from './shaders.js';
 import { HUE_DEG, isLin } from './params.js';
+import { regionCurve } from './light-tone.js';
 import { mapping } from './geometry.js';
 import { canvas, clamp, hash } from './util.js';
 
@@ -131,6 +132,7 @@ export function spline(pts) {
   };
 }
 export const paramCurve = (p) => {
+  if ((p.curveV ?? 1) > 1) return regionCurve(p);
   const g = (x, c, w) => Math.exp(-(((x - c) / w) ** 2));
   return (x) =>
     clamp(
@@ -464,12 +466,8 @@ export class Engine {
     const gl = this.gl;
     gl.activeTexture(gl.TEXTURE15);
     gl.bindTexture(gl.TEXTURE_2D, s.t);
-    if (s.lin) {
-      const d = cvs.data,
-        o = new Uint16Array(d.length);
-      for (let i = 0; i < d.length; i++) o[i] = i % 4 === 3 ? 0x3c00 : toHalf(decS(d[i] / 255));
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, cvs.width, cvs.height, gl.RGBA, gl.HALF_FLOAT, o);
-    } else gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, gl.RGBA, gl.UNSIGNED_BYTE, cvs);
+    if (s.lin) gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, cvs.w, cvs.h, gl.RGBA, gl.HALF_FLOAT, cvs.half);
+    else gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, gl.RGBA, gl.UNSIGNED_BYTE, cvs);
   }
   mips(s) {
     const gl = this.gl;
@@ -561,7 +559,8 @@ export class Engine {
         pts.forEach((q, i) => a.set(f(q), i * 4));
         return a;
       };
-    const W = Math.max(1, 2 ** p.exposure * (mask ? 1 : s.headroom) * (p.shadows > 0 ? 1.15 : 1));
+    const lightV = p.lightV ?? 1;
+    const W = Math.max(1, 2 ** p.exposure * (mask ? 1 : s.headroom) * (lightV < 2 && p.shadows > 0 ? 1.15 : 1));
     const td = p.tintS ? hueDir(p.tintH) : [0, 0];
     return {
       wb: mm(calMatrix(p), wbMatrix(p.temp, p.tint)),
@@ -599,14 +598,18 @@ export class Engine {
       gBal: p.gBal / 100,
       nP: pts.length,
       pc: pad((q) => [...q.lab, q.r / 100]),
+      pr: pad((q) => [q.rh, q.rs, q.rl, 50].map((v) => 2 ** (((v ?? 50) - 50) / 25))),
+      viz: 0,
       pa: pad((q) => [q.h / 100, q.s / 100, q.l / 100, (q.v || 0) / 100]),
       tint: [0, td[0] * 0.14, td[1] * 0.14, (p.tintS || 0) / 100],
       moire: p.moire / 100,
       shTint: p.cSh / 100,
+      lightV,
+      cSat: (p.cSat ?? 100) / 100,
     };
   }
   setCurves(p) {
-    const key = JSON.stringify([p.curves, p.pHi, p.pLi, p.pDa, p.pSh]);
+    const key = JSON.stringify([p.curves, p.pHi, p.pLi, p.pDa, p.pSh, p.curveV, p.pS1, p.pS2, p.pS3]);
     if (this.crvKey === key) return;
     this.crvKey = key;
     const c = p.curves,
@@ -666,7 +669,9 @@ export class Engine {
       }
     }
     const need = (q) => q.texture || q.clarity || q.sharp || q.moire,
-      masks = (p.masks || []).filter((m) => m.on !== false && m.opacity > 0);
+      viz = o.viz, // range preview: stop at the photo or mask it belongs to
+      last = viz?.mask ? (p.masks || []).findIndex((m) => m.id === viz.mask) + 1 : viz ? 0 : undefined,
+      masks = (p.masks || []).slice(0, last).filter((m) => (m.on !== false && m.opacity > 0) || m.id === viz?.mask);
     let B = null;
     if (need(p) || masks.some((m) => need(m.p))) {
       const sg = [Math.max(0.45, p.sharpR * sc), Math.max(0.8, Math.max(s.w, s.h) * 0.0016 * sc)];
@@ -678,6 +683,7 @@ export class Engine {
       'color',
       {
         ...this.colorU(p, s, false, 0),
+        viz: viz && !viz.mask ? viz.n : 0,
         t: T.t,
         orig: T.t,
         bl: B?.t || this.black,
@@ -697,6 +703,7 @@ export class Engine {
         'color',
         {
           ...this.colorU({ ...m.p, sharpD: p.sharpD, sharpM: p.sharpM }, s, true, p.exposure),
+          viz: viz?.mask === m.id ? viz.n : 0,
           t: C.t,
           orig: T.t,
           bl: B?.t || this.black,
@@ -825,7 +832,19 @@ export class Engine {
   render(
     s,
     p,
-    { view = [0, 0, 1, 1], W, H, show = 0, maskId = null, ov = [1, 0.2, 0.15], out = 0, target = null, fast = false, noGeo = false } = {},
+    {
+      view = [0, 0, 1, 1],
+      W,
+      H,
+      show = 0,
+      maskId = null,
+      ov = [1, 0.2, 0.15],
+      out = 0,
+      target = null,
+      fast = false,
+      noGeo = false,
+      viz = null,
+    } = {},
   ) {
     if (this.lost) throw new Error('The graphics context was lost. Reload to continue.');
     const m = mapping(p, s.w, s.h, s.lens);
@@ -866,7 +885,7 @@ export class Engine {
     tw = Math.max(2, tw);
     th = Math.max(2, th);
     const rect = [x0, y0, x1 - x0, y1 - y0],
-      T = this.stage(s, p, rect, tw, th, { fast });
+      T = this.stage(s, p, rect, tw, th, { fast, viz });
     let ga = null,
       gb = null;
     if (p.bloom || p.halation || p.diffusion) {
@@ -920,6 +939,7 @@ export class Engine {
         ang: (cr.a * Math.PI) / 180,
         proj: m.proj,
         pl: l ? [l.a, l.b, l.c, l.n] : [0, 0, 0, 1],
+        ls: l?.s || 1,
         lm: l ? l.m : 0,
         man: m.man,
         ori: m.A,
