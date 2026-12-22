@@ -373,6 +373,7 @@ export function gradeUI() {
         draw();
         ui.build();
       },
+      D.phone ? '.scroll' : '',
     ),
     zone === 'all'
       ? h(
