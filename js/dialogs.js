@@ -743,7 +743,13 @@ async function runMerge(kind, rs, o) {
       const items = [];
       for (const r of rs) items.push({ s: await load(r, true), rec: r });
       try {
-        const m = await M.mergeHDR(engine(), items, { ...o, onp: (v) => j.set(v) });
+        const m = await M.mergeHDR(engine(), items, {
+          ...o,
+          side: MAXDIM,
+          area: MAXDIM > 4096 ? 5e7 : 1.6e7,
+          signal: j.signal,
+          onp: (v) => j.set(v),
+        });
         rec = await addResult(m.blob, nm + '-HDR.hdr', rs[0], { w: m.w, h: m.h });
         toast(`HDR merged from ${rs.length} photos covering ${m.stops} stops.`, 5000);
       } finally {

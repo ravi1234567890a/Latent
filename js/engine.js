@@ -967,6 +967,7 @@ export class Engine {
       noGeo = false,
       edges = false,
       viz = null,
+      snap = false,
     } = {},
   ) {
     if (edges) p = { ...p, look: null, grain: 0, vig: 0, bloom: 0, halation: 0, diffusion: 0, lbAmount: 0 }; // the sharpening mask on its own
@@ -998,8 +999,15 @@ export class Engine {
       x0 = y0 = 0;
       x1 = y1 = 0.01;
     }
-    let tw = Math.ceil((x1 - x0) * s.w * sc),
-      th = Math.ceil((y1 - y0) * s.h * sc);
+    if (snap && sc === 1) {
+      // Line the working area up with the photo's own pixels, so a piece is as sharp as the whole.
+      x0 = Math.floor(x0 * s.w) / s.w;
+      y0 = Math.floor(y0 * s.h) / s.h;
+      x1 = Math.ceil(x1 * s.w - 1e-6) / s.w;
+      y1 = Math.ceil(y1 * s.h - 1e-6) / s.h;
+    }
+    let tw = Math.ceil((x1 - x0) * s.w * sc - (snap ? 1e-6 : 0)),
+      th = Math.ceil((y1 - y0) * s.h * sc - (snap ? 1e-6 : 0));
     const lim = Math.min(this.max, 4096);
     if (Math.max(tw, th) > lim) {
       const k = lim / Math.max(tw, th);
