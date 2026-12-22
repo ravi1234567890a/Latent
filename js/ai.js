@@ -1,7 +1,7 @@
 // AI tools that run on the device: subject, sky, scene parts, people, depth, click-to-select, faces, upscaling.
 import { canvas, clamp, loadJSON, b64file, hash } from './util.js';
 import { defaults } from './params.js';
-import { guided } from './engine.js';
+import { guided, boxf } from './engine.js';
 import { dbGet, dbPut } from './store.js';
 let w,
   n = 0;
@@ -89,6 +89,121 @@ function refine(pl, m, mw, mh, { r = 10, eps = 4e-4, hard = 1.35 } = {}) {
   for (let i = 0; i < o.length; i++) o[i] = clamp((clamp(a[i] * I[i] + b[i]) - 0.5) * hard + 0.5) * 255;
   return { data: o, w: W, h: H };
 }
+// Snap a coarse mask to edges in colour, then apply it to a larger render, so hair and branches keep their shape.
+const bigSide = matchMedia('(pointer:coarse)').matches ? 1400 : 2048;
+function matte(E, s, m, mw, mh, { r = 10, eps = 2e-4, hard = 1.5 } = {}) {
+  const { W, H, id } = plain(E, s),
+    n = W * H,
+    I = [0, 1, 2].map((c) => Float32Array.from({ length: n }, (_, i) => id.data[i * 4 + c] / 255));
+  let P = resample(m, mw, mh, W, H),
+    fit;
+  for (const [rad, gain] of [
+    [r, 2.2],
+    [Math.max(2, Math.round(r / 3)), 1],
+  ]) {
+    fit = colourFit(I, P, W, H, rad, eps);
+    if (gain > 1)
+      P = Float32Array.from(P, (_, i) =>
+        clamp((fit[0][i] * I[0][i] + fit[1][i] * I[1][i] + fit[2][i] * I[2][i] + fit[3][i] - 0.5) * gain + 0.5),
+      );
+  }
+  const k = Math.min(1, bigSide / Math.max(s.w, s.h)),
+    w = Math.round(s.w * k),
+    h = Math.round(s.h * k),
+    big = w > W * 1.1 ? E.pixels(s, { ...defaults(), lensOn: false }, w, h).data : null;
+  const N = big ? w * h : n,
+    o = new Uint8Array(N);
+  if (!big)
+    for (let i = 0; i < n; i++)
+      o[i] = clamp((fit[0][i] * I[0][i] + fit[1][i] * I[1][i] + fit[2][i] * I[2][i] + fit[3][i] - 0.5) * hard + 0.5) * 255;
+  else {
+    const [a, b, c, d] = fit;
+    for (let y = 0; y < h; y++) {
+      const v = clamp(((y + 0.5) * H) / h - 0.5, 0, H - 1),
+        y0 = v | 0,
+        y1 = Math.min(H - 1, y0 + 1),
+        fy = v - y0;
+      for (let x = 0; x < w; x++) {
+        const u = clamp(((x + 0.5) * W) / w - 0.5, 0, W - 1),
+          x0 = u | 0,
+          x1 = Math.min(W - 1, x0 + 1),
+          fx = u - x0,
+          p = y0 * W + x0,
+          q = y0 * W + x1,
+          e = y1 * W + x0,
+          g = y1 * W + x1,
+          wp = (1 - fx) * (1 - fy),
+          wq = fx * (1 - fy),
+          we = (1 - fx) * fy,
+          wg = fx * fy,
+          j = (y * w + x) * 4,
+          val =
+            ((a[p] * wp + a[q] * wq + a[e] * we + a[g] * wg) * big[j] +
+              (b[p] * wp + b[q] * wq + b[e] * we + b[g] * wg) * big[j + 1] +
+              (c[p] * wp + c[q] * wq + c[e] * we + c[g] * wg) * big[j + 2]) /
+              255 +
+            d[p] * wp +
+            d[q] * wq +
+            d[e] * we +
+            d[g] * wg;
+        o[j / 4] = clamp((val - 0.5) * hard + 0.5) * 255;
+      }
+    }
+  }
+  return big ? { data: o, w, h } : { data: o, w: W, h: H };
+}
+// Local linear model from colour to mask: mask = a*red + b*green + c*blue + d.
+function colourFit(I, P, w, h, r, eps) {
+  const n = w * h,
+    t = new Float32Array(n),
+    box = (f) => {
+      for (let i = 0; i < n; i++) t[i] = f(i);
+      return boxf(t, w, h, r);
+    },
+    [R, G, B] = I,
+    mP = box((i) => P[i]),
+    M = I.map((c) => box((i) => c[i])),
+    C = I.map((c) => box((i) => c[i] * P[i])),
+    V = [
+      [R, R],
+      [R, G],
+      [R, B],
+      [G, G],
+      [G, B],
+      [B, B],
+    ].map(([x, y]) => box((i) => x[i] * y[i])),
+    o = [0, 1, 2, 3].map(() => new Float32Array(n));
+  for (let i = 0; i < n; i++) {
+    const r = M[0][i],
+      g = M[1][i],
+      b = M[2][i],
+      p = mP[i],
+      a11 = V[0][i] - r * r + eps,
+      a12 = V[1][i] - r * g,
+      a13 = V[2][i] - r * b,
+      a22 = V[3][i] - g * g + eps,
+      a23 = V[4][i] - g * b,
+      a33 = V[5][i] - b * b + eps,
+      x = C[0][i] - r * p,
+      y = C[1][i] - g * p,
+      z = C[2][i] - b * p,
+      c11 = a22 * a33 - a23 * a23,
+      c12 = a13 * a23 - a12 * a33,
+      c13 = a12 * a23 - a13 * a22,
+      c22 = a11 * a33 - a13 * a13,
+      c23 = a12 * a13 - a11 * a23,
+      c33 = a11 * a22 - a12 * a12,
+      det = a11 * c11 + a12 * c12 + a13 * c13,
+      u = (c11 * x + c12 * y + c13 * z) / det,
+      v = (c12 * x + c22 * y + c23 * z) / det,
+      q = (c13 * x + c23 * y + c33 * z) / det;
+    o[0][i] = u;
+    o[1][i] = v;
+    o[2][i] = q;
+    o[3][i] = p - u * r - v * g - q * b;
+  }
+  return o.map((a) => boxf(a, w, h, r));
+}
 async function cached(E, s, key, make) {
   if (s.bitmaps[key]) return s.bitmaps[key];
   const k = s.file + ':' + key;
@@ -103,21 +218,93 @@ async function cached(E, s, key, make) {
   return b;
 }
 
+async function lookForSubject(c, sx, sy, sw, sh) {
+  const [o] = await run('subject', [{ data: fit(c, 320, 320, nchw(102400), sx, sy, sw, sh), dims: [1, 3, 320, 320] }]);
+  let mn = 9,
+    mx = -9;
+  for (const v of o.data) {
+    mn = Math.min(mn, v);
+    mx = Math.max(mx, v);
+  }
+  return { m: Float32Array.from(o.data, (v) => (v - mn) / (mx - mn || 1)), mx };
+}
 export const subject = (E, s) =>
   cached(E, s, 'subject', async () => {
-    const pl = plain(E, s),
-      [o] = await run('subject', [{ data: fit(pl.c, 320, 320, nchw(102400)), dims: [1, 3, 320, 320] }]);
-    let mn = 9,
-      mx = -9;
-    for (const v of o.data) {
-      mn = Math.min(mn, v);
-      mx = Math.max(mx, v);
+    const { c, W, H } = plain(E, s),
+      { m, mx } = await lookForSubject(c, 0, 0, W, H),
+      N = 512;
+    let P = resample(m, 320, 320, N, N);
+    // A subject that fills only part of the frame gets a second, closer look.
+    const [x0, y0, x1, y1] = bounds(m, 320, 320, 0.5),
+      pad = 0.12 * Math.max(x1 - x0, y1 - y0) + 0.02,
+      a = Math.max(0, x0 - pad),
+      b = Math.max(0, y0 - pad),
+      w = Math.min(1, x1 + pad) - a,
+      h = Math.min(1, y1 + pad) - b;
+    if (mx > 0.35 && w > 0.04 && h > 0.04 && w * h < 0.7) {
+      const near = resample((await lookForSubject(c, a * W, b * H, w * W, h * H)).m, 320, 320, Math.round(w * N), Math.round(h * N)),
+        nw = Math.round(w * N),
+        nh = Math.round(h * N),
+        ox = Math.min(N - nw, Math.round(a * N)),
+        oy = Math.min(N - nh, Math.round(b * N));
+      let both = 0,
+        any = 0;
+      for (let y = 0; y < nh; y++)
+        for (let x = 0; x < nw; x++) {
+          const u = near[y * nw + x] > 0.5,
+            v = P[(y + oy) * N + x + ox] > 0.5;
+          both += u && v;
+          any += u || v;
+        }
+      if (both / any > 0.65)
+        for (let y = 0; y < nh; y++)
+          for (let x = 0; x < nw; x++) P[(y + oy) * N + x + ox] = P[(y + oy) * N + x + ox] * 0.25 + near[y * nw + x] * 0.75;
     }
-    const m = o.data.map((v) => (v - mn) / (mx - mn || 1));
-    const b = refine(pl, m, 320, 320);
-    b.found = mx > 0.35;
-    return b;
+    // People who are mostly selected are selected completely.
+    if (mx > 0.35) {
+      const { cls } = await sceneRaw(E, s);
+      let n = 0;
+      for (const v of cls) n += v === 13;
+      if (n > cls.length * 0.004) {
+        const q = await peopleRaw(E, s),
+          at = (i) => P[(((((i / q.w) | 0) * N) / q.h) | 0) * N + ((((i % q.w) * N) / q.w) | 0)],
+          part = q.seeds.map(() => [0, 0]);
+        for (let i = 0; i < q.who.length; i++)
+          if (q.who[i] < 255 && q.P[0][i] < 0.5) {
+            part[q.who[i]][0] += at(i);
+            part[q.who[i]][1]++;
+          }
+        const keep = part.map(([a, b]) => a / (b || 1) > 0.35),
+          body = resample(
+            Float32Array.from(q.P[0], (v, i) => (keep[q.who[i]] ? 1 - v : 0)),
+            q.w,
+            q.h,
+            N,
+            N,
+          );
+        for (let i = 0; i < P.length; i++) P[i] = Math.max(P[i], body[i]);
+      }
+    }
+    const o = matte(E, s, P, N, N);
+    o.found = mx > 0.35;
+    return o;
   });
+// Box around everything above a level, in 0..1.
+function bounds(m, w, h, level) {
+  let a = w,
+    b = h,
+    c = 0,
+    d = 0;
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++)
+      if (m[y * w + x] > level) {
+        a = Math.min(a, x);
+        c = Math.max(c, x + 1);
+        b = Math.min(b, y);
+        d = Math.max(d, y + 1);
+      }
+  return [a / w, b / h, c / w, d / h];
+}
 async function sceneRaw(E, s) {
   return (s.scene ||= (async () => {
     const pl = plain(E, s);
@@ -176,7 +363,7 @@ export const scenePart = (E, s, part) =>
     const r = await sceneRaw(E, s),
       pl = plain(E, s);
     if (part === 'sky') {
-      const b = refine(pl, fillIslands(r.sky), 513, 513, { r: 12, eps: 2e-4, hard: 1.6 });
+      const b = matte(E, s, fillIslands(r.sky), 513, 513, { r: 12, hard: 1.6 });
       return b;
     }
     const ids = new Set(SCENE[part].ids),
@@ -221,27 +408,215 @@ export const PEOPLE_PARTS = {
   teeth: 'Teeth',
   brows: 'Eyebrows',
 };
+// Body parts for the whole photo, with a closer look at each person. Every person also gets a number, left to right.
 async function peopleRaw(E, s) {
   return (s.people ||= (async () => {
-    const pl = plain(E, s);
-    const [o] = await run('people', [{ data: fit(pl.c, 256, 256, nhwc(65536, 1 / 255, 0)), dims: [1, 256, 256, 3] }]);
-    const P = PEOPLE.map(() => new Float32Array(65536));
-    for (let i = 0; i < 65536; i++) {
-      let z = 0;
-      const e = [];
-      for (let k = 0; k < 6; k++) z += e[k] = Math.exp(o.data[i * 6 + k]);
-      for (let k = 0; k < 6; k++) P[k][i] = e[k] / z;
+    const { c, W, H } = plain(E, s),
+      look = async (sx, sy, sw, sh) => {
+        const [o] = await run('people', [{ data: fit(c, 256, 256, nhwc(65536, 1 / 255, 0), sx, sy, sw, sh), dims: [1, 256, 256, 3] }]),
+          P = PEOPLE.map(() => new Float32Array(65536));
+        for (let i = 0; i < 65536; i++) {
+          let z = 0;
+          const e = [];
+          for (let k = 0; k < 6; k++) z += e[k] = Math.exp(o.data[i * 6 + k]);
+          for (let k = 0; k < 6; k++) P[k][i] = e[k] / z;
+        }
+        return P;
+      };
+    const k = 512 / Math.max(W, H),
+      w = Math.round(W * k),
+      h = Math.round(H * k),
+      P = (await look(0, 0, W, H)).map((m) => resample(m, 256, 256, w, h)),
+      fs = (await faces(E, s)).map((f) => ({
+        x: (f.box[0] + f.box[2] / 2) * w,
+        y: (f.box[1] + f.box[3] / 2) * h,
+        z: Math.max(f.box[2] * w, f.box[3] * h),
+      })),
+      { cls } = await sceneRaw(E, s),
+      isPerson = (x, y) => cls[Math.min(512, (((y + 0.5) / h) * 513) | 0) * 513 + Math.min(512, (((x + 0.5) / w) * 513) | 0)] === 13;
+    // Places to look closer: around each face, and around bodies whose face is hidden.
+    const scene = Float32Array.from({ length: w * h }, (_, i) => +isPerson(i % w, (i / w) | 0)),
+      crops = fs.map((f) => [f.x - f.z * 3, f.y - f.z * 1.6, f.z * 6, f.z * 7.5]);
+    for (const g of blobs(scene, w, h))
+      if (g.n > w * h * 0.002 && !fs.some((f) => g.has(f.x, f.y))) {
+        const m = 0.15 * Math.max(g.x1 - g.x0, g.y1 - g.y0) + 4;
+        crops.push([g.x0 - m, g.y0 - m, g.x1 - g.x0 + m * 2, g.y1 - g.y0 + m * 2]);
+      }
+    const sum = P.map((m) => m.map((v) => v * 0.35)),
+      wt = new Float32Array(w * h).fill(0.35);
+    for (const q of crops.slice(0, 10)) {
+      const a = Math.max(0, Math.round(q[0])),
+        b = Math.max(0, Math.round(q[1])),
+        cw = Math.min(w, Math.round(q[0] + q[2])) - a,
+        ch = Math.min(h, Math.round(q[1] + q[3])) - b;
+      if (cw < 8 || ch < 8 || cw * ch > w * h * 0.8) continue;
+      const near = (await look(a / k, b / k, cw / k, ch / k)).map((m) => resample(m, 256, 256, cw, ch));
+      for (let y = 0; y < ch; y++)
+        for (let x = 0; x < cw; x++) {
+          const side = Math.min(a ? x : 1e9, b ? y : 1e9, a + cw < w ? cw - 1 - x : 1e9, b + ch < h ? ch - 1 - y : 1e9),
+            g = clamp(side / (Math.min(cw, ch) * 0.15)),
+            i = (y + b) * w + x + a,
+            j = y * cw + x;
+          for (let n = 0; n < 6; n++) sum[n][i] += near[n][j] * g;
+          wt[i] += g;
+        }
     }
-    return P;
-  })());
+    for (const m of sum) for (let i = 0; i < m.length; i++) m[i] /= wt[i];
+    // Two models agree better than one: a likely body part that the scene model also calls a person is kept, as clothes if unsure.
+    const inside = boxf(scene, w, h, 4); // well inside, because the scene model is rough at the edges
+    for (let i = 0; i < scene.length; i++) {
+      const bg = sum[0][i];
+      if (inside[i] < 0.9 || bg < 0.05) continue;
+      const to = Math.max(0, bg - 0.4),
+        k = (1 - to) / Math.max(1e-3, 1 - bg);
+      sum[0][i] = to;
+      if (k < 3) for (let n = 1; n < 6; n++) sum[n][i] *= k;
+      else sum[4][i] += bg - to;
+    }
+    // Drop blobs that neither show a face nor look like a person to the scene model.
+    const body = sum[0].map((v) => 1 - v),
+      seeds = fs.map((f) => ({ ...f })),
+      kept = new Float32Array(w * h);
+    for (const g of blobs(body, w, h)) {
+      if (fs.some((f) => g.has(f.x, f.y))) {
+        for (const i of g.at) kept[i] = 1;
+        continue;
+      }
+      let hit = 0;
+      for (const i of g.at) hit += scene[i];
+      if (hit / g.n >= 0.25 && g.n > w * h * 0.0004) {
+        for (const i of g.at) kept[i] = 1;
+        const z = Math.sqrt(g.n) / 3,
+          near = fs.some((f) => g.at.some((i) => Math.hypot((i % w) - f.x, ((i / w) | 0) - f.y) < f.z * 2.5));
+        if (g.n > w * h * 0.004 && !near) seeds.push({ x: (g.x0 + g.x1) / 2, y: g.y0 + z * 0.5, z, at: g.at });
+      }
+    }
+    const close = boxf(kept, w, h, 4);
+    for (let i = 0; i < close.length; i++) if (close[i] < 0.01) for (let n = 0; n < 6; n++) sum[n][i] = n ? 0 : 1;
+    seeds.sort((a, b) => a.x - b.x);
+    return { P: sum, w, h, seeds, who: assign(sum[0], seeds, c, w, h) };
+  })().catch((e) => {
+    s.people = null;
+    throw e;
+  }));
 }
-export const personPart = (E, s, part) =>
-  cached(E, s, 'person-' + part, async () => {
+// Connected areas above one half.
+function blobs(m, w, h) {
+  const id = new Int32Array(w * h),
+    out = [];
+  for (let i = 0; i < m.length; i++) {
+    if (id[i] || m[i] <= 0.5) continue;
+    const n = out.length + 1,
+      at = [i];
+    id[i] = n;
+    let x0 = w,
+      y0 = h,
+      x1 = 0,
+      y1 = 0;
+    for (let j = 0; j < at.length; j++) {
+      const q = at[j],
+        x = q % w,
+        y = (q / w) | 0;
+      x0 = Math.min(x0, x);
+      x1 = Math.max(x1, x + 1);
+      y0 = Math.min(y0, y);
+      y1 = Math.max(y1, y + 1);
+      for (const [z, ok] of [
+        [q - 1, x > 0],
+        [q + 1, x < w - 1],
+        [q - w, y > 0],
+        [q + w, y < h - 1],
+      ])
+        if (ok && !id[z] && m[z] > 0.5) {
+          id[z] = n;
+          at.push(z);
+        }
+    }
+    out.push({ at, n: at.length, x0, y0, x1, y1, has: (x, y) => id[clamp(y | 0, 0, h - 1) * w + clamp(x | 0, 0, w - 1)] === n });
+  }
+  return out;
+}
+// Give every pixel to the person it is best connected to. Crossing a strong edge or background costs more than following a body.
+function assign(bg, seeds, c, w, h) {
+  const who = new Uint8Array(w * h).fill(255);
+  if (seeds.length < 2) return who.fill(seeds.length ? 0 : 255);
+  const px = fit(c, w, h, (d) => d),
+    best = new Float32Array(w * h).fill(1e9),
+    step = 0.05,
+    buckets = [];
+  const push = (i, d, n) => {
+    if (d >= best[i]) return;
+    best[i] = d;
+    who[i] = n;
+    (buckets[(d / step) | 0] ||= []).push(i, d);
+  };
+  seeds.forEach((s, n) => {
+    if (s.at) return s.at.forEach((i) => push(i, 0, n));
+    // Face, then a line down through the chest.
+    for (let y = -0.5; y < 2.2; y += 0.5 / s.z)
+      for (let x = -0.4; x < 0.4; x += 0.5 / s.z) {
+        const X = Math.round(s.x + x * s.z),
+          Y = Math.round(s.y + y * s.z);
+        if (X < 0 || Y < 0 || X >= w || Y >= h || bg[Y * w + X] > 0.5) continue;
+        push(Y * w + X, y < 0.6 ? 0 : (y - 0.6) * 0.8, n);
+      }
+  });
+  for (let b = 0; b < buckets.length; b++) {
+    const l = buckets[b];
+    if (!l) continue;
+    for (let j = 0; j < l.length; j += 2) {
+      const i = l[j],
+        d = l[j + 1];
+      if (d > best[i]) continue;
+      const n = who[i],
+        x = i % w,
+        y = (i / w) | 0;
+      for (const [z, ok] of [
+        [i - 1, x > 0],
+        [i + 1, x < w - 1],
+        [i - w, y > 0],
+        [i + w, y < h - 1],
+      ]) {
+        if (!ok) continue;
+        const e =
+          (Math.abs(px[z * 4] - px[i * 4]) + Math.abs(px[z * 4 + 1] - px[i * 4 + 1]) + Math.abs(px[z * 4 + 2] - px[i * 4 + 2])) / 765;
+        push(z, d + ((1 + e * 14) * (bg[z] > 0.5 ? 6 : 1)) / seeds[n].z, n);
+      }
+    }
+    buckets[b] = null;
+  }
+  return who;
+}
+// The people in a photo, left to right: { box, face }.
+export const people = async (E, s) =>
+  (
+    await cached(E, s, 'people-list', async () => {
+      const { P, w, h, seeds, who } = await peopleRaw(E, s);
+      return {
+        list: seeds.map((q, n) => {
+          const [a, b, c, d] = bounds(
+            Float32Array.from(who, (v, i) => (v === n ? 1 - P[0][i] : 0)),
+            w,
+            h,
+            0.5,
+          );
+          return { box: [a, b, Math.max(0, c - a), Math.max(0, d - b)], face: q.at ? null : [q.x / w, q.y / h, q.z / w, q.z / h] };
+        }),
+      };
+    })
+  ).list;
+// who: number of one person from people(), or nothing for everyone.
+export const personPart = (E, s, part, who) =>
+  cached(E, s, 'person-' + part + (who == null ? '' : '@' + who), async () => {
     const pl = plain(E, s);
-    if (['eyes', 'iris', 'lips', 'teeth', 'brows'].includes(part)) return facePart(E, s, pl, part);
-    const P = await peopleRaw(E, s),
-      m = part === 'person' ? P[0].map((v) => 1 - v) : P[PEOPLE.indexOf(part)];
-    return refine(pl, m, 256, 256, { r: 9 });
+    if (['eyes', 'iris', 'lips', 'teeth', 'brows'].includes(part)) {
+      const f = who == null ? null : (await people(E, s))[who]?.face;
+      return facePart(E, s, pl, part, who == null ? undefined : f || [-9, -9]);
+    }
+    const q = await peopleRaw(E, s),
+      n = PEOPLE.indexOf(part);
+    const m = Float32Array.from(q.P[0], (bg, i) => (who == null || q.who[i] === who ? (part === 'person' ? 1 - bg : q.P[n][i]) : 0));
+    return matte(E, s, m, q.w, q.h, { r: 8 });
   });
 // Click or scribble to select an object. pts: [[x,y]] in source uv.
 export async function object(E, s, pts, key) {
@@ -270,7 +645,7 @@ export async function object(E, s, pts, key) {
       return o;
     });
     const [o] = await run('touch', [{ data: d, dims: [1, 512, 512, 4] }]);
-    return refine(pl, o.data, 512, 512, { r: 6 });
+    return matte(E, s, o.data, 512, 512, { r: 6 });
   });
 }
 
@@ -407,8 +782,10 @@ function blurred(rgba, W, H, sg) {
   }
   return Uint8Array.from(a, (v) => v + 0.5);
 }
-async function facePart(E, s, pl, part) {
-  const fs = await faces(E, s),
+async function facePart(E, s, pl, part, only) {
+  const fs = (await faces(E, s)).filter(
+      (f) => !only || Math.hypot(f.box[0] + f.box[2] / 2 - only[0], f.box[1] + f.box[3] / 2 - only[1]) < 0.004,
+    ),
     k = Math.min(3, 2048 / pl.W),
     c = canvas(pl.W * k, pl.H * k),
     x = c.getContext('2d', { willReadFrequently: true });

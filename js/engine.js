@@ -148,7 +148,7 @@ export const paramCurve = (p) => {
 const curveOn = (p) => p.pHi || p.pLi || p.pDa || p.pSh || Object.values(p.curves).some((c) => !isLin(c));
 
 // ---------- edge-aware light map ----------
-function boxf(a, w, h, r) {
+export function boxf(a, w, h, r) {
   const t = new Float32Array(a.length),
     o = new Float32Array(a.length);
   for (let y = 0; y < h; y++) {
