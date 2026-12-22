@@ -1002,6 +1002,7 @@ export const A = (window.latentVideo = {
           this.refresh(true);
           continue;
         }
+        if (m.mute) toast(`${f.name} has ${m.mute} sound, which this browser cannot play. The picture was imported without it.`, null, 8000);
         MD.setFile(m.id, f);
         this.p.media.push(m);
         added.push(m);
