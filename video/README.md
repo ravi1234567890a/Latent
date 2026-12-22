@@ -17,6 +17,7 @@ Chrome, Edge, or Safari 26 and later. Format with `prettier --print-width 120 --
 | `js/mods.js` | List of feature modules |
 | `js/gl.js` | WebGL2 compositor, grade shader, effects, masks, transitions |
 | `js/media.js` | Decoding, frame cache, filmstrips, waveforms, storage |
+| `js/projects.js` | Autosave, crash recovery, undo across reloads, versions, clean-up |
 | `js/audio.js`, `js/dsp.worker.js` | Live mix, offline mix, processing |
 | `js/text.js` | Titles and captions |
 | `js/ai.js`, `js/asr.worker.js` | On-device speech, people, faces, stabilizer, tracking |
@@ -33,6 +34,10 @@ Wrap every edit in `A.edit('Label', () => {})`, which records undo and autosaves
 A section made with `kit.section(key, title, children)` gets `data-k="c-<key>"`. The phone sheets show sections by
 that key, and turn several `.row` sliders in one section into chips with one large slider, so keep the existing keys:
 `basic looks curves wheels hsl finish` (color), `text motion op speed stab crop trans masks fx` (clip), `lvl voice mix` (sound).
+
+## Tests
+
+`tests/*.mjs` drive Google Chrome through Playwright: `PW=$(npm root -g)/x.js node video/tests/saving.mjs`.
 
 ## Data
 

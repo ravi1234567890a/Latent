@@ -28,6 +28,7 @@ Big Buck Bunny, Tears of Steel and Sintel are shortened and re-encoded excerpts.
 - Film looks: Film-Luts by Yahia Angelo, from G'MIC, MIT. https://github.com/YahiaAngelo/Film-Luts
 - Transitions: GL Transitions, by many authors, MIT. https://gl-transitions.com
 - Media library: Mediabunny, MPL 2.0. https://mediabunny.dev
+- ProRes decoding: @mediabunny/prores and TurboRes, MPL 2.0. https://github.com/Vanilagy/turbores
 - GIF encoding: gifenc, MIT. https://github.com/mattdesl/gifenc
 - Speech model: NVIDIA NeMo Conformer CTC small, CC BY 4.0, converted by sherpa-onnx. https://github.com/k2-fsa/sherpa-onnx
 - Model runtime: ONNX Runtime Web, MIT. https://onnxruntime.ai

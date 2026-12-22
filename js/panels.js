@@ -381,25 +381,42 @@ const BODY = {
   ],
   detail: () =>
     inMask()
-      ? [sl('sharp')]
+      ? ['sharp', 'nr', 'cnr', 'moire'].map((k) => sl(k))
       : [
-          ['sharp', 'sharpR', 'sharpD', 'sharpM'].map((k) => sl(k)),
-          sub('Noise reduction'),
-          toggle(
-            'Deep denoise',
-            () => P().deepNR,
-            (v) => {
-              P().deepNR = v;
-              if (v && !P().nr) {
-                P().nr = 45;
-                P().cnr = Math.max(P().cnr, 40);
-              }
-              sync();
-              draw();
-              changed('Deep denoise', ['detail']);
+          ['sharp', 'sharpR', 'sharpD'].map((k) => sl(k)),
+          sl('sharpM', {
+            input: () => {
+              D.edges = P().dv > 1; // white is sharpened, black is left alone
             },
-          ),
-          hint('Deep denoise compares patches across the photo. It is slower and keeps more detail.'),
+            done: () => {
+              D.edges = false;
+              draw();
+              changed('Masking', ['detail']);
+            },
+          }),
+          sub('Noise reduction'),
+          sl('dn', {
+            done: async () => {
+              changed('AI denoise', ['detail']);
+              await refresh();
+            },
+          }),
+          hint('Measures the noise in this photo and removes it with an AI model on your device. The first time takes a moment.'),
+          P().deepNR &&
+            toggle(
+              'Deep denoise',
+              () => P().deepNR,
+              (v) => {
+                P().deepNR = v;
+                if (v && !P().nr) {
+                  P().nr = 45;
+                  P().cnr = Math.max(P().cnr, 40);
+                }
+                sync();
+                draw();
+                changed('Deep denoise', ['detail']);
+              },
+            ),
           ['nr', 'nrD', 'cnr', 'moire'].map((k) => sl(k)),
           row(tbtn('Enlarge with AI', () => emit('upscale'), '', 'maximize-2')),
         ],
@@ -1641,9 +1658,9 @@ function quickTool() {
           'Denoise',
           'waves',
           () => {
-            Object.assign(D.rec.p, { deepNR: true, nr: 50, cnr: 50 });
-            draw();
-            changed('Denoise', ['detail']);
+            D.rec.p.dn = 80;
+            changed('AI denoise', ['detail']);
+            refresh();
           },
         ],
         ['Enlarge', 'maximize-2', () => emit('upscale')],
