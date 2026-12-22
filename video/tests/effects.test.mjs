@@ -48,6 +48,57 @@ const T = {
     const b = await snap();
     ok('transition previews move', a.length === 6 && a.filter((v, i) => v !== b[i]).length >= 4, a.filter((v, i) => v !== b[i]).length + ' of 6');
   },
+  async keyframes({ p }) {
+    const r = await p.evaluate(async () => {
+      const A = latentVideo,
+        M = await import('/video/js/model.js'),
+        c = A.q.clips.find(c => c.type === 'av' && M.track(A.q, c.tr).kind === 'video'),
+        out = {};
+      A.select([c.id]);
+      A.edit('t', () => (c.k = { scale: [{ t: 0, v: 100, e: 'linear' }, { t: 1, v: 200, e: 'linear' }, { t: 2, v: 100, e: 'linear' }] }));
+      A.panels.show('clip');
+      out.line = M.evalKeys([{ t: 0, v: 0, e: 'bez', b: [0.33, 0.33, 0.67, 0.67] }, { t: 1, v: 1 }], 0.3);
+      out.over = Math.max(...[...Array(50)].map((_, i) => M.evalKeys([{ t: 0, v: 0, e: 'bez', b: [0.34, 1.5, 0.64, 1] }, { t: 1, v: 1 }], i / 50)));
+      return out;
+    });
+    ok('a straight custom curve is straight', Math.abs(r.line - 0.3) < 1e-3, r.line);
+    ok('a custom curve can overshoot', r.over > 1.03, r.over.toFixed(3));
+    await p.waitForTimeout(600);
+    const keys = () => p.evaluate(() => latentVideo.vclip.k),
+      box = await p.locator('.kl').first().boundingBox(),
+      at = async t => { const D = await p.evaluate(() => latentVideo.vclip.d / latentVideo.q.fps); return box.x + 9 + (t / D) * (box.width - 18); };
+    await p.mouse.click(await at(0), box.y + 14);
+    await p.waitForTimeout(500);
+    const g = await p.locator('.kg').boundingBox();
+    ok('tapping a keyframe opens the graph', !!g);
+    await p.mouse.move(g.x + 14 + 0.33 * (g.width - 28), g.y + 14 + ((1.6 - 0.33) / 2.2) * (g.height - 28));
+    await p.mouse.down();
+    await p.mouse.move(g.x + 14 + 0.6 * (g.width - 28), g.y + 14 + ((1.6 - 0) / 2.2) * (g.height - 28), { steps: 4 });
+    await p.mouse.up();
+    let k = (await keys()).scale[0];
+    ok('dragging a handle shapes the curve', k.e === 'bez' && Math.abs(k.b[0] - 0.6) < 0.03 && Math.abs(k.b[1]) < 0.05, JSON.stringify(k));
+    await p.evaluate(() => latentVideo.undo());
+    k = (await keys()).scale[0];
+    ok('undo puts the easing back', k.e === 'linear' && !k.b);
+    await p.waitForTimeout(300);
+    const b2 = await p.locator('.kl').first().boundingBox();
+    await p.mouse.move(await at(1), b2.y + 14);
+    await p.mouse.down();
+    await p.mouse.move(await at(1.5), b2.y + 14, { steps: 4 });
+    await p.mouse.up();
+    k = (await keys()).scale[1];
+    ok('dragging a keyframe moves it in time', Math.abs(k.t - 1.5) < 0.06, k.t);
+    const s = await p.evaluate(async () => {
+      const A = latentVideo, M = await import('/video/js/model.js'), f = A.q.fps, c0 = A.vclip, span = M.srcSpan(c0, f);
+      A.ramp('Hero');
+      const c = A.vclip, d = c.d;
+      c.k.sp[0].v = 0.5;
+      M.refitSpeed(A.q, c, span);
+      const o = A.q.clips.find(o => o !== c && o.link === c.link);
+      return { span, now: M.srcSpan(c, f), longer: c.d > d, pair: !o || o.d === c.d };
+    });
+    ok('editing the speed curve keeps the same footage', Math.abs(s.span - s.now) < 0.1 && s.longer && s.pair, JSON.stringify(s));
+  },
 };
 await Promise.all(
   Object.entries(T)

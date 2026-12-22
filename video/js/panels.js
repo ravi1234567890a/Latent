@@ -1909,6 +1909,8 @@ export function buildPanels(A) {
                   },
                   'Speed ramp',
                 ),
+                ramp &&
+                  h('button', { class: 'b', onclick: () => P.show('clip', 'keys') }, 'Edit the speed curve'),
                 h(
                   'button',
                   {

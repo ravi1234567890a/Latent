@@ -38,3 +38,49 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.kr {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 4px;
+}
+.kr span {
+  color: var(--dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kl,
+.kg {
+  display: block;
+  width: 100%;
+  height: 28px;
+  touch-action: none;
+  border-radius: var(--r);
+}
+.kg {
+  height: 190px;
+  margin: 8px 0;
+}
+.kh {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 84px 34px;
+  gap: 6px;
+  align-items: center;
+  margin: 10px 0 6px;
+}
+.kh b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chips.wrap {
+  flex-wrap: wrap;
+  overflow: visible;
+}
+@media (max-width: 860px) {
+  .kl {
+    height: 44px;
+  }
+}
