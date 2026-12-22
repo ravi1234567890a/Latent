@@ -120,6 +120,52 @@ export function retouchOverlay(o, { sv, hnd, toScr }) {
   });
 }
 
+// ---------- dust view ----------
+// Black, with anything that stands out from its smooth surroundings in white.
+export function dustView(from, to, scale) {
+  const { width: w, height: h } = from;
+  to.width = w;
+  to.height = h;
+  const x = to.getContext('2d', { willReadFrequently: true });
+  x.drawImage(from, 0, 0);
+  const id = x.getImageData(0, 0, w, h),
+    d = id.data,
+    L = new Float32Array(w * h),
+    r = Math.max(3, Math.round(9 * scale)),
+    // running averages, across and then down
+    soft = (a, r) => {
+      let o = a;
+      for (const [n, len, step, jump] of [
+        [h, w, 1, w],
+        [w, h, w, 1],
+      ]) {
+        const t = new Float32Array(o.length);
+        for (let l = 0; l < n; l++) {
+          let s = 0,
+            c = 0;
+          for (let i = -r; i < len; i++) {
+            if (i + r < len) ((s += o[l * jump + (i + r) * step]), c++);
+            if (i - r > 0) ((s -= o[l * jump + (i - r - 1) * step]), c--);
+            if (i >= 0) t[l * jump + i * step] = s / c;
+          }
+        }
+        o = t;
+      }
+      return o;
+    };
+  for (let i = 0; i < L.length; i++) L[i] = (d[i * 4] + 2 * d[i * 4 + 1] + d[i * 4 + 2]) / 4;
+  const fine = soft(L, Math.max(1, Math.round(scale))),
+    wide = soft(soft(L, r), r),
+    v = D.retouch.dustAt / 100,
+    least = 6 * (1 - v) ** 2 + 0.4,
+    gain = 12 + 60 * v * v;
+  for (let i = 0; i < L.length; i++) {
+    const e = ((wide[i] - fine[i]) / (wide[i] + 24)) * 140; // a spot in a dark sky counts as much as one in a bright sky
+    d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = Math.max(0, Math.abs(e) - least) * gain * (e > 0 ? 1 : 0.35);
+  }
+  x.putImageData(id, 0, 0);
+}
+
 // ---------- pointer ----------
 export function retouchPointer({ x, y, hd, S, r }) {
   const R = D.retouch,
@@ -230,6 +276,7 @@ export function retouchPointer({ x, y, hd, S, r }) {
       }
       const q = { id: uid(), mode: R.mode, pts: l, r, feather: R.feather, opacity: R.mode === 'remove' ? 100 : R.opacity };
       if (R.mode === 'remove') Object.assign(q, { ai: 1, v: 0 });
+      if (R.mode === 'redeye') Object.assign(q, { v: 2, opacity: 100 }, R.pet && { pet: 1, label: 'Pet eye' });
       if (finder) {
         setBusy('Finding the object');
         let area = null;
@@ -253,7 +300,7 @@ export function retouchPointer({ x, y, hd, S, r }) {
       rec.p.heals.push(q);
       D.heal = rec.p.heals.length - 1;
       R.edit = 'new';
-      setBusy(R.mode === 'remove' ? 'Removing' : 'Healing');
+      setBusy(R.mode === 'remove' ? 'Removing' : R.mode === 'redeye' ? 'Fixing the eye' : 'Healing');
       await refresh();
       if (D.rec !== rec) return;
       done(NAMES[R.mode]);

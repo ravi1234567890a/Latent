@@ -430,48 +430,79 @@ function autoSource({ data, w, h, mask, x0, y0, rw, rh, r }) {
   return best || { dx: Math.round(rw), dy: 0 };
 }
 // Small dark (dust) or odd-coloured (blemish) spots on smooth areas.
+// Finds dust (dark, round, in smooth areas) and blemishes (darker or redder than the skin around them).
 function spots({ data, w, h, limit, kind, allow }) {
-  const L = new Float32Array(w * h);
+  const face = kind === 'blemish',
+    L = new Float32Array(w * h);
   for (let i = 0; i < w * h; i++)
-    L[i] = kind === 'blemish' ? data[i * 4 + 1] * 1.3 - data[i * 4] * 0.3 : (data[i * 4] + 2 * data[i * 4 + 1] + data[i * 4 + 2]) / 4;
-  const box = (a, r) => {
-    const t = new Float32Array(a.length),
-      o = new Float32Array(a.length);
+    L[i] = face ? data[i * 4 + 1] * 1.3 - data[i * 4] * 0.3 : (data[i * 4] + 2 * data[i * 4 + 1] + data[i * 4 + 2]) / 4;
+  // sums from the top left corner, so that the average of any square takes four reads
+  const table = (a) => {
+    const t = new Float64Array((w + 1) * (h + 1));
     for (let y = 0; y < h; y++) {
       let s = 0;
-      for (let x = -r; x < w; x++) {
-        s += a[y * w + Math.min(w - 1, x + r)];
-        if (x > 0) s -= a[y * w + Math.max(0, x - r - 1)];
-        else if (x <= 0 && x > -r) s += 0;
-        if (x >= 0) t[y * w + x] = s / Math.min(2 * r + 1, x + r + 1);
+      for (let x = 0; x < w; x++) {
+        s += a[y * w + x];
+        t[(y + 1) * (w + 1) + x + 1] = t[y * (w + 1) + x + 1] + s;
       }
     }
-    for (let x = 0; x < w; x++) {
-      let s = 0;
-      for (let y = -r; y < h; y++) {
-        s += t[Math.min(h - 1, y + r) * w + x];
-        if (y > 0) s -= t[Math.max(0, y - r - 1) * w + x];
-        if (y >= 0) o[y * w + x] = s / Math.min(2 * r + 1, y + r + 1);
-      }
-    }
-    return o;
+    return t;
   };
-  const found = [];
-  for (const r of kind === 'blemish' ? [3, 5, 8] : [3, 6, 10]) {
-    const a = box(L, r),
-      b = box(L, r * 3),
-      d = new Float32Array(w * h);
-    for (let i = 0; i < d.length; i++) d[i] = b[i] - a[i];
-    const va = box(d.map(Math.abs), r * 5),
-      th = kind === 'blemish' ? 3.2 : 2.4;
-    for (let y = r * 3; y < h - r * 3; y++)
-      for (let x = r * 3; x < w - r * 3; x++) {
+  const mean = (t, x, y, r) => {
+    const x0 = Math.max(0, x - r),
+      y0 = Math.max(0, y - r),
+      x1 = Math.min(w, x + r + 1),
+      y1 = Math.min(h, y + r + 1);
+    return (t[y1 * (w + 1) + x1] - t[y0 * (w + 1) + x1] - t[y1 * (w + 1) + x0] + t[y0 * (w + 1) + x0]) / ((x1 - x0) * (y1 - y0));
+  };
+  const T = table(L),
+    found = [],
+    at = (x, y, r) => mean(T, clampi(Math.round(x), 0, w - 1), clampi(Math.round(y), 0, h - 1), r);
+  for (const r of face ? [2, 3, 5, 8] : [2, 4, 6, 10, 15]) {
+    const d = new Float32Array(w * h),
+      a = new Float32Array(w * h);
+    for (let y = 0; y < h; y++)
+      for (let x = 0; x < w; x++) {
+        const i = y * w + x;
+        d[i] = mean(T, x, y, r * 3) - mean(T, x, y, r);
+        a[i] = Math.abs(d[i]);
+      }
+    const A = table(a),
+      least = face ? 3 : 2,
+      m = r + 1;
+    for (let y = m; y < h - m; y++)
+      for (let x = m; x < w - m; x++) {
         const p = y * w + x,
           v = d[p];
-        if (v < th || v < va[p] * 4.2 || (kind === 'dust' && va[p] > 1.6)) continue;
-        if (allow && allow[p] < 140) continue;
+        if (v < least || (allow && allow[p] < 140)) continue;
         if (d[p - 1] > v || d[p + 1] >= v || d[p - w] > v || d[p + w] >= v) continue;
-        found.push({ x: (x + 0.5) / w, y: (y + 0.5) / h, r: (r * 1.9) / Math.max(w, h), v: v / (va[p] + 0.3) });
+        const busy = mean(A, x, y, r * 6);
+        if (v < busy * 3.2) continue;
+        // Everything around a real spot is brighter than it, by about the same amount. Lines, corners and branches fail this.
+        const q = Math.max(1, r >> 1),
+          mid = at(x, y, q);
+        let sum = 0,
+          sq = 0,
+          low = 1e9;
+        for (let k = 0; k < 16; k++) {
+          const u = (k * Math.PI) / 8,
+            z = at(x + Math.cos(u) * r * 2.4, y + Math.sin(u) * r * 2.4, q);
+          sum += z;
+          sq += z * z;
+          low = Math.min(low, z);
+        }
+        const ring = sum / 16,
+          depth = ring - mid,
+          uneven = Math.sqrt(Math.max(0, sq / 16 - ring * ring));
+        if (depth < least * 1.3 || low - mid < depth * 0.45 || uneven > depth * (face ? 0.35 : 0.28)) continue;
+        // out to where most of the darkening has gone
+        let R = r * 0.5;
+        for (; R < r * 3; R += 0.5) {
+          let z = 0;
+          for (let k = 0; k < 8; k++) z += at(x + Math.cos((k * Math.PI) / 4) * R, y + Math.sin((k * Math.PI) / 4) * R, 0);
+          if (ring - z / 8 < depth * 0.2) break;
+        }
+        found.push({ x: (x + 0.5) / w, y: (y + 0.5) / h, r: Math.max(r, R * 1.25) / Math.max(w, h), v: depth / (busy + uneven + 0.4) });
       }
   }
   found.sort((a, b) => b.v - a.v);

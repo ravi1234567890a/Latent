@@ -1,6 +1,6 @@
 // Finds things to remove: the object under a scribble or inside a loop, and people in the background.
 import { canvas, clamp } from './util.js';
-import { runModel, plain, faces } from './ai.js';
+import { runModel, plain, people, personPart } from './ai.js';
 import { healedPixels } from './heal.js';
 import { packShape } from './area.js';
 
@@ -144,47 +144,41 @@ export async function findObject(s, pts, r) {
 
 // People, one shape each. The largest person, and anyone nearly as large, is taken to be the subject and starts unticked.
 export async function findPeople(E, s) {
-  const pl = plain(E, s),
-    N = 513,
-    big = asCanvas(healedPixels(s, 0, 0, s.tw, s.th)),
-    G = 640,
-    k = G / Math.max(pl.W, pl.H),
+  const found = [],
+    pl = plain(E, s),
+    k = 640 / Math.max(pl.W, pl.H),
     W = Math.round(pl.W * k),
     H = Math.round(pl.H * k),
-    sum = new Uint8Array(W * H);
-  // the whole photo first, then closer looks so that small figures are found too
-  const views = [[0, 0, 1, 1]];
-  const wide = s.tw >= s.th;
-  for (let j = 0; j < 2; j++)
-    for (let i = 0; i < (wide ? 3 : 2); i++) views.push(wide ? [i * 0.3, j * 0.4, 0.4, 0.6] : [i * 0.4, j * 0.4, 0.6, 0.6]);
-  for (const [a, b, w, h] of views) {
-    const c = canvas(N, N),
-      x = c.getContext('2d', { willReadFrequently: true });
-    x.imageSmoothingQuality = 'high';
-    x.drawImage(big, a * s.tw, b * s.th, w * s.tw, h * s.th, 0, 0, N, N);
-    const d = x.getImageData(0, 0, N, N).data,
-      f = new Float32Array(N * N * 3);
-    for (let i = 0; i < N * N; i++) for (let z = 0; z < 3; z++) f[i * 3 + z] = d[i * 4 + z] / 127.5 - 1;
-    const [cls] = await runModel('scene', [{ data: f, dims: [1, N, N, 3] }], 'argmax');
-    for (let y = Math.ceil(b * H); y < Math.min(H, (b + h) * H); y++)
-      for (let q = Math.ceil(a * W); q < Math.min(W, (a + w) * W); q++) {
-        const u = clamp(Math.floor((((q + 0.5) / W - a) / w) * N), 0, N - 1),
-          v = clamp(Math.floor((((y + 0.5) / H - b) / h) * N), 0, N - 1);
-        if (cls.data[v * N + u] === 13) sum[y * W + q] = 1;
-      }
+    list = await people(E, s);
+  for (let n = 0; n < Math.min(list.length, 16); n++) {
+    const a = await personPart(E, s, 'person', n),
+      top = a.data instanceof Uint16Array ? 65535 : 255,
+      m = new Uint8Array(W * H);
+    for (let y = 0; y < H; y++)
+      for (let x = 0; x < W; x++)
+        m[y * W + x] = a.data[Math.floor(((y + 0.5) / H) * a.h) * a.w + Math.floor(((x + 0.5) / W) * a.w)] > top * 0.3 ? 1 : 0;
+    // small loose bits belong to something else
+    const p = parts(m, W, H).filter((q, i, all) => q.px.length > Math.max(12, all[0].px.length * 0.08));
+    if (!p.length) continue;
+    m.fill(0);
+    let size = 0;
+    for (const q of p) {
+      size += q.px.length;
+      // two pixels more on every side, for hair and soft edges
+      for (const i of q.px)
+        for (let v = -2; v <= 2; v++)
+          for (let u = -2; u <= 2; u++) {
+            const x = (i % W) + u,
+              y = ((i / W) | 0) + v;
+            if (x >= 0 && y >= 0 && x < W && y < H) m[y * W + x] = 1;
+          }
+    }
+    // Not a person: less than their own face, or without a face and lying flat.
+    const f = list[n].face,
+      b = p[0].box;
+    if (f ? size < f[2] * W * f[3] * H * 0.8 : b[2] - b[0] > (b[3] - b[1]) * 2) continue;
+    found.push({ size, area: packShape(fillHoles(m, W, H), W, H, [0, 0, 1, 1]) });
   }
-  const ps = parts(sum, W, H).filter((p) => p.px.length > 14 && (p.box[3] - p.box[1]) / H > 0.012),
-    most = ps[0]?.px.length || 0,
-    fs = await faces(E, s).catch(() => []);
-  return ps.slice(0, 40).map((p) => {
-    const m = new Uint8Array(W * H);
-    for (const q of p.px) m[q] = 1;
-    const main = p.px.length > most * 0.45 && p.px.length > W * H * 0.012,
-      face = fs.some((f) => {
-        const x = Math.round((f.box[0] + f.box[2] / 2) * W),
-          y = Math.round((f.box[1] + f.box[3] / 2) * H);
-        return f.box[2] > 0.09 && m[clamp(y, 0, H - 1) * W + clamp(x, 0, W - 1)];
-      });
-    return { area: packShape(fillHoles(m, W, H), W, H, [0, 0, 1, 1]), on: !main && !face };
-  });
+  const most = Math.max(0, ...found.map((f) => f.size));
+  return found.map((f) => ({ area: f.area, on: !(f.size > most * 0.45 && f.size > W * H * 0.012) }));
 }
