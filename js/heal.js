@@ -3,6 +3,7 @@ import { canvas, clamp, hash } from './util.js';
 import { encS, decS, toHalf } from './engine.js';
 import { dbGet } from './store.js';
 import { blurMask } from './blur.js';
+import { erase, WAYS } from './erase.js';
 let w,
   n = 0;
 const pend = new Map();
@@ -92,19 +93,22 @@ function base(s) {
     reset: () => (over.length = 0),
   });
 }
-function strokeMask(s, hl) {
+function strokeMask(s, hl, wide) {
   const L = Math.max(s.tw, s.th),
     r = hl.r * L,
     xs = hl.pts.map((p) => p[0] * s.tw),
     ys = hl.pts.map((p) => p[1] * s.th),
     pad = Math.ceil(
       r +
-        (hl.mode === 'remove'
-          ? Math.min(
-              L * 0.35,
-              Math.max(24, r * 3 + 40, 0.55 * Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) + r),
-            )
-          : r * 0.7 + 6),
+        (wide
+          ? // the model looks at a square about twice as wide as the hole
+            Math.max(360, r * 3, Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) * 1.1 + r)
+          : hl.mode === 'remove'
+            ? Math.min(
+                L * 0.35,
+                Math.max(24, r * 3 + 40, 0.55 * Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) + r),
+              )
+            : r * 0.7 + 6),
     );
   const x0 = clamp(Math.floor(Math.min(...xs) - pad), 0, s.tw - 2),
     y0 = clamp(Math.floor(Math.min(...ys) - pad), 0, s.th - 2),
@@ -156,6 +160,7 @@ export async function applyHeals(E, s, heals) {
           if (!p) continue;
           s.healCache.set(chain, p);
         }
+        if (!p && hl.mode === 'remove' && hl.ai) p = await removal(s, b, hl, chain);
         if (!p) {
           const k = strokeMask(s, hl),
             peak = (x, y) => (b.lin ? b.peak(x, y, k.W, k.H) : 1);
@@ -194,7 +199,7 @@ export async function applyHeals(E, s, heals) {
           s.healCache.set(chain, p);
           if (s.healCache.size > 60) s.healCache.delete(s.healCache.keys().next().value);
         }
-        if (b.lin && p.d) p = { ...b.bake(p.d, p.x, p.y, hr), x: p.x, y: p.y };
+        if (b.lin && p.d) p = { ...b.bake(p.d, p.x, p.y, p.hr || hr), x: p.x, y: p.y };
         if (b.lin) s.healCache.set(chain, p);
         b.put(b.lin ? p : p.d, p.x, p.y);
         if (!E.sources.has(s.id)) return false;
@@ -208,6 +213,17 @@ export async function applyHeals(E, s, heals) {
       s.healing = null;
     }
   })());
+}
+// The newer Remove. hl.ai is the version of the method, hl.v which of its answers to use.
+async function removal(s, b, hl, chain) {
+  const L = Math.max(s.tw, s.th),
+    k = strokeMask(s, { ...hl, feather: 0 }, true),
+    hr = b.lin ? b.peak(k.x0, k.y0, k.W, k.H) : 1,
+    { data } = b.get(k.x0, k.y0, k.W, k.H, hr),
+    { hole, soft } = await work('eraseMask', { mask: k.m, w: k.W, h: k.H, grow: Math.max(2, Math.round(L * 0.0016)) }),
+    fill = await erase(work, { data, w: k.W, h: k.H, hole, way: WAYS[(hl.v || 0) % WAYS.length], key: `${s.file}:erase:${chain}` }),
+    d = await work('mixIn', { data, fill, soft, opacity: (hl.opacity ?? 100) / 100 });
+  return { d: new ImageData(d, k.W, k.H), x: k.x0, y: k.y0, hr };
 }
 export async function findSpots(pl, kind, allow, limit = 60) {
   return work('spots', { data: pl.id.data, w: pl.W, h: pl.H, limit, kind, allow });
