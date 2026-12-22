@@ -1,6 +1,6 @@
 // The open photo, its history, and the work that keeps masks, retouching and looks ready before each render.
 import { Engine } from './engine.js';
-import { lib, emit, savePhoto, setThumb, fileBlob, dbGet, dbPut, addPhoto } from './store.js';
+import { lib, emit, savePhoto, setThumb, fileBlob, dbGet, saveLater, addPhoto } from './store.js';
 import { decode, MAXDIM } from './decode.js';
 import * as AI from './ai.js';
 import { denoise, denoiseSoon } from './detail-denoise.js';
@@ -226,20 +226,26 @@ async function pump() {
 
 // ---------- history ----------
 const hists = new Map();
-export async function hist(rec) {
-  if (hists.has(rec.id)) return hists.get(rec.id);
-  const h = (await dbGet('hist', rec.id).catch(() => null)) || {
-    steps: [{ label: 'Import', t: Date.now(), p: clone(rec.p) }],
-    i: 0,
-    snaps: [],
-  };
-  hists.set(rec.id, h);
-  return h;
+const histLoads = new Map(); // two callers at once must share one history, or the later one loses the other's steps
+export function hist(rec) {
+  if (hists.has(rec.id)) return Promise.resolve(hists.get(rec.id));
+  if (!histLoads.has(rec.id)) {
+    const first = { steps: [{ label: 'Import', t: Date.now(), p: clone(rec.p) }], i: 0, snaps: [] };
+    histLoads.set(
+      rec.id,
+      dbGet('hist', rec.id)
+        .catch(() => null)
+        .then((h) => {
+          hists.set(rec.id, h || first);
+          histLoads.delete(rec.id);
+          return hists.get(rec.id);
+        }),
+    );
+  }
+  return histLoads.get(rec.id);
 }
-const saveHist = (rec) => {
-  const h = hists.get(rec.id);
-  if (h) dbPut('hist', rec.id, clone(h)).catch(() => {});
-};
+// Saved together with the photo itself, so the edit and its history always match.
+const saveHist = (rec) => saveLater('hist', rec.id, () => (lib.photos.has(rec.id) ? hists.get(rec.id) : undefined));
 export async function commit(rec, label, { thumb = true, quiet } = {}) {
   const h = await hist(rec);
   rec.touched = true;
@@ -323,15 +329,18 @@ export function virtualCopy(rec) {
   return c;
 }
 // Batch jobs run one photo at a time with progress, cancel and resume.
-export async function batch(label, recs, fn) {
+// `after` runs when a run ends, also a resumed one: { done, bad, stopped }. Put saving and other finishing work there.
+export async function batch(label, recs, fn, after) {
   const j = job(`${label} 0 of ${recs.length}`);
   let n = 0,
     bad = [];
   const left = [...recs];
   while (left.length) {
     if (j.signal.aborted) {
-      toast(`${label} stopped after ${n} of ${recs.length}.`, 6000, { label: 'Resume', fn: () => batch(label, left, fn) });
-      return { done: n, bad };
+      toast(`${label} stopped after ${n} of ${recs.length}.`, 6000, { label: 'Resume', fn: () => batch(label, left, fn, after) });
+      const res = { done: n - bad.length, bad, stopped: true };
+      await after?.(res);
+      return res;
     }
     const r = left[0];
     try {
@@ -347,6 +356,8 @@ export async function batch(label, recs, fn) {
   }
   j.done();
   if (bad.length) toast(`${bad.length} of ${recs.length} could not be finished: ${bad[0][1]}`, 7000);
-  return { done: n - bad.length, bad };
+  const res = { done: n - bad.length, bad, stopped: false };
+  await after?.(res);
+  return res;
 }
 export { AI, constrainCrop };

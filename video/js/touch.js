@@ -649,7 +649,7 @@ export class TouchTimeline extends Timeline {
           for (let k = 0, e = Math.max(1, Math.ceil(per * 3)), s = Math.max(1, e >> 4); k < e; k += s)
             v = Math.max(v, P.d[Math.floor(t0) + k] || 0);
           const lt = i / this.ppf / q.fps;
-          let G = c.k?.vol?.length ? 10 ** (M.val(c, 'vol', lt) / 20) : g;
+          let G = c.k?.vol?.length || c.k?.dk?.length ? 10 ** (M.volAt(c, lt) / 20) : g;
           if (lt < fi) G *= lt / fi;
           if (lt > D - fo) G *= (D - lt) / fo;
           const hh = Math.max(0.8, Math.min(1, Math.sqrt((v / 255) * G)) * A2);

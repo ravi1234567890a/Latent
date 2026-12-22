@@ -5,6 +5,7 @@ import { FX } from './gl.js';
 const { clamp } = M;
 
 const NAMES = {
+  dk: 'Ducking dB',
   x: 'Position X', y: 'Position Y', scale: 'Scale', sx: 'Width', sy: 'Height', rot: 'Rotation', op: 'Opacity', sp: 'Speed',
   cl: 'Crop left', cr: 'Crop right', ct: 'Crop top', cb: 'Crop bottom', round: 'Round corners',
   temp: 'Temperature', tint: 'Tint', exp: 'Exposure', con: 'Contrast', hi: 'Highlights', sh: 'Shadows', wh: 'Whites', bl: 'Blacks',

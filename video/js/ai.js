@@ -803,51 +803,66 @@ export async function silences(ch, th = -38, min = 0.45, pad = 0.12) {
   }
   return out;
 }
-export async function duck(p, q, amount = -14, fade = 0.35) {
-  const talk = q.clips.filter(c => c.role === 'dialogue' && track(q, c.tr).kind === 'audio' && !c.off),
-    mus = q.clips.filter(c => (c.role === 'music' || c.role === 'ambience') && track(q, c.tr).kind === 'audio');
-  if (!talk.length || !mus.length) return 0;
-  const D = seqEnd(q) / q.fps,
-    ch = await mixdown(p, q, 0, D, c => c.role === 'dialogue'),
-    h = 2400,
-    on = [];
-  let pk = 0;
-  const E = [];
+// Ducking. speechLevels measures the dialogue once; speechSpans and duckKeys are cheap, so settings can be tried live.
+const HOP = 0.05;
+export async function speechLevels(p, q) {
+  const ch = await mixdown(p, q, 0, seqEnd(q) / q.fps, c => c.role === 'dialogue'),
+    h = RATE * HOP,
+    out = [];
   for (let i = 0; i + h <= ch[0].length; i += h) {
     let e = 0;
     for (let j = 0; j < h; j++) e += ch[0][i + j] ** 2 + ch[1][i + j] ** 2;
-    E.push(10 * Math.log10(e / (2 * h) + 1e-12));
-    pk = Math.min(0, Math.max(pk || -99, E[E.length - 1]));
+    out.push(10 * Math.log10(e / (2 * h) + 1e-12));
   }
-  const th = Math.max(-50, pk - 24);
-  let st = -1,
-    quiet = 0;
-  E.forEach((e, i) => {
-    if (e > th) {
-      if (st < 0) st = i;
-      quiet = 0;
-    } else if (st >= 0 && ++quiet > 12) {
-      on.push([st * 0.05, (i - quiet) * 0.05]);
-      st = -1;
-    }
-  });
-  if (st >= 0) on.push([st * 0.05, D]);
-  for (const c of mus) {
-    const s = c.s / q.fps,
-      d = c.d / q.fps,
-      base = c.p?.vol || 0,
-      ks = [{ t: 0, v: base, e: 'linear' }];
-    for (const [a, b] of on) {
-      const A = a - s,
-        B = b - s + 0.15;
-      if (B + fade < 0 || A - fade > d) continue;
-      if (A - fade > 0) ks.push({ t: A - fade, v: base, e: 'ease' });
-      ks.push({ t: Math.max(0, A), v: base + amount, e: 'linear' }, { t: Math.min(d, B), v: base + amount, e: 'ease' });
-      if (B + fade < d) ks.push({ t: B + fade, v: base, e: 'linear' });
-    }
-    ks.sort((x, y) => x.t - y.t);
-    (c.k ??= {}).vol = ks.filter((k, i) => !i || k.t > ks[i - 1].t + 1e-3 || k.v !== ks[i - 1].v);
-  }
-  return on.length;
+  return out;
 }
+export function speechSpans(E, sens = 50, hold = 0.6) {
+  const pk = E.reduce((a, b) => Math.max(a, b), -99);
+  if (pk < -60) return [];
+  const th = Math.max(-55, pk - 10 - sens * 0.28),
+    out = [];
+  E.forEach((e, i) => {
+    if (e <= th) return;
+    const l = out[out.length - 1],
+      a = i * HOP;
+    if (l && a - l[1] <= hold) l[1] = a + HOP;
+    else out.push([a, a + HOP]);
+  });
+  return out.filter(s => s[1] - s[0] >= 0.1);
+}
+// keys for a clip that starts at s and lasts d seconds; spans too close for the music to come back are joined
+export function duckKeys(spans, s, d, amt = -14, fade = 0.35) {
+  const J = [];
+  for (const [a, b] of spans) {
+    const l = J[J.length - 1];
+    if (l && a - fade <= l[1] + fade + 0.15) l[1] = b;
+    else J.push([a, b]);
+  }
+  const f = [];
+  for (const [a, b] of J) {
+    const A = a - s,
+      B = b - s + 0.1;
+    if (B + fade <= 0 || A - fade >= d) continue;
+    f.push(
+      { t: A - fade, v: 0, e: 'ease' },
+      { t: A, v: amt, e: 'linear' },
+      { t: B, v: amt, e: 'ease' },
+      { t: B + fade, v: 0, e: 'linear' },
+    );
+  }
+  return f; // keys may lie outside the clip, so the curve stays right at its edges and when it is trimmed longer
+}
+export function duck(q, E, { amt = -14, sens = 50, fade = 0.35 } = {}) {
+  const spans = speechSpans(E, sens);
+  let n = 0;
+  for (const c of duckable(q)) {
+    const ks = duckKeys(spans, c.s / q.fps, c.d / q.fps, amt, fade);
+    if (c.k) delete c.k.dk;
+    if (ks.length) (c.k ??= {}).dk = ks;
+    n += ks.length / 4;
+  }
+  return n;
+}
+export const duckable = q =>
+  q.clips.filter(c => (c.role === 'music' || c.role === 'ambience') && track(q, c.tr).kind === 'audio');
 export const loudness = async (p, q, a, b, only) => dsp('loud', { ch: await mixdown(p, q, a, b, only) });
