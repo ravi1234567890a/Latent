@@ -104,12 +104,12 @@ const retried = await ev(async () => {
   const { loadJSON } = await import('./js/util.js');
   const real = window.fetch;
   window.fetch = () => Promise.reject(new TypeError('offline'));
-  const first = await loadJSON('data/scene-labels.json').then(
+  const first = await loadJSON('data/world.json').then(
     () => 'ok',
     () => 'failed',
   );
   window.fetch = real;
-  return first === 'failed' && !!(await loadJSON('data/scene-labels.json'));
+  return first === 'failed' && !!(await loadJSON('data/world.json'));
 });
 check('a file that failed to download is tried again', retried);
 
