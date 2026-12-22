@@ -1,4 +1,5 @@
 // Automatic tools. Everything here runs on the device; only the assistant panel talks to a model service.
+import { modelFiles } from './base64.js';
 import { MB, openMedia, pcm, RATE, shrink } from './media.js';
 import { val, srcTime, srcSpan, clamp, seqEnd, end, track } from './model.js';
 import { mixdown, dsp } from './audio.js';
@@ -423,7 +424,7 @@ const lock = f => {
 export async function personMask(src) {
   person ??= (async () => {
     if (!self.SelfieSegmentation) await script('ai/person/selfie_segmentation.js');
-    const s = new SelfieSegmentation({ locateFile: f => new URL('ai/person/' + f, document.baseURI).href });
+    const s = new SelfieSegmentation({ locateFile: await modelFiles('ai/person/') });
     s.setOptions({ modelSelection: 0 });
     let res;
     s.onResults(r => (res = r));
@@ -453,7 +454,7 @@ export async function personMask(src) {
 export async function faces(canvas) {
   face ??= (async () => {
     if (!self.FaceDetection) await script('ai/face/face_detection.js');
-    const s = new FaceDetection({ locateFile: f => new URL('ai/face/' + f, document.baseURI).href });
+    const s = new FaceDetection({ locateFile: await modelFiles('ai/face/') });
     s.setOptions({ model: 'short', minDetectionConfidence: 0.5 });
     let res;
     s.onResults(r => (res = r));

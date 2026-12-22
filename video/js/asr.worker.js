@@ -1,38 +1,35 @@
 // On-device speech to text (NeMo Conformer CTC small, English) with word times. Nothing leaves the browser.
 import * as ort from '../ai/ort.wasm.min.mjs';
+import { bytes } from './base64.js';
 const base = new URL('../ai/', import.meta.url).href;
 ort.env.wasm.wasmPaths = base;
 ort.env.wasm.numThreads = 1;
 let S, tok;
 async function load(say) {
   if (S) return;
-  const parts = ['speech-00.bin', 'speech-01.bin'],
-    buf = [];
+  // The model is stored as base64 text because the hosted page only serves known file types.
+  const size = 61893146,
+    all = [];
   let got = 0;
-  for (const p of parts) {
-    const r = await fetch(base + p);
+  for (let i = 0; i < 3; i++) {
+    const r = await fetch(`${base}speech-${i}.json`);
     if (!r.ok) throw new Error('Could not load the speech model.');
-    const rd = r.body.getReader();
-    for (;;) {
-      const { done, value } = await rd.read();
-      if (done) break;
-      buf.push(value);
-      got += value.length;
-      say('Loading speech model', got / 46419854);
-    }
+    const count = new TransformStream({
+      transform(v, c) {
+        got += v.length;
+        say('Loading speech model', Math.min(1, got / size));
+        c.enqueue(v);
+      },
+    });
+    all.push(bytes(await new Response(r.body.pipeThrough(count)).json()));
   }
-  const all = new Uint8Array(got);
-  let o = 0;
-  for (const b of buf) {
-    all.set(b, o);
-    o += b.length;
-  }
+  const model = new Uint8Array(await new Blob(all).arrayBuffer());
   tok = [];
   for (const l of (await (await fetch(base + 'speech-tokens.txt')).text()).split('\n')) {
     const i = l.lastIndexOf(' ');
     if (i > 0) tok[+l.slice(i + 1)] = l.slice(0, i);
   }
-  S = await ort.InferenceSession.create(all, { executionProviders: ['wasm'] });
+  S = await ort.InferenceSession.create(model, { executionProviders: ['wasm'] });
 }
 const N = 512,
   WL = 400,
