@@ -1,4 +1,5 @@
 // GLSL for the editing engine. Working space: scene-linear sRGB primaries, half float.
+import { LIGHT_GLSL } from './light-tone.js';
 export const VS = `#version 300 es
 in vec2 p; out vec2 uv; void main(){ uv=p*.5+.5; gl_Position=vec4(p,0.,1.); }`;
 const H = `#version 300 es
@@ -66,7 +67,8 @@ export const FS = {
   uniform sampler2D t,orig,bl,guide,crv,mask; uniform vec4 rect; uniform bool useMask; uniform float opac; uniform int blend;
   uniform mat3 wb; uniform float ev,evBase,W; uniform float contrast,hi,sh,wh,bk,vib,satu,texa,cla,deh,sharp,sharpD,sharpM; uniform vec3 air;
   uniform float hue[8],sa[8],lu[8],bw[8]; uniform bool mono,mixOn,curveOn; uniform float hd[8];
-  uniform vec4 gS,gM,gH,gG; uniform float gBlend,gBal; uniform int nP; uniform vec4 pc[8],pa[8]; uniform vec4 tint; uniform float moire,shTint;
+  uniform vec4 gS,gM,gH,gG; uniform float gBlend,gBal; uniform int nP; uniform vec4 pc[8],pa[8]; uniform vec4 tint; uniform float moire,shTint; uniform int lightV; uniform float cSat;
+  ${LIGHT_GLSL}
   float cv(float x,int k){ float u=(clamp(x,0.,1.)*1023.+.5)/1024.; vec4 a=texture(crv,vec2(u,.25)); return k==0?a.r:k==1?a.g:k==2?a.b:k==3?a.a:texture(crv,vec2(u,.75)).r; }
   float hdist(float a,float b){ float d=abs(a-b); return min(d,360.-d); }
   void main(){
@@ -80,20 +82,23 @@ export const FS = {
    // Tone: large-scale light moves, fine detail stays.
    float lb=g.x*lo+g.y+evBase+ev; float x=enc1(exp2(lb));
    float dl=0.; 
+   if(lightV>1) dl+=lightGain(x,enc1(W)); else {
    dl+=hi*(hi<0.?1.25:.8)*smoothstep(.38,.95,x)*(hi<0.?1.+.8*sat(x-1.):1.);
-   dl+=sh*(sh>0.?1.7:1.3)*(1.-smoothstep(.02,.55,x))*mix(.45,1.,smoothstep(0.,.12,x));
+   dl+=sh*(sh>0.?1.7:1.3)*(1.-smoothstep(.02,.55,x))*mix(.45,1.,smoothstep(0.,.12,x)); }
    float mid=smoothstep(0.,.18,x)*(1.-smoothstep(.82,1.05,x)*.8);
    dl+=cla*.85*clamp(lo-(g.z*lo+g.w),-1.6,1.6)*mid;
    float yb=enc1(yo); dl+=texa*2.6*clamp(yb-b.g,-.2,.2)*(.35+.65*mid);
    if(sharp>0.){ float d=yb-b.r; float e=smoothstep(sharpM*.10,sharpM*.10+.05,abs(yb-b.g)*2.+abs(d)*2.); float th=mix(.012,0.,sharpD); d=sign(d)*max(abs(d)-th,0.); float lim=mix(.05,.16,sharpD); d=clamp(d,-lim,lim); dl+=sharp*d*2.4*mix(1.,e,step(.001,sharpM))/max(yb+.12,.22); }
    c*=exp2(dl);
-   // Shoulder: anything pushed past white rolls off instead of clipping.
-   if(W>1.001){ float m=max(max(c.r,c.g),c.b); float k=.62; float v=enc1(m); float We=enc1(W); if(v>k){ float r=((We-k)/(1.-k)-1.)/(We-k); float v2=k+(v-k)/(1.+(v-k)*r); float sc=dec(vec3(v2)).x/m; vec3 q=c*sc; float over=smoothstep(1.,We*1.1,v); c=mix(q,vec3(dec(vec3(v2)).x),over*.55); } }
+   // Shoulder: anything pushed past white rolls off instead of clipping. White follows the local light moves, so lifting shadows never dims it.
+   float Wl=lightV>1?max(W*exp2(dl),1.):W;
+   if(Wl>1.001){ float m=max(max(c.r,c.g),c.b); float k=.62; float v=enc1(m); float We=enc1(Wl); if(v>k){ float r=((We-k)/(1.-k)-1.)/(We-k); float v2=k+(v-k)/(1.+(v-k)*r); float sc=dec(vec3(v2)).x/m; vec3 q=c*sc; float over=smoothstep(1.,We*1.1,v); c=mix(q,vec3(dec(vec3(v2)).x),over*.55); } }
    vec3 v=enc(c);
+   if(lightV>1){ if(wh!=0.||bk!=0.) v=lightEnds(v); if(contrast!=0.) v=lightContrast(v); } else {
    if(wh!=0.||bk!=0.){ float y=dot(v,LW); float y2=y+wh*.22*pow(sat(y),2.2)+bk*.16*pow(sat(1.-y),3.2); v*=max(y2,0.)/max(y,1e-4); if(bk>0.) v+=bk*.05*pow(sat(1.-y),6.); }
    if(contrast!=0.){ float y=dot(v,LW); float k=contrast>0.?1.+contrast*1.15:1.+contrast*.75; vec3 z=clamp(v,0.,1.); 
-     vec3 cc=contrast>0.?mix(z,mix(.5*pow(2.*z,vec3(k)),1.-.5*pow(2.-2.*z,vec3(k)),step(.5,z)),.62):.45+(z-.45)*k; cc+=v-z; float yy=dot(cc,LW); v=mix(v*yy/max(y,1e-4),cc,.7); }
-   if(curveOn){ vec3 z=clamp(v,0.,1.),ex=v-z; z=vec3(cv(z.r,3),cv(z.g,3),cv(z.b,3)); z=vec3(cv(z.r,0),cv(z.g,1),cv(z.b,2)); float y=dot(z,LW); z*=cv(y,4)/max(y,1e-4); v=z+ex; }
+     vec3 cc=contrast>0.?mix(z,mix(.5*pow(2.*z,vec3(k)),1.-.5*pow(2.-2.*z,vec3(k)),step(.5,z)),.62):.45+(z-.45)*k; cc+=v-z; float yy=dot(cc,LW); v=mix(v*yy/max(y,1e-4),cc,.7); } }
+   if(curveOn){ vec3 z=clamp(v,0.,1.),ex=v-z; vec3 z0=z; z=vec3(cv(z.r,3),cv(z.g,3),cv(z.b,3)); if(cSat<1.) z=mix(clamp(setY(z0,dot(z0,LW),dot(z,LW)),0.,1.),z,cSat); z=vec3(cv(z.r,0),cv(z.g,1),cv(z.b,2)); float y=dot(z,LW); z*=cv(y,4)/max(y,1e-4); v=z+ex; }
    if(shTint!=0.) v.g-=shTint*.06*pow(sat(1.-dot(v,LW)),3.);
    c=dec(v);
    vec3 L=toLab(c); float C=length(L.yz); float hdeg=degrees(atan(L.z,L.y)); if(hdeg<0.)hdeg+=360.;
