@@ -1646,3 +1646,155 @@ body.big #stage {
     display: none;
   }
 }
+
+/* Source viewer, missing files, light copies */
+.viewer {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+.viewer .pv {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  background: #111;
+  overflow: hidden;
+  color: var(--dim);
+}
+.viewer .pv > video,
+.viewer .pv > canvas,
+.viewer .pv > img {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  object-fit: contain;
+}
+.viewer .pv > .i {
+  width: 40px;
+  height: 40px;
+}
+.sbar {
+  display: block;
+  width: 100%;
+  height: 40px;
+  flex: none;
+  touch-action: none;
+  cursor: pointer;
+}
+.srow {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  flex: none;
+}
+.srow .sp {
+  flex: 1;
+}
+.stime {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.stime .dim {
+  color: var(--dim);
+}
+#src .shd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 4px 4px 12px;
+  flex: none;
+}
+#src .shd b {
+  flex: 1;
+  min-width: 0;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#src {
+  min-width: 0;
+  overflow: hidden;
+}
+#src.on {
+  box-shadow: inset 0 0 0 1px var(--dim);
+}
+#src .foot {
+  border-top: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.srcsheet .viewer .pv {
+  height: 38vh;
+  flex: none;
+  border-radius: var(--r);
+}
+.srcsheet .sbar {
+  height: 60px;
+  margin: 10px 0 4px;
+}
+.srcsheet .srow {
+  padding: 4px 0;
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.srcsheet .stime {
+  flex: 1 0 100%;
+  justify-content: space-between;
+}
+.srcsheet .srow button {
+  min-width: 46px;
+  min-height: 46px;
+}
+.card .part {
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  background: #000000a8;
+  padding: 5px;
+  min-width: 42px;
+  min-height: 42px;
+}
+.pxq {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  margin: 8px 0;
+  color: var(--dim);
+}
+.pxq[hidden] {
+  display: none;
+}
+.pxq > span,
+.pxq > label {
+  flex: 1;
+}
+.pxq > i {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--accent);
+}
+.rl .li small {
+  display: block;
+}
+.offbar {
+  width: 100%;
+  margin: 8px 0;
+}
+/* beside the source viewer the picture's own controls keep to what fits */
+#app.src #transport [aria-label='Export frame'],
+#app.src #transport [aria-label='Loop'],
+#app.src #transport .dur,
+#app.src #transport .only-d:has(> select) {
+  display: none;
+}

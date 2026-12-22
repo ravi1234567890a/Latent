@@ -989,15 +989,15 @@ export const A = (window.latentVideo = {
         const m = {
           id: uid(),
           name: f.name,
-          kind: f.type.startsWith('image/') || /\.(jpe?g|png|webp|gif|avif|bmp)$/.test(n) ? 'image' : 'video',
+          kind: MD.kindOf(f),
           size: f.size,
           src: { type: 'file' },
         };
-        const off = this.p.media.find(o => MD.missing.has(o.id) && o.name === f.name);
         await MD.probe(f, m);
+        const off = this.matchOffline(f, m);
         if (off) {
-          MD.setFile(off.id, f);
-          await MD.store.put('files', { id: off.id, blob: f }).catch(() => {});
+          const { id, name, src, ...n } = m;
+          await this.setMediaFile(off, f, n);
           toast(off.name + ' is back online');
           this.refresh(true);
           continue;
@@ -1023,11 +1023,20 @@ export const A = (window.latentVideo = {
           this.panels.thumbs();
         });
         if (m.hasAudio) MD.makePeaks(m, () => this.tl.draw());
+        MD.checkRate(m).then(v => v && (this.save(), this.panels.update()));
       } catch (e) {
         toast(`${f.name}: ${e.message}`, null, 6000);
       }
     }
+    const heavy = added.filter(m => this.proxies.heavy(m));
+    if (heavy.length)
+      toast(
+        `${heavy.length > 1 ? heavy.length + ' clips are' : 'This clip is'} heavy to play. Light copies keep editing smooth, and exports still use the originals.`,
+        ['Make them', () => this.proxies.add(heavy)],
+        9000,
+      );
     if (added.length) {
+      navigator.storage?.persist?.().catch(() => {});
       this.edit('Import', () => {});
       this.commit('Import ' + (added.length > 1 ? added.length + ' files' : added[0].name), this.view());
       if (at) {
@@ -1158,8 +1167,8 @@ export const A = (window.latentVideo = {
     this.save();
     if (off.length)
       toast(
-        `${off.length} file${off.length > 1 ? 's are' : ' is'} offline. Import ${off.length > 1 ? 'them' : 'it'} again to relink by name.`,
-        ['Import', () => this.pick()],
+        `${off.length} file${off.length > 1 ? 's are' : ' is'} missing.`,
+        ['Find', () => this.relink()],
         9000,
       );
   },
@@ -1288,7 +1297,7 @@ export const A = (window.latentVideo = {
       M.FPS.reduce((a, b) => (Math.abs(b - (m.fps || 30)) < Math.abs(a - (m.fps || 30)) ? b : a)),
     );
     q.id = 'source';
-    const cs = M.makeClips(this.p, q, m, 0);
+    const cs = M.makeClips(this.p, q, m, 0, { in: 0, out: m.duration });
     M.place(q, cs, q.tracks[0].id, q.tracks[3].id, 'overwrite');
     this.back = { f: this.S.f, in: this.S.in, out: this.S.out, sel: this.S.sel, tv: this.S.tv, ta: this.S.ta };
     this.S.source = { m, q, in: null, out: null };
@@ -2290,7 +2299,7 @@ const K = {
   'shift+?': () => A.keys(),
   f: () => {
     const c = A.vclip;
-    if (c?.type === 'av') A.openSource(A.media(c.m));
+    if (c?.type === 'av') A.openSource(A.media(c.m), M.srcTime(c, clamp(A.S.f - c.s, 0, c.d - 1), A.q.fps));
   },
 };
 for (let i = 1; i < 10; i++) K[i] = () => A.angle(i - 1);
