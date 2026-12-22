@@ -1,5 +1,6 @@
 // WebGL2 compositor. Preview, scopes, thumbnails and export all go through render(), so they always match.
 import { val, srcTime, end, videoTracks, clipsOn, prevClip, nextClip, seqEnd, clamp } from './model.js';
+import { LOGS, LOGN, logTable } from './color.js';
 
 const VS = `#version 300 es
 in vec2 p; out vec2 uv; void main(){ uv=p; gl_Position=vec4(p*2.-1.,0.,1.); }`;
@@ -22,26 +23,29 @@ void main(){ vec2 q=(vec2(uv.x,1.-uv.y)-.5)*seq-pos; float c=cos(-rot),s=sin(-ro
  if(flipY)w.y=1.-w.y; vec4 x=texture(t,clamp(w,0.,1.)); o=x*a; }`;
 const COLOR =
   HEAD +
-  `uniform sampler2D t,curve; uniform sampler3D lut; uniform bool hasLut,hasCurve,hasHsl; uniform vec2 px; uniform float seed;
+  `uniform sampler2D t,curve,logT; uniform sampler3D lut; uniform bool hasLut,hasCurve,hasHsl,hasLog; uniform vec3 logM[3],lutLo,lutHi; uniform vec2 px; uniform float seed;
 uniform float temp,tint,ex,con,hi,sh,wh,bl,sat,vib,fade,sharp,clar,lutAmt,lutN,vig,vigMid,vigF,grain; uniform vec3 lift,gam,gain; uniform vec3 hsl[8];
-vec3 un(vec4 c){return c.a>0.?c.rgb/c.a:vec3(0.);}
+float lg(float v){return texture(logT,vec2(v*(1.-1./LOGN)+.5/LOGN,.5)).r;}
+// Camera log goes to scene light, takes the exposure there, then the Rec.709 colors, and rolls bright light off toward white.
+vec3 un(vec4 s){ vec3 c=s.a>0.?s.rgb/s.a:vec3(0.); if(!hasLog)return c; c=clamp(c,0.,1.); c=vec3(lg(c.r),lg(c.g),lg(c.b))*exp2(ex); c=vec3(dot(logM[0],c),dot(logM[1],c),dot(logM[2],c));
+ float y=max(luma(c),0.), m=min(c.r,min(c.g,c.b)); if(m<0.) c=y+(c-y)*(y/max(y-m,1e-6)); c=mix(c,.25+.75*(1.-exp(-(c-.25)/.75)),step(.25,c)); return pow(max(c,0.),vec3(1./2.2)); }
 void main(){ vec4 s=texture(t,uv); if(s.a<=0.){o=s;return;} vec3 c=un(s);
  if(sharp!=0.||clar!=0.){ vec3 b=vec3(0.),B=vec3(0.); for(int i=0;i<8;i++){float a=float(i)*.7854; vec2 d=vec2(cos(a),sin(a)); b+=un(texture(t,uv+d*px*1.3)); B+=un(texture(t,uv+d*px*14.))+un(texture(t,uv+d*px*7.));} c+=(c-b/8.)*sharp*1.6; float m=1.-abs(luma(c)*2.-1.); c+=(luma(c)-luma(B/16.))*clar*m*1.2; }
  c*=vec3(1.+temp*.28+tint*.1,1.-tint*.16,1.-temp*.28+tint*.1);
- if(ex!=0.) c=pow(pow(max(c,0.),vec3(2.2))*exp2(ex),vec3(1./2.2));
+ if(ex!=0.&&!hasLog) c=pow(pow(max(c,0.),vec3(2.2))*exp2(ex),vec3(1./2.2));
  float L=luma(c); float mh=smoothstep(.35,.95,L), ms=1.-smoothstep(.05,.6,L);
  c+=c*mh*hi*(hi<0.?.45:.35); c+=ms*sh*(.28*(c+.12)); c+=smoothstep(.55,1.,L)*wh*.25; c+=(1.-smoothstep(0.,.4,L))*bl*.2;
  c=con>=0.?mix(c,smoothstep(vec3(0.),vec3(1.),c),con*.9):mix(c,vec3(.45)+(c-.45)*.35,-con);
  c=max(c+lift*(1.-c),0.); c=pow(c,1./max(vec3(.1),1.+gam)); c*=1.+gain;
- if(hasCurve){ c=clamp(c,0.,1.); c=vec3(texture(curve,vec2(c.r*.99609+.00195,.5)).r,texture(curve,vec2(c.g*.99609+.00195,.5)).g,texture(curve,vec2(c.b*.99609+.00195,.5)).b); }
+ if(hasCurve){ c=clamp(c,0.,1.); c=vec3(texture(curve,vec2(c.r*.99902+.00049,.5)).r,texture(curve,vec2(c.g*.99902+.00049,.5)).g,texture(curve,vec2(c.b*.99902+.00049,.5)).b); }
  L=luma(c); float mx=max(c.r,max(c.g,c.b)), mn=min(c.r,min(c.g,c.b)); float S=mx>0.?(mx-mn)/mx:0.; c=mix(vec3(L),c,sat*(1.+vib*(1.-S)*(vib>0.?1.:.8)));
  if(hasHsl){ vec3 h=rgb2hsv(clamp(c,0.,1.)); float w=0.; vec3 a=vec3(0.); float H=h.x*360.; float ce[8]=float[8](0.,30.,60.,120.,180.,220.,275.,320.); float wd[8]=float[8](28.,28.,38.,52.,42.,42.,42.,36.);
   for(int i=0;i<8;i++){ float d=abs(H-ce[i]); d=min(d,360.-d); float k=max(0.,1.-d/wd[i]); w+=k; a+=hsl[i]*k; } if(w>0.)a/=max(w,1.); float g=smoothstep(.04,.2,h.y); h.x=fract(h.x+a.x*g/12.); h.y=clamp(h.y*(1.+a.y*g),0.,1.); c=hsv2rgb(h); c*=1.+a.z*g*.6; }
- if(hasLut){ vec3 q=clamp(c,0.,1.)*(lutN-1.)/lutN+.5/lutN; c=mix(c,texture(lut,q).rgb,lutAmt); }
+ if(hasLut){ vec3 q=clamp((c-lutLo)/(lutHi-lutLo),0.,1.)*(lutN-1.)/lutN+.5/lutN; c=mix(c,texture(lut,q).rgb,lutAmt); }
  c=mix(c,c*(1.-.18*fade)+.14*fade,step(.001,fade));
  if(vig!=0.){ vec2 d=(uv-.5)*vec2(px.y/px.x,1.); d.x*=mix(px.x/px.y,1.,.35); float r=length(d)*1.35; float v=smoothstep(vigMid*.9,vigMid*.9+.15+vigF*.9,r); c=vig<0.?c*(1.+vig*v):mix(c,vec3(1.),vig*v); }
  if(grain>0.){ float n=noise(uv/px*.7+seed*37.)+noise(uv/px*1.3-seed*91.)-1.; c+=n*grain*.22*(1.-.6*luma(clamp(c,0.,1.))); }
- c=clamp(c,0.,1.); o=vec4(c*s.a,s.a); }`;
+ c=clamp(c,0.,1.); o=vec4(c*s.a,s.a); }`.replaceAll('LOGN', LOGN + '.');
 const BLUR =
   HEAD +
   `uniform sampler2D t; uniform vec2 dir; uniform float r; void main(){ vec4 s=vec4(0.); float w=0.; float n=min(r,24.); float st=max(1.,r/24.); for(float i=-n;i<=n;i++){ float k=exp(-4.5*(i*i)/(n*n+.01)); s+=texture(t,uv+dir*i*st)*k; w+=k; } o=s/w; }`;
@@ -62,13 +66,36 @@ vec3 B(vec3 b,vec3 s){ if(mode==1)return b*s; if(mode==2)return 1.-(1.-b)*(1.-s)
  if(mode==25)return LUM(SAT(s,mx(b)-mn(b)),luma(b)); if(mode==26)return LUM(SAT(b,mx(s)-mn(s)),luma(b)); return s; }
 void main(){ vec4 s=texture(t,uv), b=texture(d,uv); float k=op*(hasMask?texture(m,uv).r:1.); s*=k; if(mode==0){ o=s+b*(1.-s.a); return; } if(mode==15){ o=hash(gl_FragCoord.xy*.0173)<s.a?vec4(s.rgb/s.a,1.):b; return; }
  vec3 cs=s.a>0.?s.rgb/s.a:vec3(0.), cb=b.a>0.?b.rgb/b.a:vec3(0.); vec3 c=mix(cs,B(cb,cs),b.a); o=vec4(c*s.a+b.rgb*(1.-s.a), s.a+b.a*(1.-s.a)); }`;
+// Optical flow, worked out for the moment being drawn: where must each point have been in frame A and be in frame B?
+const PACK =
+  HEAD +
+  `uniform sampler2D t,d; uniform vec2 px; void main(){ float a=0.,b=0.; for(int j=0;j<4;j++)for(int i=0;i<4;i++){ vec2 u=uv+(vec2(i,j)-1.5)*.25*px; a+=luma(texture(t,u).rgb); b+=luma(texture(d,u).rgb); } o=vec4(a/16.,b/16.,0.,1.); }`;
+const HALVE = HEAD + `uniform sampler2D t; void main(){ o=texture(t,uv); }`;
+const FLOW =
+  HEAD +
+  `uniform sampler2D t,flow; uniform bool first; uniform vec2 px,fpx; uniform float u,fine;
+float E(vec2 v){ float e=0.; vec2 a=uv-v*u,b=uv+v*(1.-u); for(int j=-2;j<=2;j++)for(int i=-2;i<=2;i++){ vec2 q=vec2(i,j)*px; e+=abs(texture(t,a+q).r-texture(t,b+q).g); } return e/25.+length(v)*.02; }
+void main(){ vec2 v=vec2(0.); float e=E(v);
+ if(first){ for(int j=-4;j<=4;j++)for(int i=-4;i<=4;i++){ vec2 c=vec2(i,j)*px; float k=E(c); if(k<e){e=k;v=c;} } }
+ else for(int i=0;i<5;i++){ vec2 q=i==0?vec2(0.):i==1?vec2(fpx.x,0.):i==2?vec2(-fpx.x,0.):i==3?vec2(0.,fpx.y):vec2(0.,-fpx.y); vec2 c=texture(flow,uv+q).rg; float k=E(c); if(k<e){e=k;v=c;} }
+ float s=1.; for(int n=0;n<4;n++){ if(s<fine)break; vec2 z=v; for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){ if(i==0&&j==0)continue; vec2 c=z+vec2(i,j)*px*s; float k=E(c); if(k<e){e=k;v=c;} } s*=.5; }
+ o=vec4(v,0.,1.); }`;
+const SMOOTHF =
+  HEAD +
+  `uniform sampler2D t; uniform vec2 px; void main(){ vec2 m=texture(t,uv).rg,s=m; float w=1.; for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){ vec2 v=texture(t,uv+vec2(i,j)*px).rg; float k=exp(-length((v-m)/px)*.7); s+=v*k; w+=k; } o=vec4(s/w,0.,1.); }`;
+const WARP =
+  HEAD +
+  `uniform sampler2D t,d,flow; uniform float u; uniform bool hasFlow; void main(){ vec4 A=texture(t,uv),B=texture(d,uv); if(!hasFlow){ o=mix(A,B,u); return; }
+ vec2 v=texture(flow,uv).rg,p=uv-v*u,q=uv+v*(1.-u); vec4 a=texture(t,p),b=texture(d,q); vec2 z=step(vec2(0.),p)*step(p,vec2(1.)),y=step(vec2(0.),q)*step(q,vec2(1.)); float ia=z.x*z.y,ib=y.x*y.y; vec4 m=mix(a,b,u); if(ia<.5&&ib>.5)m=b; if(ib<.5&&ia>.5)m=a;
+ // where the two disagree something was uncovered: lean on the nearer frame instead of showing both
+ float e=smoothstep(.12,.4,length(a.rgb-b.rgb)); o=mix(m,u<.5?a:b,e*.85); }`;
 const MIXM = HEAD + `uniform sampler2D t,d,m; void main(){ o=mix(texture(d,uv),texture(t,uv),texture(m,uv).r); }`;
 const MASK =
   HEAD +
-  `uniform sampler2D prev; uniform bool first; uniform vec2 seq,c,hs; uniform float rot,feather,expand; uniform int shape; uniform bool inv; uniform int n; uniform vec2 pt[32]; uniform int op;
+  `uniform sampler2D prev; uniform bool first; uniform vec2 seq,c,hs; uniform float rot,feather,expand; uniform int shape; uniform bool inv; uniform int n; uniform vec2 pt[96]; uniform int op;
 void main(){ vec2 q=(vec2(uv.x,1.-uv.y)-.5)*seq; float sd; vec2 z=q-c; float a=-rot; z=mat2(cos(a),sin(a),-sin(a),cos(a))*z;
  if(shape==0){ vec2 h=max(hs,1.); float k=length(z/h); float kk=length(z/(h*h)); sd=k*(k-1.)/max(kk,1e-6); } else if(shape==1){ vec2 d=abs(z)-hs; sd=length(max(d,0.))+min(max(d.x,d.y),0.); }
- else { z=q-c; float d=1e18, s=1.; for(int i=0,j=n-1;i<n;j=i,i++){ vec2 e=pt[j]-pt[i], w=z-pt[i]; vec2 b=w-e*clamp(dot(w,e)/max(dot(e,e),1e-6),0.,1.); d=min(d,dot(b,b)); bvec3 g=bvec3(z.y>=pt[i].y,z.y<pt[j].y,e.x*w.y>e.y*w.x); if(all(g)||all(not(g)))s=-s; } sd=s*sqrt(d); }
+ else { float d=1e18, s=1.; for(int i=0,j=n-1;i<n;j=i,i++){ vec2 e=pt[j]-pt[i], w=z-pt[i]; vec2 b=w-e*clamp(dot(w,e)/max(dot(e,e),1e-6),0.,1.); d=min(d,dot(b,b)); bvec3 g=bvec3(z.y>=pt[i].y,z.y<pt[j].y,e.x*w.y>e.y*w.x); if(all(g)||all(not(g)))s=-s; } sd=s*sqrt(d); }
  sd-=expand; float v=1.-smoothstep(-feather-.7,feather+.7,sd); if(inv)v=1.-v; float p=first?0.:texture(prev,uv).r; if(!first)v=op==1?p*(1.-v):op==2?p*v:max(p,v); o=vec4(v,v,v,1.); }`;
 
 const U = 'uniform float ';
@@ -378,6 +405,29 @@ export const BLEND_MENU = [
   0, 15, 7, 1, 11, 16, 17, 8, 2, 10, 6, 18, 3, 4, 5, 19, 20, 21, 22, 9, 23, 14, 24, 25, 26, 12, 13,
 ];
 
+// The edge of a drawn mask: its own points, or a curve through them. The shader takes up to 96 points.
+export function outline(m) {
+  const p = m.pts || [],
+    n = p.length;
+  if (!m.smooth || m.draw || n < 3) return p.slice(0, 96);
+  const k = Math.max(1, Math.min(12, Math.floor(96 / n))),
+    out = [];
+  for (let i = 0; i < n && out.length < 96; i++) {
+    const [a, b, c, d] = [-1, 0, 1, 2].map(o => p[(i + o + n) % n]);
+    for (let j = 0; j < k; j++) {
+      const t = j / k,
+        f = z =>
+          0.5 *
+          (2 * b[z] +
+            (c[z] - a[z]) * t +
+            (2 * a[z] - 5 * b[z] + 4 * c[z] - d[z]) * t * t +
+            (3 * b[z] - a[z] - 3 * c[z] + d[z]) * t * t * t);
+      out.push([f(0), f(1)]);
+    }
+  }
+  return out;
+}
+
 export class Compositor {
   constructor(canvas) {
     this.canvas = canvas;
@@ -406,6 +456,7 @@ export class Compositor {
     this.pool = [];
     this.luts = {};
     this.curves = new Map();
+    this.logs = {};
     this.trCache = {};
     this.gen = (this.gen || 0) + 1;
     const b = gl.createBuffer();
@@ -535,20 +586,36 @@ export class Compositor {
       this.pool = this.pool.filter(f => f.used || (gl.deleteTexture(f.t), gl.deleteFramebuffer(f.fb), false));
     }
   }
-  setLut(id, n, bytes) {
+  // bytes holds 8 bits a channel, or 10 bits packed in a Uint32Array
+  setLut(id, n, bytes, { lo = [0, 0, 0], hi = [1, 1, 1] } = {}) {
     const gl = this.gl,
       t = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_3D, t);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-    gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGB8, n, n, n, 0, gl.RGB, gl.UNSIGNED_BYTE, bytes);
+    if (bytes instanceof Uint32Array)
+      gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGB10_A2, n, n, n, 0, gl.RGBA, gl.UNSIGNED_INT_2_10_10_10_REV, bytes);
+    else gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGB8, n, n, n, 0, gl.RGB, gl.UNSIGNED_BYTE, bytes);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
     for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T, gl.TEXTURE_WRAP_R])
       gl.texParameteri(gl.TEXTURE_3D, k, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    this.luts[id] = { t, n };
+    if (this.luts[id]) gl.deleteTexture(this.luts[id].t);
+    this.luts[id] = { t, n, lo, hi };
+  }
+  // a table of plain numbers, four to a pixel, read smoothly
+  floatTex(w, h, d) {
+    const gl = this.gl,
+      t = gl.createTexture();
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.FLOAT, d);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    this.params();
+    return t;
   }
   curveTex(cv) {
     const key = JSON.stringify(cv);
@@ -558,21 +625,20 @@ export class Compositor {
       r = curveFn(cv.r),
       g = curveFn(cv.g),
       b = curveFn(cv.b),
-      d = new Uint8Array(1024);
-    for (let i = 0; i < 256; i++) {
-      const x = m(i / 255);
-      d[i * 4] = clamp(r(x), 0, 1) * 255;
-      d[i * 4 + 1] = clamp(g(x), 0, 1) * 255;
-      d[i * 4 + 2] = clamp(b(x), 0, 1) * 255;
-      d[i * 4 + 3] = 255;
+      d = new Float32Array(4096);
+    for (let i = 0; i < 1024; i++) {
+      const x = m(i / 1023);
+      d[i * 4] = clamp(r(x), 0, 1);
+      d[i * 4 + 1] = clamp(g(x), 0, 1);
+      d[i * 4 + 2] = clamp(b(x), 0, 1);
+      d[i * 4 + 3] = 1;
     }
     if (this.curves.size > 60) {
       const [k, o] = this.curves.entries().next().value;
       this.gl.deleteTexture(o);
       this.curves.delete(k);
     }
-    this.gl.activeTexture(this.gl.TEXTURE0);
-    t = this.tex(256, 1, d);
+    t = this.floatTex(1024, 1, d);
     this.curves.set(key, t);
     return t;
   }
@@ -640,6 +706,79 @@ export class Compositor {
     }
     return acc;
   }
+  // A picture between two source frames. The result reads like an uploaded frame.
+  between(r, k, flow) {
+    const W = this.w,
+      H = this.h,
+      at = (w, fn) => {
+        this.w = Math.max(2, Math.round(w));
+        this.h = Math.max(2, Math.round((w * r.h) / r.w));
+        const f = this.fbo(false, true);
+        fn(f);
+        return f;
+      },
+      px = () => [1 / this.w, 1 / this.h];
+    const pack = at(256, f => this.draw(this.prog('pack', PACK), f, { t: r.tex, d: r.next, px: px() })),
+      p1 = at(128, f => this.draw(this.prog('halve', HALVE), f, { t: pack.t })),
+      p0 = at(64, f => this.draw(this.prog('halve', HALVE), f, { t: p1.t }));
+    if (r.pair && r.pair.cut === undefined) {
+      // a cut inside the clip must not be blended across; checked once for each pair of frames
+      const gl = this.gl,
+        t = (this.cutPx ??= {});
+      if (t.gen !== this.gen)
+        Object.assign(t, {
+          gen: this.gen,
+          w: 32,
+          h: 18,
+          t: this.tex(32, 18),
+          fb: gl.createFramebuffer(),
+          d: new Uint8Array(32 * 18 * 4),
+        });
+      gl.bindFramebuffer(gl.FRAMEBUFFER, t.fb);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t.t, 0);
+      const [w, h] = [this.w, this.h];
+      this.draw(this.prog('halve', HALVE), t, { t: p0.t }, 32, 18);
+      gl.readPixels(0, 0, 32, 18, gl.RGBA, gl.UNSIGNED_BYTE, t.d);
+      this.w = w;
+      this.h = h;
+      let s = 0;
+      for (let i = 0; i < t.d.length; i += 4) s += Math.abs(t.d[i] - t.d[i + 1]);
+      r.pair.cut = s / (32 * 18) > 38;
+    }
+    let F = null;
+    if (!r.pair?.cut && flow && this.half)
+      for (const [w, p] of [
+        [64, p0],
+        [128, p1],
+        [256, pack],
+      ]) {
+        const o = F,
+          n = at(w, f =>
+            this.draw(this.prog('flow', FLOW), f, {
+              t: p.t,
+              flow: o?.t,
+              first: o ? 0 : 1,
+              px: px(),
+              fpx: o ? [1 / o.w, 1 / o.h] : [0, 0],
+              u: r.mix,
+              fine: w === 256 ? 0.12 : 0.5,
+            }),
+          );
+        this.rel(o);
+        F = at(w, f => this.draw(this.prog('smoothf', SMOOTHF), f, { t: n.t, px: px() }));
+        this.rel(n);
+      }
+    for (const p of [pack, p1, p0]) this.rel(p);
+    const out = r.pair?.cut
+      ? null
+      : at(Math.min(r.w, Math.max(16, r.w * k)), f =>
+          this.draw(this.prog('warp', WARP), f, { t: r.tex, d: r.next, flow: F?.t, hasFlow: F ? 1 : 0, u: r.mix }),
+        );
+    this.rel(F);
+    this.w = W;
+    this.h = H;
+    return out;
+  }
   layer(q, c, f, env, depth, withOp) {
     const lt = (f - c.s) / q.fps,
       k = this.w / q.w;
@@ -649,6 +788,7 @@ export class Compositor {
       turn = 0,
       L = this.fbo(true),
       sub = null,
+      mid = null,
       crop = null;
     if (c.type === 'color') {
       const x = hex(c.color || '#000');
@@ -695,6 +835,12 @@ export class Compositor {
         h = r.h;
         turn = r.turn || 0;
         crop = r;
+        if (r.next && r.mix > 0.03 && r.mix < 0.97) {
+          const d = turn & 1 ? [h, w] : [w, h],
+            fill = c.p?.fit === 2 ? 1 : Math[c.p?.fit === 1 ? 'max' : 'min'](q.w / d[0], q.h / d[1]);
+          mid = this.between(r, fill * k * Math.max(1, val(c, 'scale', lt) / 100), c.p.ip === 2);
+          if (mid) tex = mid.t;
+        }
       }
     }
     if (!tex) return L;
@@ -771,6 +917,7 @@ export class Compositor {
       gl.disable(gl.BLEND);
     } else this.draw(this.prog('src', SRC), L, still);
     if (sub) this.rel(sub);
+    this.rel(mid);
     L = this.grade(q, c, f, L, env, { size: [dw * s0, dh * s0], scl: sc, pos: [x, y], rot: r, c });
     if (withOp) {
       const o = v('op') / 100;
@@ -834,6 +981,8 @@ export class Compositor {
     return n;
   }
   color(c, lt, s, f) {
+    const cam = LOGS[c.log?.id];
+    if (c.colorOff && cam) c = { log: c.log }; // turning color off still shows the footage converted
     const p = c.p || {},
       g = c.color2 || {},
       v = n => val(c, n, lt),
@@ -874,7 +1023,7 @@ export class Compositor {
       'gy',
       'gl',
     ];
-    if (c.colorOff || (!lut && !cv && !hs && v('sat') === 100 && nm.every(n => !v(n)))) return s;
+    if (c.colorOff || (!cam && !lut && !cv && !hs && v('sat') === 100 && nm.every(n => !v(n)))) return s;
     const o = this.fbo(),
       z = n => v(n) / 100,
       lift = wheel('l').map(x => x * 0.35),
@@ -885,6 +1034,11 @@ export class Compositor {
       curve: cv ? this.curveTex(c.curves) : null,
       lut: lut ? lut.t : this.anyLut(),
       hasLut: lut ? 1 : 0,
+      lutLo: lut?.lo,
+      lutHi: lut?.hi || [1, 1, 1],
+      hasLog: cam ? 1 : 0,
+      logT: cam && (this.logs[c.log.id + !!c.log.legal] ??= this.floatTex(LOGN, 1, logTable(c.log.id, c.log.legal))),
+      logM: cam?.m || new Array(9).fill(0),
       hasCurve: cv ? 1 : 0,
       hasHsl: hs ? 1 : 0,
       px: [1 / this.w, 1 / this.h],
@@ -976,11 +1130,11 @@ export class Compositor {
     for (const m of ms) {
       const v = (n, d) => val(m, n, lt, d),
         n = this.fbo(),
-        pts = m.pts || [];
-      const f = new Array(64).fill(0),
+        pts = outline(m);
+      const f = new Array(192).fill(0),
         sx = v('w', 400) / (m.w0 || v('w', 400) || 1),
         sy = v('h', 300) / (m.h0 || v('h', 300) || 1);
-      pts.slice(0, 32).forEach((p, i) => {
+      pts.forEach((p, i) => {
         f[i * 2] = p[0] * sx;
         f[i * 2 + 1] = p[1] * sy;
       });
@@ -995,7 +1149,7 @@ export class Compositor {
         expand: v('expand', 0),
         shape: m.shape === 'rect' ? 1 : m.shape === 'path' ? 2 : 0,
         inv: m.inv ? 1 : 0,
-        n: Math.min(32, pts.length),
+        n: pts.length,
         pt: f,
         op: m.op === 'sub' ? 1 : m.op === 'and' ? 2 : 0,
       });

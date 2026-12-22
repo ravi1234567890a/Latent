@@ -190,8 +190,8 @@ export const FS = {
     vec2 w=vec2(1.-.5*gRough,.9*gRough); vec4 n=(n1*w.x+n2.gbar*w.y)/length(w)*(1.+2.*gRough*big);
     float y=sat(dot(v,LW)); v+=mix(vec3(n.r),n.gba,gColor)*gr*.5*(.35+2.6*y*(1.-y))*(1.-smoothstep(.85,1.,y)*.6); }
    else if(gr>0.){ vec2 gp=u*crop.zw*odims/gScale; float sz=mix(.7,3.4,gSize); vec2 g1=gp/(256.*sz); float n=texture(grainT,g1).r*(1.-gRough*.5)+texture(grainT,g1*.43+.31).g*gRough*.9+texture(grainT,g1*2.3+.7).b*.25; float y=sat(dot(v,LW)); n=(n-(.5*(1.-gRough*.5)+.45*gRough+.125)); v+=n*gr*.62*(.35+1.3*y*(1.-y)*2.)*(1.-smoothstep(.85,1.,y)*.6); }
-   if(hdrW>1.){ float m=max(max(v.r,v.g),v.b), M=enc1(hdrW); if(m>M) v*=M/m; if(show==8) v=hdrMapColor(v); else if(show==3||show==6) v/=M; else if(out_==0||out_==1||out_==4) v=toSdr(v,peak,sdr); }
-   if(wide&&out_!=1&&out_!=5){ // Edited in Display P3. Colors outside sRGB move halfway toward gray before they are cut off, which keeps detail in them without looking faded.
+   if(hdrW>1.){ float m=max(max(v.r,v.g),v.b), M=enc1(hdrW); if(m>M) v*=M/m; if(show==8) v=hdrMapColor(v); else if(show==3||show==6) v/=M; else if(out_==0||out_==1||out_==4||out_==6) v=toSdr(v,peak,sdr); }
+   if(wide&&out_!=1&&out_!=5&&out_!=6){ // Edited in Display P3. Colors outside sRGB move halfway toward gray before they are cut off, which keeps detail in them without looking faded.
      vec3 l=dec(v); l=vec3(dot(l,vec3(1.2249402,-.2249402,0.)),dot(l,vec3(-.0420570,1.0420571,0.)),dot(l,vec3(-.0196376,-.0786361,1.0982735))); float y=dot(l,LW), mn=min(min(l.r,l.g),l.b); if(mn<0.) l=y>0.?max(mix(vec3(y),l,.5+.5*y/(y-mn)),0.):vec3(0.);
      float mx=max(max(l.r,l.g),l.b), top=max(1.,max(max(c.r,c.g),c.b)); if(hdrW<=1.&&mx>top&&y<top) l=mix(vec3(y),l,.5+.5*(top-y)/(mx-y)); v=enc(l); }
    if(show==1){ float mk=texture(maskT,s).r; v=mix(v,ovc,mk*.55); } else if(show==2){ float mk=texture(maskT,s).r; v=vec3(mk); } else if(show==5){ float mk=texture(maskT,s).r; v=mix(vec3(dot(v,LW)),v,mk); }
@@ -201,7 +201,8 @@ export const FS = {
    if(out_==1&&!wide){ // Display P3
      vec3 l=dec(v); l=vec3(dot(l,vec3(.8224621,.1775380,0.)),dot(l,vec3(.0331941,.9668058,0.)),dot(l,vec3(.0170827,.0723974,.9105199))); v=enc(l); }
    if(out_==3) { o=vec4(max(v,0.),1.); return; } // display encoded, may pass 1
-   if(out_==2||out_==4||out_==5) { o=vec4(dec(max(v,0.)),1.); return; }
+   if(out_==6&&wide){ v=dec(max(v,0.)); o=vec4(dot(v,vec3(1.2249402,-.2249402,0.)),dot(v,vec3(-.0420570,1.0420571,0.)),dot(v,vec3(-.0196376,-.0786361,1.0982735)),1.); return; } // linear sRGB with negative numbers for colors outside it
+   if(out_==2||out_==4||out_==5||out_==6) { o=vec4(dec(max(v,0.)),1.); return; }
    float dn=fract(sin(dot(gl_FragCoord.xy+seed,vec2(12.9898,78.233)))*43758.5453)-.5; v+=dn/255.*.9; o=vec4(clamp(v,0.,1.)*cov,cov); }`,
 
   // Mask building. acc = running coverage, op: 0 add, 1 subtract, 2 intersect.

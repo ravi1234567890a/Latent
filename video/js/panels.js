@@ -23,9 +23,9 @@ import { isMove, moveTime } from './moves.js';
 import { FX, BLENDS, BLEND_MENU, curveFn } from './gl.js';
 import * as MD from './media.js';
 import { TITLE, TITLES, ANIMS_IN, ANIMS_OUT, KEEPS, UNITS, CAPS, CAPSTYLES, fontSet } from './text.js';
-import { FORMATS, PRESETS, supported, exportSeq } from './export.js';
 import * as AI from './ai.js';
 import { setParam, finishPath, COLOR } from './app.js';
+import { LOGS, parseCube, saveCube, loadCube, lookAt } from './color.js';
 import { dsp } from './audio.js';
 import { buildPhone } from './phone.js';
 import { MODS } from './mods.js';
@@ -1479,6 +1479,24 @@ export function buildPanels(A) {
           true,
         ),
       );
+      if (c.type === 'av' && A.media(c.m)?.kind === 'video')
+        b.querySelector('[data-k="c-speed"]').append(
+          field(
+            'Slow motion',
+            select(
+              [
+                [0, 'Repeat frames'],
+                [1, 'Blend frames'],
+                [2, 'Optical flow'],
+              ],
+              c.p?.ip | 0,
+              v =>
+                A.edit('Slow motion', () => {
+                  for (const x of kindSel(false)) if (x.type === 'av') (x.p ??= {}).ip = +v;
+                }),
+            ),
+          ),
+        );
       const sl = b.querySelector('[data-k="c-speed"] input[type=range]'),
         nm = b.querySelector('[data-k="c-speed"] input[type=number]');
       sl.oninput = () => {
@@ -1839,32 +1857,62 @@ export function buildPanels(A) {
           m.inv = v;
         }),
       ),
-      c.type === 'av' &&
-        h(
-          'button',
-          {
-            class: 'b',
-            onclick: async () => {
-              const p = progress('Tracking');
-              const work = structuredClone(m);
-              try {
-                const n = await AI.trackMask(A.q, A.media(c.m), c, work, A.local(c), f =>
-                  p.set('Following the picture', f),
-                );
-                const lm = live();
-                A.edit('Track mask', () => {
-                  lm.k = work.k;
-                });
-                toast(`Tracked, ${n} keyframes`);
-              } catch (e) {
-                toast(e.message);
-              }
-              p.close();
-            },
-          },
-          icon('crosshair'),
-          'Track forward',
+      m.shape === 'path' &&
+        !m.draw &&
+        check('Smooth curves', m.smooth, v =>
+          A.edit('Smooth mask', () => {
+            m.smooth = v;
+          }),
         ),
+      c.type === 'av' &&
+        A.media(c.m)?.kind === 'video' &&
+        !m.draw && [
+          h(
+            'div',
+            { class: 'bar' },
+            [
+              ['Track back', true],
+              ['Track forward', false],
+            ].map(([l, back]) =>
+              h(
+                'button',
+                {
+                  class: 'b',
+                  onclick: async () => {
+                    const p = progress('Tracking'),
+                      work = structuredClone(m);
+                    try {
+                      const r = await AI.trackMask(
+                        A.q,
+                        A.media(c.m),
+                        c,
+                        work,
+                        A.local(c),
+                        f => p.set('Following the picture', f),
+                        { back, rigid: V.rigid !== false },
+                      );
+                      const lm = live();
+                      A.edit('Track mask', () => {
+                        lm.k = work.k;
+                      });
+                      toast(
+                        r.all
+                          ? `Tracked, ${r.n} keyframes`
+                          : `Followed it until ${r.to.toFixed(1)} s into the clip, then lost it. Fix the mask there and track again.`,
+                      );
+                    } catch (e) {
+                      toast(e.message);
+                    }
+                    p.close();
+                  },
+                },
+                icon('crosshair'),
+                l,
+              ),
+            ),
+          ),
+          check('Follow size and rotation too', V.rigid !== false, v => (V.rigid = v)),
+        ],
     );
   };
   const titleSec = c => {
@@ -2110,7 +2158,7 @@ export function buildPanels(A) {
                 if (x.p) delete x.p[n];
                 if (x.k) delete x.k[n];
               }
-              for (const k of ['curves', 'hsl', 'lut', 'colorOff']) delete x[k];
+              for (const k of ['curves', 'hsl', 'lut', 'colorOff', 'log']) delete x[k];
             }),
           { class: 'b' },
         ),
@@ -2122,6 +2170,7 @@ export function buildPanels(A) {
         'basic',
         'Light and color',
         [
+          logField(c),
           p('temp', 'Temperature'),
           p('tint', 'Tint'),
           p('exp', 'Exposure', -4, 4, 0.01),
@@ -2167,6 +2216,40 @@ export function buildPanels(A) {
     );
     b.append(h('button', { class: 'b', onclick: () => P.savePreset(c) }, 'Save as preset'));
   };
+  const logField = c => [
+    field(
+      'Camera log',
+      select([['', 'Off (normal video)'], ...Object.entries(LOGS).map(([k, l]) => [k, l.name])], c.log?.id || '', v =>
+        setAll(v ? 'Convert camera log' : 'Remove log conversion', x => {
+          if (v) x.log = { ...x.log, id: v };
+          else delete x.log;
+        }),
+      ),
+    ),
+    c.log &&
+      check('Legal levels (try this if shadows look crushed)', c.log.legal, v =>
+        setAll('Log levels', x => {
+          if (x.log) x.log.legal = v;
+        }),
+      ),
+    c.log &&
+      h(
+        'button',
+        {
+          class: 'b',
+          style: { marginBottom: '8px' },
+          onclick: () => {
+            const m = A.media(c.m),
+              all = A.q.clips.filter(x => x.type === 'av' && M.track(A.q, x.tr).kind === 'video' && x.m === c.m);
+            A.edit('Convert log on every clip of this file', () => {
+              for (const x of all) x.log = { ...c.log };
+            });
+            toast(`${m?.name || 'This file'}: ${all.length} clip${all.length === 1 ? '' : 's'} converted`);
+          },
+        },
+        'Use on every clip of this file',
+      ),
+  ];
   const clipPixels = c => {
     const o = A.C.last;
     void o;
@@ -2219,8 +2302,8 @@ export function buildPanels(A) {
     return lutData[i];
   };
   const useLut = l => {
-    if (!A.C.luts[l.id]) A.C.setLut(l.id, l.n, l.d);
-    A.cubes[l.id] = { n: l.n, d: l.d };
+    if (!A.C.luts[l.id] || A.cubes[l.id]?.d !== l.d) A.C.setLut(l.id, l.n, l.d, l);
+    A.cubes[l.id] = { n: l.n, d: l.d, lo: l.lo, hi: l.hi };
   };
   P.luts = async p => {
     const ids = new Set(
@@ -2232,7 +2315,7 @@ export function buildPanels(A) {
     for (const id of ids) {
       if (id.startsWith('my/')) {
         const u = p.cubes?.[id];
-        if (u) useLut({ id, n: u.n, d: Uint8Array.from(atob(u.d), x => x.charCodeAt(0)) });
+        if (u) useLut({ id, ...loadCube(u) });
         continue;
       }
       try {
@@ -2242,33 +2325,20 @@ export function buildPanels(A) {
     }
   };
   P.addCube = (name, txt) => {
-    let n = 0;
-    const v = [];
-    for (const s of txt.split('\n')) {
-      const l = s.trim();
-      if (l.startsWith('LUT_3D_SIZE')) n = +l.split(/\s+/)[1];
-      else if (/^[-\d.]/.test(l)) v.push(...l.split(/\s+/).slice(0, 3).map(Number));
+    let l;
+    try {
+      l = parseCube(txt);
+    } catch (e) {
+      return toast(e.message);
     }
-    if (!n || v.length < n ** 3 * 3) return toast('That is not a 3D .cube look.');
-    const N = Math.min(n, 33),
-      d = new Uint8Array(N ** 3 * 3);
-    for (let b = 0; b < N; b++)
-      for (let g = 0; g < N; g++)
-        for (let r = 0; r < N; r++) {
-          const f = x => Math.round((x * (n - 1)) / (N - 1));
-          for (let k = 0; k < 3; k++)
-            d[((b * N + g) * N + r) * 3 + k] = clamp(v[((f(b) * n + f(g)) * n + f(r)) * 3 + k], 0, 1) * 255;
-        }
-    const id = 'my/' + name;
-    useLut({ id, n: N, d });
-    let s = '';
-    for (let i = 0; i < d.length; i += 8192) s += String.fromCharCode(...d.subarray(i, i + 8192));
+    let id = 'my/' + name;
+    for (let i = 2; A.p.cubes?.[id]; i++) id = `my/${name} ${i}`;
+    useLut({ id, ...l });
     A.edit('Import look', () => {
-      (A.p.cubes ??= {})[id] = { n: N, d: btoa(s) };
-      const c = A.vclip;
-      if (c) c.lut = id;
+      (A.p.cubes ??= {})[id] = saveCube(l);
+      for (const c of kindSel(false)) c.lut = id;
     });
-    toast('Look added: ' + name);
+    toast('Look added: ' + id.slice(3));
   };
   const looks = c => {
     const chips = h('div', { class: 'chips' }),
@@ -2314,23 +2384,11 @@ export function buildPanels(A) {
         ...l.map(k => {
           const cv = h('canvas', { width: W, height: H });
           const go = () => {
-            const im = new ImageData(W, H),
-              N = k.n,
-              D = k.d;
-            for (let p = 0; p < W * H; p++) {
-              const r = Math.round((src[p * 4] / 255) * (N - 1)),
-                gg = Math.round((src[p * 4 + 1] / 255) * (N - 1)),
-                b = Math.round((src[p * 4 + 2] / 255) * (N - 1)),
-                o = ((b * N + gg) * N + r) * 3;
-              const f = (ch, v, n0) => {
-                const q = (v / 255) * (N - 1) - n0;
-                void q;
-                return D[o + ch];
-              };
-              im.data[p * 4] = f(0, src[p * 4], r);
-              im.data[p * 4 + 1] = f(1, src[p * 4 + 1], gg);
-              im.data[p * 4 + 2] = f(2, src[p * 4 + 2], b);
-              im.data[p * 4 + 3] = 255;
+            const im = new ImageData(W, H);
+            for (let p = 0; p < W * H * 4; p += 4) {
+              const o = lookAt(k, [src[p] / 255, src[p + 1] / 255, src[p + 2] / 255]);
+              for (let j = 0; j < 3; j++) im.data[p + j] = o[j] * 255;
+              im.data[p + 3] = 255;
             }
             cv.getContext('2d').putImageData(im, 0, 0);
           };
@@ -3272,226 +3330,6 @@ export function buildPanels(A) {
           'Create',
         ),
       ],
-    );
-  };
-  P.exportDialog = async () => {
-    const q = A.q,
-      E = M.seqEnd(q),
-      o = { format: V.xf || 'mp4', pre: 0, mbps: 0, kbps: 256, from: S.in ?? 0, to: S.out ?? E, w: q.w, h: q.h };
-    const sup = await supported(Math.min(q.w, 1920), Math.min(q.h, 1920), q.fps);
-    if (!sup[o.format]) o.format = sup.webm ? 'webm' : 'gif';
-    const issues = M.preflight(A.p, q, { missing: MD.missing, fonts: fontSet, from: o.from, to: o.to }),
-      bad = issues.some(i => i.lvl === 'error');
-    const info = h('p', { class: 'note' }),
-      hd = h('span');
-    let burn = q.caps.on !== false;
-    const auto = () =>
-      Math.max(
-        1.5,
-        +((o.w * o.h * q.fps * (o.format === 'hevc' || o.format === 'av1' ? 0.09 : 0.16)) / 1e6).toFixed(1),
-      );
-    const calc = () => {
-      const p = PRESETS[o.pre][1],
-        as = q.w / q.h;
-      if (p.w) {
-        o.w = p.w;
-        o.h = p.hh;
-      } else if (p.h) {
-        const short = Math.min(q.w, q.h),
-          k = p.h / short;
-        o.w = Math.round((q.w * k) / 2) * 2;
-        o.h = Math.round((q.h * k) / 2) * 2;
-      } else {
-        o.w = q.w;
-        o.h = q.h;
-      }
-      o.mbps = p.mbps || auto();
-      const F = FORMATS[o.format],
-        s = (o.to - o.from) / q.fps,
-        diff = p.w && Math.abs(p.w / p.hh - as) > 0.02;
-      info.textContent =
-        [
-          F.v ? `${o.w} × ${o.h}, ${q.fps} fps` : '',
-          `${clock(s)} long`,
-          F.v ? `about ${bytes((s * (o.mbps * 1e6 + o.kbps * 1e3)) / 8)}` : '',
-        ]
-          .filter(Boolean)
-          .join(', ') +
-        '.' +
-        (diff
-          ? ' This shape differs from the sequence, so the picture will be stretched. Use “Make a vertical version” instead.'
-          : '');
-      go.disabled = bad || !!diff;
-      mb.value = o.mbps;
-    };
-    const mb = h('input', {
-      type: 'number',
-      min: 0.5,
-      max: 200,
-      step: 0.5,
-      'aria-label': 'Megabits per second',
-      style: { width: '80px' },
-      onchange: () => {
-        o.mbps = clamp(+mb.value || 8, 0.5, 200);
-      },
-    });
-    const go = h(
-      'button',
-      {
-        class: 'go',
-        onclick: async () => {
-          V.xf = o.format;
-          d.close();
-          const ac = new AbortController(),
-            p = progress('Exporting ' + A.p.name, () => ac.abort());
-          const proj = structuredClone(A.p),
-            seq = proj.seqs.find(s => s.id === q.id);
-          let wl;
-          try {
-            wl = await navigator.wakeLock?.request('screen');
-          } catch {}
-          const t0 = performance.now();
-          try {
-            const blob = await exportSeq(proj, seq, o, {
-              signal: ac.signal,
-              setup: A.setup,
-              burn,
-              onProgress: (f, left) =>
-                p.set(`${Math.round(f * 100)}%` + (left > 1 ? `, about ${clock(left)} left` : ''), f),
-            });
-            p.close();
-            A.lastExport = { blob, ms: performance.now() - t0 };
-            done(blob, FORMATS[o.format].ext);
-          } catch (e) {
-            p.close();
-            if (e.name !== 'AbortError') {
-              console.error(e);
-              dialog('Export stopped', h('p', null, e.message), null);
-            } else toast('Export cancelled');
-          }
-          wl?.release?.();
-        },
-      },
-      icon('download'),
-      bad ? 'Fix the problems first' : 'Export',
-    );
-    void hd;
-    const d = dialog(
-      'Export',
-      h(
-        'div',
-        null,
-        field(
-          'Format',
-          select(
-            Object.entries(FORMATS)
-              .filter(([k]) => sup[k])
-              .map(([k, f]) => [k, f.name]),
-            o.format,
-            v => {
-              o.format = v;
-              calc();
-            },
-          ),
-        ),
-        field(
-          'Size',
-          select(
-            PRESETS.map((p, i) => [i, p[0]]),
-            0,
-            v => {
-              o.pre = +v;
-              calc();
-            },
-          ),
-        ),
-        field('Quality', mb, 'Mbps'),
-        S.in != null || S.out != null
-          ? field(
-              'Range',
-              select(
-                [
-                  ['r', 'Between in and out'],
-                  ['all', 'Whole sequence'],
-                ],
-                'r',
-                v => {
-                  o.from = v === 'r' ? (S.in ?? 0) : 0;
-                  o.to = v === 'r' ? (S.out ?? E) : E;
-                  calc();
-                },
-              ),
-            )
-          : null,
-        q.caps.items.length
-          ? check('Draw captions into the picture', burn, v => {
-              burn = v;
-            })
-          : null,
-        info,
-        h('h3', null, issues.length ? 'Checks' : 'Checks: nothing to fix'),
-        issues.slice(0, 12).map(i =>
-          h(
-            'button',
-            {
-              class: 'chk ' + i.lvl,
-              onclick: () => {
-                d.close();
-                if (i.clip) A.select([i.clip]);
-                A.seek(i.f);
-                A.tl.follow();
-              },
-            },
-            icon(i.lvl === 'error' ? 'circle-alert' : i.lvl === 'warn' ? 'triangle-alert' : 'info'),
-            h('span', { style: { flex: '1', minWidth: 0 } }, i.msg),
-            h('span', { class: 'tc' }, M.tc(i.f, q.fps)),
-          ),
-        ),
-        issues.length > 12 ? h('p', { class: 'note' }, `And ${issues.length - 12} more.`) : null,
-      ),
-      [h('button', { class: 'b', onclick: () => d.close() }, 'Cancel'), go],
-    );
-    calc();
-  };
-  const done = (blob, ext) => {
-    const url = URL.createObjectURL(blob),
-      n = A.fname(ext),
-      v = blob.type.startsWith('video')
-        ? h('video', {
-            src: url,
-            controls: true,
-            playsInline: true,
-            style: { width: '100%', maxHeight: '50vh', background: '#000', borderRadius: '6px' },
-          })
-        : blob.type.startsWith('audio')
-          ? h('audio', { src: url, controls: true, style: { width: '100%' } })
-          : blob.type === 'image/gif'
-            ? h('img', { src: url, alt: 'Exported GIF', style: { maxWidth: '100%' } })
-            : null;
-    const b = h(
-      'button',
-      {
-        class: 'go',
-        onclick: async () => {
-          b.disabled = true;
-          try {
-            await A.saveBlob(n, blob);
-            toast('Saved ' + n);
-            d.close();
-          } catch (e) {
-            toast('It was not saved. Try again.');
-          }
-          b.disabled = false;
-        },
-      },
-      icon('download'),
-      'Save ' + n,
-    );
-    const d = dialog(
-      'Your export is ready',
-      h('div', null, v, h('p', { class: 'note', style: { margin: '10px 0 0' } }, bytes(blob.size))),
-      [b],
-      () => URL.revokeObjectURL(url),
     );
   };
   P.keys = () => {

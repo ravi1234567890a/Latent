@@ -37,8 +37,8 @@ for (const r of await imp(files)) {
       { engine } = await import('./js/core.js'),
       { effective } = await import('./js/params.js'),
       { fullCanvas } = await import('./js/export.js');
-    const c = await fullCanvas(D.s, effective(D.rec.p), 800, 400, 1),
-      d = c.getContext('2d').getImageData(0, 0, 800, 400, { colorSpace: 'display-p3' }).data;
+    const c = await fullCanvas(D.s, effective(D.rec.p), 800, 400, 'p3'),
+      d = c.getContext('2d').getImageData(0, 0, 800, 400).data;
     return {
       name: D.rec.name,
       wide: D.s.wide,
@@ -53,4 +53,23 @@ for (const r of await imp(files)) {
     v.px.every((p, i) => p.every((c, k) => Math.abs(c - patches[i][k]) <= 4)),
   );
 }
+// The same through a 16-bit TIFF in Display P3 and back.
+const back = await ev(async () => {
+  const { D } = await import('./js/stage.js'),
+    { exportOne, EXPORT_DEF } = await import('./js/export.js'),
+    { decode } = await import('./js/decode.js');
+  const [[name, blob]] = await exportOne(D.rec, { ...EXPORT_DEF, fmt: 'tiff', space: 'p3', size: 'full' }),
+    d = await decode(blob, name);
+  const { engine } = await import('./js/core.js'),
+    { defaults } = await import('./js/params.js'),
+    s = engine().addSource('back', d.img, d.w, d.h, { wide: d.wide }),
+    px = engine().pixels(s, defaults(), 800, 400, { out: 1 }).data;
+  engine().dropSource('back');
+  return { wide: d.wide, px: [0, 1, 2, 3].map((i) => [...px.slice((200 * 800 + i * 200 + 100) * 4, (200 * 800 + i * 200 + 100) * 4 + 3)]) };
+});
+log(back);
+check(
+  'a 16-bit Display P3 TIFF comes back the same',
+  back.wide && back.px.every((p, i) => p.every((c, k) => Math.abs(c - patches[i][k]) <= 4)),
+);
 await shot('wide');

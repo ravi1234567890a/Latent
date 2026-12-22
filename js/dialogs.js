@@ -2,11 +2,11 @@
 import { upscale as enlarge } from './detail-enlarge.js';
 import { app, engine, load, withPhoto, prepare, commit, renderCanvas, refreshThumb, batch, unpin, AI } from './core.js';
 import { D, refresh, setBusy } from './stage.js';
-import { lib, addPhoto, dbPut, dbKeys, thumbURL, saveKV, savePhoto, emit } from './store.js';
+import { lib, addPhoto, dbGet, dbPut, dbDel, dbKeys, thumbURL, saveKV, savePhoto, emit } from './store.js';
 import { ACCEPT, RAW_EXT, IMG_EXT, kindOf, readExif, rawThumb, decode, MAXDIM } from './decode.js';
 import { L, selected, refreshLib, setAll, rateRow, phash, ham, go, analyze } from './library.js';
 import { matchTo, allPresets, presetRecipe } from './panels.js';
-import { EXPORT_DEF, FORMATS, exportOne, saveAll, nameFor } from './export.js';
+import { EXPORT_DEF, FORMATS, SPACES, can, exportOne, saveAll, nameFor } from './export.js';
 import { complete, defaults, effective } from './params.js';
 import { h, btn, tbtn, toast, dialog, job, clone, uid, canvas, toBlob, clamp, sleep, fmtShutter } from './util.js';
 
@@ -389,6 +389,12 @@ export function exportDlg() {
   const o = { ...clone(EXPORT_DEF), ...clone(lib.settings.exp || {}) };
   o.wm = { ...EXPORT_DEF.wm, ...o.wm };
   const b = h('div.exp');
+  dbGet('kv', 'wmImage').then((x) => {
+    if (x && !o.wm.file) {
+      o.wm.file = x;
+      f();
+    }
+  });
   const sets = (lib.settings.expSets ||= []);
   const sel = (l, k, opts, ob = o) =>
     h(
@@ -447,7 +453,8 @@ export function exportDlg() {
   const f = () => {
     const lossy = ['jpeg', 'hdrjpeg', 'webp'].includes(o.fmt),
       raster = !['original', 'xmp'].includes(o.fmt),
-      canv = ['jpeg', 'hdrjpeg', 'png', 'webp'].includes(o.fmt);
+      canv = can.finish(o.fmt);
+    if (o.space === 'prophoto' && !can.deep(o.fmt)) o.space = 'adobe';
     const ext = FORMATS[o.fmt][1] || rs[0].name.split('.').pop();
     b.replaceChildren(
       ...[
@@ -491,20 +498,21 @@ export function exportDlg() {
             ['mp', 'Megapixels'],
           ]),
         raster && o.size !== 'full' && num(o.size === 'mp' ? 'Megapixels' : 'Pixels', 'px', 1, 16000),
-        canv &&
-          o.fmt !== 'hdrjpeg' &&
+        can.up(o.fmt) &&
           sel('AI enlarge', 'up', [
             [1, 'Off'],
             [2, '2×'],
             [3, '3×'],
             [4, '4×'],
           ]),
-        canv &&
-          o.fmt !== 'hdrjpeg' &&
-          sel('Color space', 'space', [
-            ['srgb', 'sRGB (works everywhere)'],
-            ['p3', 'Display P3 (wider color)'],
-          ]),
+        can.space(o.fmt) &&
+          sel(
+            'Color space',
+            'space',
+            Object.entries(SPACES)
+              .filter(([k]) => k !== 'prophoto' || can.deep(o.fmt))
+              .map(([k, v]) => [k, v.name]),
+          ),
         canv &&
           sel('Output sharpening', 'sharp', [
             ['none', 'None'],
@@ -512,7 +520,7 @@ export function exportDlg() {
             ['glossy', 'For glossy paper'],
             ['matte', 'For matte paper'],
           ]),
-        ['jpeg', 'hdrjpeg'].includes(o.fmt) &&
+        can.meta(o.fmt) &&
           sel('Metadata', 'meta', [
             ['all', 'Everything'],
             ['nogps', 'Everything except location'],
@@ -550,15 +558,23 @@ export function exportDlg() {
             ),
             h(
               'label.fl',
-              'Or an image (PNG)',
+              o.wm.file ? `Image: ${o.wm.file.name || 'your last logo'}. It is used instead of the text.` : 'Or an image (PNG)',
               h('input', {
                 type: 'file',
                 accept: 'image/*',
                 onchange: (e) => {
                   o.wm.file = e.target.files[0];
+                  if (o.wm.file) dbPut('kv', 'wmImage', o.wm.file).catch(() => {});
+                  f();
                 },
               }),
             ),
+            o.wm.file &&
+              tbtn('Remove the image', () => {
+                delete o.wm.file;
+                dbDel('kv', 'wmImage');
+                f();
+              }),
             sel(
               'Position',
               'pos',
@@ -566,7 +582,9 @@ export function exportDlg() {
                 ['tl', 'Top left'],
                 ['tc', 'Top center'],
                 ['tr', 'Top right'],
+                ['ml', 'Middle left'],
                 ['mc', 'Center'],
+                ['mr', 'Middle right'],
                 ['bl', 'Bottom left'],
                 ['bc', 'Bottom center'],
                 ['br', 'Bottom right'],
@@ -768,7 +786,13 @@ async function runMerge(kind, rs, o) {
       const items = [];
       for (const r of rs) items.push({ s: await load(r, true), rec: r });
       try {
-        const m = await M.mergeHDR(engine(), items, { ...o, onp: (v) => j.set(v) });
+        const m = await M.mergeHDR(engine(), items, {
+          ...o,
+          side: MAXDIM,
+          area: MAXDIM > 4096 ? 5e7 : 1.6e7,
+          signal: j.signal,
+          onp: (v) => j.set(v),
+        });
         rec = await addResult(m.blob, nm + '-HDR.hdr', rs[0], { w: m.w, h: m.h });
         toast(`HDR merged from ${rs.length} photos covering ${m.stops} stops.`, 5000);
       } finally {

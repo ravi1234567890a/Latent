@@ -331,11 +331,14 @@ const fio = new IntersectionObserver(
 );
 function filmstrip() {
   if (phone()) return film.replaceChildren();
-  const want = L.list.map((r) => r.id).join();
+  // Very long lists show the few hundred photos around the open one.
+  const at = Math.floor(L.list.indexOf(app.cur) / 200),
+    part = L.list.length > 800 ? L.list.slice(Math.max(0, (at - 1) * 200), Math.max(1, at + 2) * 200) : L.list;
+  const want = part.map((r) => r.id).join();
   if (film.dataset.k !== want) {
     film.dataset.k = want;
     film.replaceChildren(
-      ...L.list.map((r) => {
+      ...part.map((r) => {
         const b = h(
           'button',
           {
@@ -603,16 +606,8 @@ addEventListener('keydown', (e) => {
   if (typing) return;
   const k = norm(e);
   if (t.type === 'range' && /^(arrow|shift\+arrow)/.test(k)) return;
-  if (app.view === 'library' && /^arrow/.test(k)) {
-    const g = V.library.querySelector('.grid'),
-      n = Math.max(1, getComputedStyle(g).gridTemplateColumns.split(' ').length),
-      i = L.list.findIndex((r) => app.sel.has(r.id)),
-      j = clamp(i < 0 ? 0 : i + { arrowright: 1, arrowleft: -1, arrowdown: n, arrowup: -n }[k], 0, L.list.length - 1);
-    if (L.list[j]) {
-      Lib.select([L.list[j].id]);
-      L.anchor = L.list[j].id;
-      g.children[j]?.scrollIntoView({ block: 'nearest' });
-    }
+  if (app.view === 'library' && /^(shift\+)?arrow/.test(k)) {
+    Lib.moveSel(k.replace('shift+', ''), k.startsWith('shift'));
     return e.preventDefault();
   }
   if (k === 'enter' && app.view === 'library' && !t.closest('button')) return run('develop');
