@@ -294,7 +294,7 @@ export async function commit(rec, label, { thumb = true, quiet } = {}) {
   if (h.steps.length > 120) h.steps.splice(1, h.steps.length - 120);
   h.i = h.steps.length - 1;
   saveHist(rec);
-  savePhoto(rec);
+  savePhoto(rec, false, 0); // a finished edit is saved at once, since Safari drops saves that start while a page closes
   if (thumb) {
     clearTimeout(rec.id === app.cur?.id ? app.tt : 0);
     if (rec.id === app.cur?.id) app.tt = setTimeout(() => refreshThumb(rec), 1200);

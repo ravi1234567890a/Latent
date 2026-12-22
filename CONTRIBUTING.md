@@ -57,10 +57,17 @@ Styles for a feature go in their own file, `css/<area>.css`, linked from `index.
 
 ```
 npm i --no-save playwright-core     # only if it is not installed already
-node tests/run.mjs tests/smoke.js            # desktop
-node tests/run.mjs tests/smoke.js 390 800    # phone size
+node tests/run.mjs tests/smoke.js                  # one script, desktop
+node tests/run.mjs tests/smoke.js 390 800          # phone size
+ENGINE=webkit node tests/run.mjs tests/smoke.js    # Safari's engine
+node tests/all.mjs smoke storage graphics-reset    # these scripts, both engines, both sizes
+node tests/all.mjs                                 # everything, about half an hour
 ```
 
-The runner starts its own server and uses Chrome (set `CHROME` if it is not at `/usr/bin/google-chrome`). Screenshots go to `tests/out/`. Look at them, because a passing script does not tell you whether an edit looks right.
+The runner starts its own server and uses Chrome (set `CHROME` if it is not at `/usr/bin/google-chrome`). Safari's engine is WebKit for Linux, from `apt install webkit2gtk-driver xvfb`. It is the engine iPhones use, but not the same build, so it finds most Safari bugs and not all. A script that needs something only Chrome offers, such as picking files, says `SKIP` from that point on.
+
+Screenshots go to `tests/out/`. Look at them, because a passing script does not tell you whether an edit looks right.
+
+Before a hand-over, run your own script and `smoke` in both engines. `storage.js` checks that edits are never lost, and `graphics-reset.js` that the editor survives losing the graphics chip.
 
 Add a script for your area as `tests/<area>.js`. `tests/pre.js` has helpers to open a photo, change settings, import files and add a mask.

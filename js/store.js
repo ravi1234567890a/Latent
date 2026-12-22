@@ -204,9 +204,9 @@ export const saveKV = (k) => {
   saveLater('kv', k, () => lib[k]);
   return saveNow();
 };
-export function savePhoto(rec, quiet) {
+export function savePhoto(rec, quiet, wait = 350) {
   rec.mod = Date.now();
-  saveLater('photos', rec.id, () => lib.photos.get(rec.id), 350, rec.id);
+  saveLater('photos', rec.id, () => lib.photos.get(rec.id), wait, rec.id);
   if (!quiet) emit('photo', rec);
 }
 export function addPhoto(rec) {
