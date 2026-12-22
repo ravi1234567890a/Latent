@@ -1,0 +1,67 @@
+/* Presets panel. */
+.pfind {
+  padding: 4px 0;
+}
+.pfind input {
+  width: 100%;
+  min-height: 40px;
+}
+.pr canvas {
+  outline-offset: 2px;
+}
+.pr.on canvas {
+  outline: 2px solid var(--ink);
+}
+.pr.on .pv span {
+  color: var(--ink);
+}
+.pr:not(.ok) canvas {
+  opacity: 0.6;
+}
+.pr.none canvas {
+  opacity: 0.35;
+}
+.pr .pv {
+  -webkit-touch-callout: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.pr .pm {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 32px;
+  height: 32px;
+  color: #fff;
+  filter: drop-shadow(0 0 2px #000);
+}
+.src {
+  font-size: 12px;
+}
+.pcol {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 44px;
+}
+[hidden].secnav,
+[hidden].pfind {
+  display: none;
+}
+@media (max-width: 899px) {
+  .prs.wrap {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    overflow: visible;
+    margin: 0;
+    padding: 6px 0;
+  }
+  .prs:not(.wrap) .pr {
+    scroll-snap-align: start;
+  }
+  .pr .st,
+  .pr .pm {
+    width: 44px;
+    height: 44px;
+  }
+}

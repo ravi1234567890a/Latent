@@ -33,6 +33,10 @@ Nothing in Latent was generated. Every photo, look, model and icon comes from th
 ## Looks, lenses and map
 
 - **Film looks** (`looks/`): [RawTherapee Film Simulation Collection](https://rawpedia.rawtherapee.com/Film_Simulation) by Pat David, Pavlov Dmitry and Michael Ezra. [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Repacked into JSON.
+- **Presets** (`data/presets.json`), read from Lightroom `.xmp` files by `tools/build-presets.mjs`:
+  - [EmulsionPresets](https://github.com/peva3/EmulsionPresets) by peva3 (MIT)
+  - [Calotype](https://github.com/tobiashaas/Calotype) looks and retouch presets by Tobias Haas and contributors ([CC0](https://github.com/tobiashaas/Calotype#license))
+  - Three masking presets from [Lightroom-Presets](https://github.com/Questtion/Lightroom-Presets) by Amalio Quinteros (MIT)
 - **Lens profiles** (`data/lenses.json`): [Lensfun database](https://lensfun.github.io) contributors. [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/). Converted from XML to JSON.
 - **World map** (`data/world.json`): [Natural Earth](https://www.naturalearthdata.com) through world-atlas. Public domain.
 

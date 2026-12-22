@@ -23,7 +23,7 @@ The photo owner merges everything outside `video/`. The video owner merges `vide
 | Retouching | `js/heal.js`, `js/heal-worker.js` | Retouch tool in `panels.js`; `openEyes` in `dialogs.js` |
 | Sharpening and noise | new `js/detail-*.js` | Detail code in `engine.js` and `shaders.js`; Detail section in `panels.js`; `upscaleDlg` in `dialogs.js` |
 | Crop and lens | `js/geometry.js`, `data/lenses.json` | Crop tool in `panels.js` and `stage.js`; `solveUpright` in `merge.js` |
-| Presets | `js/recipes.js`, `looks/`, `data/luts.json` | Presets tool in `panels.js` |
+| Presets | `js/presets.js`, `js/preset-io.js`, `js/recipes.js`, `css/presets.css`, `tools/build-presets.mjs`, `looks/`, `data/luts.json`, `data/presets.json` | grain and vignette in `shaders.js`, `engine.js` and the Effects section of `panels.js` |
 | Library and search | `js/library.js`, `js/views.js` | `compare`, `duplicates` in `dialogs.js` |
 | Import, export and sharing | `js/export.js`, `js/connect.js`, `js/merge.js` | import, export and merge dialogs in `dialogs.js` |
 | Phone layout and design | `css/app.css`, `index.html`, `js/icons.js` | top bar, tool strip and view switching in `main.js`; buttons, menus, dialogs and toasts in `util.js`; small layout and touch edits in `panels.js`, `stage.js` and `library.js` |
