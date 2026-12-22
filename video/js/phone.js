@@ -762,7 +762,7 @@ export function phoneCommands(A) {
               for (const n of A.COLOR)
                 if (c.p?.[n] !== undefined) o.p[n] = c.p[n];
                 else delete o.p[n];
-              for (const n of ['lut', 'curves', 'hsl'])
+              for (const n of ['lut', 'curves', 'hsl', 'huec', 'ranges'])
                 if (c[n]) o[n] = structuredClone(c[n]);
                 else delete o[n];
             }

@@ -16,7 +16,7 @@ Chrome, Edge, or Safari 26 and later. Format with `prettier --print-width 120 --
 | `js/panels.js` | Library, inspector and dialogs |
 | `js/mods.js` | List of feature modules |
 | `js/gl.js` | WebGL2 compositor, grade shader, effects, masks, transitions |
-| `js/color.js` | Camera log conversion, `.cube` import (tests in `tests/color.test.mjs`) |
+| `js/color.js` | Camera log, `.cube` import, hue curves, color ranges, scopes, shot matching and their panels (tests in `tests/color.test.mjs`) |
 | `js/previews.js` | Moving previews in the libraries, green screen color picker |
 | `js/keys.js` | Keyframe lanes and the easing graph |
 | `js/media.js` | Decoding, frame cache, filmstrips, waveforms, storage |
@@ -54,6 +54,8 @@ Track `{ id, kind: video|audio, name, vol, pan, mute, solo, lock, hide, nosync (
 Clip `{ id, tr, s, d, type: av|title|color|adjust|seq, m, in (seconds in the source), name, link, role, p, k, fx[], masks[], tin, tout, text, curves, hsl, lut, stab, hold, reverse, off }`.
 `p` holds fixed values and `k` keyframes `{ t (seconds from the clip start), v, e }` under the same names (`e: 'bez'` adds its own curve, `b: [x1, y1, x2, y2]`); defaults are `DEF` in `model.js`.
 `clip.log = { id, legal }` converts camera log before every other color step, even with `colorOff`; ids are the keys of `LOGS` in `color.js`.
+`clip.huec = { hh, hs, hl, ls, ss }` holds hue curve points `[x, y]`, y 0.5 meaning no change. `clip.ranges[] { id, off, inv, p, k }` are
+changes to one range of colors; the names and defaults are `RANGE` in `color.js`. Both run after the color mixer, ranges after the look.
 `cubes[id] = { n, d, b, lo, hi }`: `b: 10` means packed 10-bit entries over the input range `lo` to `hi`, no `b` means 8-bit RGB.
 Media `{ id, name, kind: video|image|audio, src, width, height, duration, fps, vfr, hasAudio, role, thumb, proxy, bin, mi, mo, file, base }`. `mi` and `mo` are the in and out points in seconds and are
 used by `makeClips` when no range is given; `file` is the id of the item whose stored file a subclip shares; `base` is where a
