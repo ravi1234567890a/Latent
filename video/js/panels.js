@@ -2157,8 +2157,10 @@ export function buildPanels(A) {
   };
   // film looks: tiles show the current frame through each look
   // each look is one row of a lossless PNG: size cubed pixels, red fastest
-  const lutPixels = async url => {
-    const b = await createImageBitmap(await (await fetch(url)).blob(), {
+  // The film looks are PNG pictures kept in one file, because the hosted page allows 256 files.
+  const lutPixels = async file => {
+    const png = (A.lutFilm ??= await fetch('luts/film.json').then(r => r.json()))[file],
+      b = await createImageBitmap(new Blob([Uint8Array.from(atob(png), x => x.charCodeAt(0))]), {
         colorSpaceConversion: 'none',
         premultiplyAlpha: 'none',
       }),
@@ -2179,7 +2181,7 @@ export function buildPanels(A) {
     const J = (A.lutIx ??= await fetch('luts/luts.json').then(r => r.json())),
       k = J.cats[i];
     if (!lutData[i]) {
-      const d = await lutPixels('luts/' + k.file),
+      const d = await lutPixels(k.file),
         n = J.size ** 3 * 3;
       lutData[i] = k.looks.map((name, j) => ({
         id: `${i}/${name}`,

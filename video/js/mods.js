@@ -7,4 +7,10 @@ import * as keys from './keys.js';
 import * as titles from './titles.js';
 import * as captions from './captions.js';
 
-export const MODS = [workspace.mount, previews.mount, keys.mount, titles.mount, captions.mount];
+export const MODS = [
+  workspace.mount,
+  previews.mount,
+  keys.mount,
+  titles.mount,
+  captions.mount,
+];
