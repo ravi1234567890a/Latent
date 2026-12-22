@@ -1,6 +1,7 @@
 // The timeline: drawing and pointer editing on one canvas.
 import * as M from './model.js';
-import { $, touch, mobile, menu } from './ui.js';
+import * as E from './edit-ops.js';
+import { $, touch, mobile, menu, toast } from './ui.js';
 import { strip, makeStrip, getPeaks, makePeaks, PPS, missing } from './media.js';
 import { fontSet } from './text.js';
 const { end, clamp } = M;
@@ -378,7 +379,7 @@ export class Timeline {
     const sg = n => (n > 0 ? '+' : n < 0 ? '−' : '') + M.tc(Math.abs(n), q.fps).slice(3);
     const pair = [...(D.alt || !c ? [] : M.linked(q, new Set([c.id])))]
         .map(g)
-        .filter(o => o && o !== c && o.s === c.s && o.d === c.d),
+        .filter(o => o && o !== c && o.s === c.s && o.d === c.d && M.unlocked(q, o)),
       set = c ? [c, ...pair] : [];
     if (D.k === 'cap') {
       const i = q.caps.items.find(i => i.id === D.id),
@@ -454,29 +455,11 @@ export class Timeline {
       }
       tip = sg(d);
     } else if (D.k === 'slip') {
-      const m = media(c.m),
-        sp = c.p?.sp ?? 1,
-        span = M.srcSpan(c, q.fps);
-      if (m && m.kind !== 'image')
-        for (const o of set)
-          o.in = clamp(o.in - (df / q.fps) * sp * (c.reverse ? -1 : 1), 0, Math.max(0, m.duration - span));
+      E.slip(q, c, df, media, D.alt);
       tip = 'Source ' + M.tc(c.in * q.fps, q.fps);
       A.slipView = c.id;
-    } else if (D.k === 'slide') {
-      const P = M.prevClip(q, c),
-        N = M.nextClip(q, c),
-        lo = Math.max(P ? 1 - P.d : -c.s, N ? -M.headroom(q, N, media(N.m)).left : -1e9),
-        hi = Math.min(N ? N.d - 1 : 1e9, P ? M.headroom(q, P, media(P.m)).right : 1e9),
-        d = clamp(df, lo, hi);
-      for (const o of set) {
-        const a = M.prevClip(q, o),
-          b = M.nextClip(q, o);
-        o.s += d;
-        if (a) M.trimEnd(q, a, end(a) + d);
-        if (b) M.trimStart(q, b, b.s + d);
-      }
-      tip = sg(d);
-    } else if (D.k === 'rate') {
+    } else if (D.k === 'slide') tip = sg(E.slide(q, c, df, media, D.alt));
+    else if (D.k === 'rate') {
       const sp0 = c.p?.sp ?? 1,
         d = Math.max(1, D.edge === 'end' ? this.snap(end(c) + df, new Set(set.map(o => o.id))) - c.s : c.d - df),
         sp = clamp((sp0 * c.d) / d, 0.05, 20),
@@ -490,42 +473,9 @@ export class Timeline {
       }
       tip = Math.round(sp * 100) + '%';
     } else {
-      const m = media(c.m),
-        H = M.headroom(q, c, m),
-        st = D.edge === 'start',
-        ids = new Set(set.map(o => o.id));
-      let t = this.snap((st ? c.s : end(c)) + df, ids),
-        d = t - (st ? c.s : end(c));
-      d = st ? clamp(d, -Math.min(H.left, D.k === 'ripple' ? 1e9 : c.s), c.d - 1) : clamp(d, 1 - c.d, H.right);
-      if (D.k === 'ripple') M.rippleTrim(q, c, D.edge, d);
-      else if (D.k === 'roll') {
-        const o = st ? M.prevClip(q, c) : M.nextClip(q, c);
-        if (o) {
-          const h2 = M.headroom(q, o, media(o.m));
-          d = st ? clamp(d, 1 - o.d, h2.right) : clamp(d, -h2.left, o.d - 1);
-        }
-        for (const x of set) {
-          const y = st ? M.prevClip(q, x) : M.nextClip(q, x);
-          if (st) {
-            M.trimStart(q, x, x.s + d);
-            if (y) M.trimEnd(q, y, end(y) + d);
-          } else {
-            M.trimEnd(q, x, end(x) + d);
-            if (y) M.trimStart(q, y, y.s + d);
-          }
-        }
-      } else
-        for (const o of set) {
-          const a = o.s,
-            b = end(o);
-          if (st) {
-            if (d < 0) M.overwriteRegion(q, o.tr, a + d, a, ids);
-            M.trimStart(q, o, a + d);
-          } else {
-            if (d > 0) M.overwriteRegion(q, o.tr, b, b + d, ids);
-            M.trimEnd(q, o, b + d);
-          }
-        }
+      const st = D.edge === 'start',
+        ids = new Set([c, ...M.mates(q, c)].map(o => o.id)),
+        d = E.trim(q, c, D.edge, this.snap((st ? c.s : end(c)) + df, ids) - (st ? c.s : end(c)), D.k, media, D.alt);
       tip = sg(d);
       D.look = st ? c.s : end(c) - 1;
     }
@@ -637,6 +587,13 @@ export class Timeline {
               }),
           ]
         : null,
+      [
+        t.nosync ? 'Turn on sync lock' : 'Turn off sync lock',
+        () =>
+          A.edit('Sync lock', () => {
+            t.nosync = !t.nosync;
+          }),
+      ],
       ['Rename track', () => A.renameTrack(t)],
       [
         (t.h || 0) > 60 ? 'Normal height' : 'Taller',
@@ -671,6 +628,22 @@ export class Timeline {
         { disabled: same.length < 2 },
       ],
     ]);
+  }
+  // extra lines for the clip menu: put picture and sound back in step
+  clipItems(c) {
+    const A = this.A,
+      n = E.syncOffset(A.q, c);
+    if (!n) return [];
+    const fix = slip =>
+      A.edit(slip ? 'Slip into sync' : 'Move into sync', () => {
+        const k = A.q.clips.find(o => o.id === c.id);
+        if (!E.resync(A.q, k, slip, id => A.p.media.find(m => m.id === id)))
+          toast(slip ? 'There is not enough media to slip this clip into sync.' : 'There is no room to move this clip.');
+      });
+    return [
+      ['Move into sync', () => fix(false)],
+      ['Slip into sync', () => fix(true)],
+    ];
   }
   ctx(e) {
     const h = this.hit(this.pt(e));
@@ -942,6 +915,12 @@ export class Timeline {
       x.textAlign = 'center';
       x.fillText(t.name.length > 4 ? t.name.slice(0, 3) + '…' : t.name, 18, cy + 0.5);
       const ic = (n, on, i, hot) => this.icon(n, hw - 24 * (i + 1) + 4, cy - 8, on ? hot || '#ededee' : '#77777b');
+      if (t.nosync && r.h >= 40) {
+        x.fillStyle = '#a5a5a9';
+        x.font = '10px ' + F;
+        x.textAlign = 'left';
+        x.fillText(mobile() ? 'free' : 'sync lock off', 6, cy + 17);
+      }
       if (mobile())
         t.kind === 'video'
           ? ic(t.hide ? 'eye-off' : 'eye', !t.hide, 0)
@@ -1107,7 +1086,9 @@ export class Timeline {
       x.font = '500 11px "Geist Variable",Geist,sans-serif';
       x.textBaseline = 'middle';
       let tx = Math.max(a, this.hw) + 5;
-      const tags = [];
+      const tags = [],
+        late = E.syncOffset(q, c);
+      if (late) tags.push((late > 0 ? '+' : '−') + Math.abs(late) + ' out of sync');
       if (c.reverse) tags.push('−' + Math.round(sp * 100) + '%');
       else if (c.k?.sp?.length) tags.push('ramp');
       else if (sp !== 1) tags.push(Math.round(sp * 100) + '%');

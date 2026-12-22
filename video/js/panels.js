@@ -594,6 +594,7 @@ export function buildPanels(A) {
               ],
               ['Transitions', 'GL Transitions, by many authors', 'MIT', 'https://gl-transitions.com'],
               ['Title motion', 'animate.css 3.7.2, by Daniel Eden', 'MIT', 'https://github.com/animate-css/animate.css'],
+              ['Caption styles', 'pycaps, by Franco Zanardi', 'MIT', 'https://github.com/francozanardi/pycaps'],
               [
                 'Title templates',
                 'Remotion Templates, by React Video Editor',
@@ -640,6 +641,7 @@ export function buildPanels(A) {
     render(box, (V[key] || '').toLowerCase());
   };
   V.left.effects = b => {
+    P.freshPreviews();
     b.append(
       h(
         'div',
@@ -680,6 +682,25 @@ export function buildPanels(A) {
         ['Vertical version with auto reframe', 'crosshair', () => P.vertical(A.q)],
       ].filter(t => t[0].toLowerCase().includes(q));
       box.replaceChildren(
+        ...Object.entries(g).map(([n, l]) =>
+          h(
+            'div',
+            { class: 'sec' },
+            h('h3', null, n),
+            h(
+              'div',
+              { class: 'pvg' },
+              l.map(([k, d]) =>
+                h(
+                  'button',
+                  { class: 'pvc', title: d[0], onclick: () => A.applyFx(k), ...drag({ fx: k }) },
+                  P.preview('fx', k),
+                  h('b', null, d[0]),
+                ),
+              ),
+            ),
+          ),
+        ),
         T.length
           ? h(
               'div',
@@ -688,21 +709,6 @@ export function buildPanels(A) {
               T.map(([l, i, f]) => h('button', { class: 'li', onclick: f }, icon(i), h('span', null, h('b', null, l)))),
             )
           : '',
-        ...Object.entries(g).map(([n, l]) =>
-          h(
-            'div',
-            { class: 'sec' },
-            h('h3', null, n),
-            l.map(([k, d]) =>
-              h(
-                'button',
-                { class: 'li', onclick: () => A.applyFx(k), ...drag({ fx: k }) },
-                icon(k === 'person' ? 'users' : k === 'ckey' ? 'scan-face' : 'wand-sparkles'),
-                h('span', null, h('b', null, d[0])),
-              ),
-            ),
-          ),
-        ),
         !T.length && !Object.keys(g).length ? h('p', { class: 'empty' }, 'No effect matches that.') : '',
       );
     });
@@ -713,6 +719,7 @@ export function buildPanels(A) {
       .replace(/^./, c => c.toUpperCase())
       .replace(/ [A-Z]/g, c => c.toLowerCase());
   V.left.trans = b => {
+    P.freshPreviews();
     b.append(
       h('p', { class: 'note' }, 'Choose one to add it to the cut nearest the playhead, or drag it onto a clip edge.'),
     );
@@ -780,21 +787,23 @@ export function buildPanels(A) {
         let n = 60;
         const show = () => {
           box.replaceChildren(
-            ...l
-              .slice(0, n)
-              .map(t =>
+            h(
+              'div',
+              { class: 'pvg' },
+              l.slice(0, n).map(t =>
                 h(
                   'button',
                   {
-                    class: 'li',
-                    title: `${t.description}\nBy ${t.author}`,
+                    class: 'pvc',
+                    title: `${nice(t.name)}: ${t.description}\nBy ${t.author}`,
                     onclick: () => A.applyTrans(t.name),
                     ...drag({ trans: t.name }),
                   },
-                  icon('blend'),
-                  h('span', null, h('b', null, nice(t.name)), h('small', null, t.description)),
+                  P.preview('trans', t.name),
+                  h('b', null, nice(t.name)),
                 ),
               ),
+            ),
             l.length > n
               ? h(
                   'button',
@@ -821,405 +830,7 @@ export function buildPanels(A) {
   // the Titles tab lives in titles.js
 
   // ----- captions and transcript
-  const capStyle = f => {
-    A.edit('Caption style', () => {
-      Object.assign(A.q.caps.style, f);
-      A.q.caps.on = true;
-    });
-  };
-  P.transcribe = async () => {
-    const q = A.q;
-    if (!q.clips.some(c => M.track(q, c.tr).kind === 'audio' && !M.track(q, c.tr).mute))
-      return toast('There is no sound on the timeline to transcribe.');
-    if (
-      q.caps.items.length &&
-      !(await confirmBox(
-        'Replace captions?',
-        'This sequence already has captions. Transcribing replaces them. You can undo it.',
-        'Replace',
-      ))
-    )
-      return;
-    const p = progress('Transcribing on this device');
-    try {
-      const w = await AI.transcribeSeq(A.p, q, (m, f) =>
-        p.set(
-          m === 'Loading speech model'
-            ? 'Loading the speech model (46 MB, first time only)'
-            : 'Listening to the timeline',
-          f,
-        ),
-      );
-      if (!w.length) toast('No speech was found.');
-      else {
-        A.edit('Transcribe', () => {
-          q.caps.items = M.chunkWords(w, { max: q.caps.style.max || CAPS.max });
-          q.caps.on = true;
-        });
-        toast(`${w.length} words. Check them, especially names.`);
-      }
-    } catch (e) {
-      toast(e.message, null, 7000);
-    }
-    p.close();
-  };
-  V.left.captions = b => {
-    const q = A.q,
-      c = q.caps,
-      st = { ...CAPS, ...c.style };
-    b.append(
-      h(
-        'div',
-        { class: 'bar' },
-        h('button', { class: 'go', onclick: P.transcribe }, icon('mic'), 'Transcribe'),
-        h('button', { class: 'b', onclick: () => A.pick('.srt,.vtt') }, 'Import'),
-        h(
-          'button',
-          {
-            class: 'b',
-            disabled: !c.items.length,
-            onclick: e => {
-              menu(e.clientX, e.clientY, [
-                [
-                  'Subtitles (.srt)',
-                  () =>
-                    A.saveBlob(A.fname('srt'), new Blob([M.toSRT(c.items)], { type: 'text/plain' })).catch(() => {}),
-                ],
-                [
-                  'Web captions (.vtt)',
-                  () =>
-                    A.saveBlob(A.fname('vtt'), new Blob([M.toVTT(c.items)], { type: 'text/plain' })).catch(() => {}),
-                ],
-                [
-                  'Plain transcript (.txt)',
-                  () =>
-                    A.saveBlob(
-                      A.fname('txt'),
-                      new Blob([c.items.map(i => i.text).join(' ')], { type: 'text/plain' }),
-                    ).catch(() => {}),
-                ],
-              ]);
-            },
-          },
-          'Save',
-        ),
-        btn(
-          'plus',
-          'Add a caption at the playhead',
-          () =>
-            A.edit('Add caption', () => {
-              const s = S.f / q.fps,
-                nx = c.items.find(i => i.s > s),
-                e = Math.min(s + 2, nx ? nx.s : 1e9);
-              if (e - s < 0.2) return;
-              const i = { id: uid(), s, e, text: 'New caption', words: M.spreadWords('New caption', s, e) };
-              c.items.push(i);
-              c.items.sort((a, b) => a.s - b.s);
-            }),
-          { class: 'b' },
-        ),
-      ),
-    );
-    if (!c.items.length)
-      return b.append(
-        h(
-          'p',
-          { class: 'note' },
-          'Speech is turned into text on this device, in English, with a time for every word. Nothing is uploaded. Once there is a transcript you can cut the video by deleting words.',
-        ),
-      );
-    b.append(
-      h(
-        'div',
-        { class: 'chips' },
-        [
-          ['list', 'Captions'],
-          ['words', 'Edit by text'],
-          ['style', 'Style'],
-        ].map(([k, l]) =>
-          h(
-            'button',
-            {
-              'aria-pressed': String((V.cm || 'list') === k),
-              onclick: () => {
-                V.cm = k;
-                left();
-              },
-            },
-            l,
-          ),
-        ),
-      ),
-    );
-    const mode = V.cm || 'list';
-    if (mode === 'list') {
-      b.append(
-        check('Show captions in the video', c.on !== false, v =>
-          A.edit('Show captions', () => {
-            c.on = v;
-          }),
-        ),
-      );
-      for (const i of c.items)
-        b.append(
-          h(
-            'div',
-            { class: 'cap', 'data-s': i.s, 'data-e': i.e },
-            h(
-              'button',
-              {
-                class: 'tc',
-                onclick: () => {
-                  A.seek(Math.ceil(i.s * q.fps));
-                  A.tl.follow();
-                },
-              },
-              clock(i.s),
-            ),
-            h('textarea', {
-              rows: 1,
-              value: i.text,
-              'aria-label': 'Caption text',
-              onchange: e =>
-                A.edit('Edit caption', () => {
-                  const t = e.target.value.trim();
-                  if (!t) {
-                    c.items.splice(c.items.indexOf(i), 1);
-                    return;
-                  }
-                  const w = t.split(/\s+/);
-                  i.words =
-                    i.words?.length === w.length
-                      ? i.words.map((o, n) => ({ ...o, w: w[n] }))
-                      : M.spreadWords(t, i.s, i.e);
-                  i.text = t;
-                }),
-            }),
-            btn('trash-2', 'Delete caption', () =>
-              A.edit('Delete caption', () => c.items.splice(c.items.indexOf(i), 1)),
-            ),
-          ),
-        );
-    }
-    if (mode === 'words') {
-      const all = c.items.flatMap(i => (i.words || []).map(w => ({ ...w, i })));
-      let a = V.wa,
-        z = V.wz;
-      const sel = () => (a != null ? [Math.min(a, z ?? a), Math.max(a, z ?? a)] : null);
-      const box = h('div', { class: 'words' }),
-        bar = h('div', { class: 'bar' });
-      const cut = (from, to, l) => {
-        const f0 = Math.round(from * q.fps),
-          f1 = Math.round(to * q.fps);
-        V.wa = V.wz = a = z = null;
-        A.edit(l, () => M.extract(q, f0, f1));
-        A.seek(f0);
-      };
-      const paint = () => {
-        const s = sel();
-        [...box.children].forEach(e => {
-          const n = +e.dataset.n;
-          if (!isNaN(n)) e.classList.toggle('s', !!s && n >= s[0] && n <= s[1]);
-        });
-        bar.replaceChildren(
-          ...(s
-            ? [
-                h(
-                  'button',
-                  {
-                    class: 'go',
-                    onclick: () =>
-                      cut(
-                        all[s[0]].s,
-                        s[1] + 1 < all.length ? Math.min(all[s[1] + 1].s, all[s[1]].e + 0.35) : all[s[1]].e,
-                        'Cut words',
-                      ),
-                  },
-                  icon('scissors'),
-                  `Cut ${s[1] - s[0] + 1} word${s[1] > s[0] ? 's' : ''} from the video`,
-                ),
-                h(
-                  'button',
-                  {
-                    class: 'b',
-                    onclick: () => {
-                      V.wa = V.wz = a = z = null;
-                      paint();
-                    },
-                  },
-                  'Clear',
-                ),
-              ]
-            : [
-                h(
-                  'button',
-                  {
-                    class: 'b',
-                    onclick: () => {
-                      const hit = all
-                        .map((w, n) => [w, n])
-                        .filter(([w]) => AI.FILLER.has(w.w.toLowerCase().replace(/[^a-z]/g, '')));
-                      if (!hit.length) return toast('No filler words found.');
-                      A.edit('Remove filler words', () => {
-                        for (const [w, n] of hit.reverse())
-                          M.extract(
-                            q,
-                            Math.round(w.s * q.fps),
-                            Math.round(Math.min(w.e, all[n + 1]?.s ?? w.e) * q.fps),
-                          );
-                      });
-                      toast(`${hit.length} filler word${hit.length > 1 ? 's' : ''} removed`);
-                    },
-                  },
-                  'Remove filler words',
-                ),
-                h('button', { class: 'b', onclick: P.pauses }, 'Shorten pauses'),
-              ]),
-        );
-      };
-      b.append(
-        h(
-          'p',
-          { class: 'note' },
-          'Tap a word, then another, to select a phrase. Cutting it removes the picture and sound on every track.',
-        ),
-        bar,
-        box,
-      );
-      all.forEach((w, n) => {
-        const g = n ? w.s - all[n - 1].e : 0;
-        if (g > 0.8)
-          box.append(
-            h(
-              'span',
-              {
-                class: 'gap',
-                title: 'Pause. Tap to cut it.',
-                onclick: () => cut(all[n - 1].e + 0.1, w.s - 0.1, 'Cut pause'),
-              },
-              g.toFixed(1) + ' s',
-            ),
-            ' ',
-          );
-        box.append(
-          h(
-            'span',
-            {
-              'data-n': n,
-              'data-s': w.s,
-              'data-e': w.e,
-              class: w.c < 0.55 ? 'low' : '',
-              title: w.c < 0.55 ? 'Low confidence' : null,
-              onclick: () => {
-                if (a == null || z != null) {
-                  a = V.wa = n;
-                  z = V.wz = null;
-                  A.seek(Math.round(w.s * q.fps));
-                } else z = V.wz = n;
-                paint();
-              },
-            },
-            w.w,
-          ),
-          ' ',
-        );
-      });
-      paint();
-    }
-    if (mode === 'style') {
-      b.append(
-        h(
-          'div',
-          { class: 'grid', style: { marginBottom: '12px' } },
-          CAPSTYLES.map(([n, s]) =>
-            h(
-              'button',
-              {
-                class: 'card' + (CAPSTYLES.find(x => x[0] === n)[1].mode === st.mode ? ' sel' : ''),
-                onclick: () => capStyle(s),
-              },
-              h(
-                'div',
-                {
-                  class: 'im',
-                  style: { fontFamily: `"${s.font}"`, fontWeight: s.weight, color: '#fff', fontSize: '15px' },
-                },
-                h(
-                  'span',
-                  {
-                    style:
-                      s.mode === 'box' ? { background: s.hi, padding: '0 5px', borderRadius: '3px' } : { color: s.hi },
-                  },
-                  s.upper ? 'WORD' : 'word',
-                ),
-              ),
-              h('span', { class: 'c', style: { display: 'block' } }, h('b', null, n)),
-            ),
-          ),
-        ),
-      );
-      const num = (l, k, a, z, stp = 1) =>
-        slider(
-          l,
-          () => ({ ...CAPS, ...c.style })[k],
-          v => {
-            c.style[k] = v;
-          },
-          a,
-          z,
-          stp,
-          CAPS[k],
-        );
-      b.append(
-        field(
-          'Font',
-          select([...fontSet], st.font, v => capStyle({ font: v })),
-        ),
-        field(
-          'Colors',
-          h('input', {
-            type: 'color',
-            value: st.color,
-            'aria-label': 'Text color',
-            onchange: e => capStyle({ color: e.target.value }),
-          }),
-          h('input', {
-            type: 'color',
-            value: st.hi,
-            'aria-label': 'Highlight color',
-            onchange: e => capStyle({ hi: e.target.value }),
-          }),
-          h('input', {
-            type: 'color',
-            value: st.stroke,
-            'aria-label': 'Outline color',
-            onchange: e => capStyle({ stroke: e.target.value }),
-          }),
-        ),
-        num('Size', 'size', 20, 200),
-        num('Position', 'y', 5, 95),
-        num('Outline', 'strokeW', 0, 30),
-        num('Line length', 'max', 8, 60),
-        check('Always one line', st.single, v => capStyle({ single: v })),
-        check('Capital letters', st.upper, v => capStyle({ upper: v })),
-        check('Dark background', !!st.bg, v => capStyle({ bg: v ? '#000000b0' : '' })),
-        h(
-          'button',
-          {
-            class: 'b',
-            onclick: () =>
-              A.edit('Regroup captions', () => {
-                c.items = M.chunkWords(
-                  c.items.flatMap(i => (i.words?.length ? i.words : M.spreadWords(i.text, i.s, i.e))),
-                  { max: c.style.max || CAPS.max },
-                );
-              }),
-          },
-          'Regroup lines to this length',
-        ),
-      );
-    }
-  };
+  // the Captions tab lives in captions.js
   P.pauses = async () => {
     const q = A.q;
     let min = 0.6;
@@ -1825,6 +1436,8 @@ export function buildPanels(A) {
                   },
                   'Speed ramp',
                 ),
+                ramp &&
+                  h('button', { class: 'b', onclick: () => P.show('clip', 'keys') }, 'Edit the speed curve'),
                 h(
                   'button',
                   {
