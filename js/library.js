@@ -976,6 +976,11 @@ async function swap(e, back) {
     e.albums = now;
     saveKV('albums');
   }
+  if (e.people) {
+    [lib.people, e.people] = [e.people, lib.people];
+    saveKV('people');
+    emit('faces');
+  }
   if (e.folders) {
     [lib.folders, e.folders] = [e.folders, lib.folders];
     saveKV('folders');
@@ -1011,6 +1016,8 @@ async function travel(from, to, back) {
   emit('selection');
   tell(`${back ? 'Undid' : 'Redid'} ${e.label}`, 1600);
 }
+// For other views: a message with an undo button for the newest change.
+export const tellUndo = (msg) => tell(msg, 5000, undoFor(past.at(-1)));
 export const undoLast = () => travel(past, future, true);
 export const redoLast = () => travel(future, past, false);
 // Undo offered on a message only takes back the change that message is about.
@@ -2041,6 +2048,11 @@ export function photoMenu(a) {
         }
       },
     },
+    L.src.type === 'person' && {
+      label: 'Not ' + (personName(L.src.id) || 'this person'),
+      icon: 'user-round',
+      fn: () => whoDlg(selected().flatMap((r) => r.faces.filter((f) => f.person === L.src.id).map((f) => [r, f]))),
+    },
     { label: 'Info and keywords', icon: 'info', fn: () => dialog(n > 1 ? n + ' photos' : selected()[0].name, infoPanel(selected())) },
     { label: 'Keywords from what is in the photo', icon: 'tag', fn: () => autoKeywords() },
     { label: 'Rename', icon: 'pencil', fn: renameDlg },
@@ -2060,7 +2072,7 @@ export async function analyze(rs) {
       const E = engine();
       r.tags = await AI.sceneTags(E, s);
       const f = await AI.faces(E, s);
-      r.faces = f.map((x, i) => ({ box: x.box, open: x.open, focus: x.focus, emb: x.emb, person: r.faces?.[i]?.person }));
+      r.faces = f.map((x, i) => ({ box: x.box, open: x.open, focus: x.focus, emb: x.emb, ...kept(r.faces, x.box) }));
       stats(r, s);
       assignPeople(r);
       savePhoto(r);
@@ -2069,6 +2081,14 @@ export async function analyze(rs) {
   refreshLib();
   emit('faces');
 }
+// Names and corrections stay with the face they were given to when a photo is analyzed again.
+const kept = (old, b) => {
+  const f = old?.find(
+    (q) =>
+      Math.abs(q.box[0] + q.box[2] / 2 - b[0] - b[2] / 2) < b[2] * 0.4 && Math.abs(q.box[1] + q.box[3] / 2 - b[1] - b[3] / 2) < b[3] * 0.4,
+  );
+  return f ? { person: f.person, not: f.not, skip: f.skip } : {};
+};
 function stats(r, s) {
   const pl = AI.plain(engine(), s),
     {
@@ -2125,6 +2145,45 @@ export function phash(c) {
   for (let y = 0; y < 8; y++) for (let i = 0; i < 8; i++) s += g(y * 9 + i) > g(y * 9 + i + 1) ? 1 : 0;
   return s;
 }
+// Groups of photos that look the same. Hashes that differ in 5 bits or fewer must agree on at least one of 6 slices,
+// so only photos that share a slice are compared and a large library takes seconds.
+export function lookalikes(rs, max = 5) {
+  const pop = (v) => {
+    v -= (v >>> 1) & 0x55555555;
+    v = (v & 0x33333333) + ((v >>> 2) & 0x33333333);
+    return (((v + (v >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24;
+  };
+  const n = rs.length,
+    hi = new Int32Array(n),
+    lo = new Int32Array(n),
+    ar = rs.map((r) => (r.w && r.h ? r.w / r.h : 0)),
+    cuts = [0, 11, 22, 33, 44, 54, 64],
+    tabs = Array.from({ length: 6 }, () => new Map());
+  rs.forEach((r, i) => {
+    hi[i] = parseInt(r.phash.slice(0, 32), 2);
+    lo[i] = parseInt(r.phash.slice(32), 2);
+    tabs.forEach((t, k) => {
+      const key = r.phash.slice(cuts[k], cuts[k + 1]);
+      t.get(key)?.push(i) || t.set(key, [i]);
+    });
+  });
+  const used = new Uint8Array(n),
+    out = [];
+  for (let i = 0; i < n; i++) {
+    if (used[i]) continue;
+    const g = [];
+    tabs.forEach((t, k) => {
+      for (const j of t.get(rs[i].phash.slice(cuts[k], cuts[k + 1])))
+        if (j !== i && !used[j] && pop(hi[i] ^ hi[j]) + pop(lo[i] ^ lo[j]) <= max && (!ar[i] || !ar[j] || Math.abs(ar[i] - ar[j]) < 0.05)) {
+          used[j] = 1;
+          g.push(rs[j]);
+        }
+    });
+    used[i] = 1;
+    if (g.length) out.push([rs[i], ...g]);
+  }
+  return out;
+}
 export const ham = (a, b) => {
   let n = 0;
   for (let i = 0; i < 64; i++) n += a[i] !== b[i];
@@ -2132,12 +2191,14 @@ export const ham = (a, b) => {
 };
 export function assignPeople(r) {
   for (const f of r.faces || []) {
-    if (f.person || !f.emb) continue;
+    if (f.person || f.skip || !f.emb) continue;
+    // two faces in one photo are two people
+    const here = new Set(r.faces.map((q) => q.person).filter(Boolean));
     let best = null,
       bs = 0.55;
-    for (const o of all())
+    for (const o of lib.photos.values())
       for (const g of o.faces || []) {
-        if (g === f || !g.person || !g.emb) continue;
+        if (g === f || !g.person || !g.emb || here.has(g.person) || f.not?.includes(g.person)) continue;
         const v = AI.samePerson(f.emb, g.emb);
         if (v > bs) {
           bs = v;
@@ -2151,6 +2212,100 @@ export function assignPeople(r) {
     }
     f.person = best;
   }
+}
+export async function faceCrop(c, r, f) {
+  const u = await thumbURL(r);
+  if (!u) return;
+  const b = await createImageBitmap(await (await fetch(u)).blob()),
+    z = Math.max(f.box[2] * b.width, f.box[3] * b.height) * 1.6,
+    x = (f.box[0] + f.box[2] / 2) * b.width - z / 2,
+    y = (f.box[1] + f.box[3] / 2) * b.height - z / 2;
+  c.getContext('2d').drawImage(b, x, y, z, z, 0, 0, c.width, c.height);
+}
+export const personName = (id) => lib.people.find((p) => p.id === id)?.name || '';
+// Every change to who is who goes through here, so it can be undone. list: [photo, face, new person id, '' for a new person, or null for "not a face to track"]
+export function setPeople(list, label) {
+  const rs = [...new Set(list.map((x) => x[0]))];
+  note({ label, was: grab(rs, ['faces']), people: clone(lib.people) });
+  let made = null;
+  for (const [, f, to] of list) {
+    if (f.person && f.person !== to) f.not = [...new Set([...(f.not || []), f.person])];
+    if (to === null) {
+      f.person = undefined;
+      f.skip = true;
+      continue;
+    }
+    if (to === '' && !made) lib.people.push({ id: (made = uid()), name: '' });
+    f.person = to || made;
+    f.not = f.not?.filter((x) => x !== f.person);
+    f.skip = undefined;
+  }
+  rs.forEach((r) => savePhoto(r));
+  saveKV('people');
+  emit('faces');
+  return made;
+}
+export function mergePeople(to, rest) {
+  const list = [];
+  for (const r of lib.photos.values()) for (const f of r.faces || []) if (rest.includes(f.person)) list.push([r, f, to]);
+  const nm = [to, ...rest].map(personName).find(Boolean) || '';
+  setPeople(list, 'merging people');
+  for (const [, f] of list) f.not = f.not?.filter((x) => !rest.includes(x));
+  lib.people = lib.people.filter((p) => !rest.includes(p.id)).map((p) => (p.id === to ? { ...p, name: nm } : p));
+  saveKV('people');
+  tell(nm ? `Merged into ${nm}.` : 'Merged.', 5000, undoFor(past.at(-1)));
+}
+// Correct who is in the picture. list: [photo, face] pairs that all get the same answer.
+export function whoDlg(list, done) {
+  const now = list[0][1].person;
+  const named = lib.people.filter((p) => p.name && p.id !== now).sort((a, b) => byName(a.name, b.name));
+  const set = (to, msg) => {
+    d.close();
+    setPeople(
+      list.map(([r, f]) => [r, f, to]),
+      'a change of person',
+    );
+    refreshLib();
+    done?.();
+    tell(msg, 5000, undoFor(past.at(-1)));
+  };
+  const i = h('input', { type: 'text', placeholder: 'Type a name', 'aria-label': 'Name', list: 'whol' });
+  const use = () => {
+    const v = i.value.trim();
+    if (!v) return;
+    const p = lib.people.find((q) => q.name.toLowerCase() === v.toLowerCase());
+    if (p) return set(p.id, `Now ${p.name}.`);
+    d.close();
+    const id = setPeople(
+      list.map(([r, f]) => [r, f, '']),
+      'a change of person',
+    );
+    lib.people.find((q) => q.id === id).name = v;
+    saveKV('people');
+    refreshLib();
+    done?.();
+    tell(`Now ${v}.`, 5000, undoFor(past.at(-1)));
+  };
+  i.onkeydown = (e) => {
+    if (e.key === 'Enter') use();
+  };
+  const d = dialog(
+    'Who is this?',
+    [
+      h('label.fl', 'Name', i),
+      h(
+        'datalist#whol',
+        named.map((p) => h('option', { value: p.name })),
+      ),
+      h(
+        'div.list',
+        named.slice(0, 40).map((p) => h('button', { onclick: () => set(p.id, `Now ${p.name}.`) }, p.name)),
+        h('button', { onclick: () => set('', 'Moved to a new person.') }, 'Someone else, not named yet'),
+        h('button', { onclick: () => set(null, 'This face is left out of People.') }, 'Not a face, or do not track it'),
+      ),
+    ],
+    [{ label: 'Cancel' }, { label: 'Save', primary: true, fn: () => (use(), false) }],
+  );
 }
 
 // ---------- info ----------
@@ -2287,7 +2442,27 @@ export function infoPanel(rs) {
         'Settings',
         [ex.fl && Math.round(ex.fl) + ' mm', ex.f && 'f/' + ex.f, fmtShutter(ex.t), ex.iso && 'ISO ' + ex.iso].filter(Boolean).join('  '),
       ),
-      KV('Faces', r.faces?.length),
+      r.faces?.length > 0 &&
+        h(
+          'div.kws',
+          h('small', 'People:'),
+          r.faces
+            .filter((f) => !f.skip)
+            .map((f) => {
+              const c = h('canvas', { width: 64, height: 64 });
+              faceCrop(c, r, f).catch(() => {});
+              const b = h(
+                'button.kw.face',
+                {
+                  'aria-label': 'Change who this is',
+                  onclick: () => whoDlg([[r, f]], () => (b.lastChild.textContent = personName(f.person) || 'Add a name')),
+                },
+                c,
+                h('span', personName(f.person) || 'Add a name'),
+              );
+              return b;
+            }),
+        ),
       KV('Folder', r.folder),
       r.attr &&
         h(

@@ -1,34 +1,58 @@
 // People, map, slideshow, PDF print and book, and web galleries.
-import { app, renderCanvas, batch } from './core.js';
-import { lib, thumbURL, saveKV, savePhoto, emit } from './store.js';
-import { selected, go, analyze, L, setAll } from './library.js';
+import { app, renderCanvas, batch, AI } from './core.js';
+import { lib, thumbURL, saveKV, savePhoto, on, emit } from './store.js';
+import { selected, go, analyze, L, setAll, faceCrop, mergePeople, personName } from './library.js';
 import { saveAll, save, nameFor } from './export.js';
 import { h, icon, btn, tbtn, toast, dialog, canvas, toBlob, clamp, loadScript, loadJSON } from './util.js';
 const back = () => btn('arrow-left', 'Back to library', () => emit('view', 'library'));
 
 // ---------- people ----------
+let seenOnce = false,
+  shownIn = null;
+on((t) => t === 'faces' && app.view === 'people' && shownIn && people(shownIn));
 export async function people(root) {
+  shownIn = root;
   const all = [...lib.photos.values()],
     G = new Map();
   for (const r of all) for (const f of r.faces || []) if (f.person) (G.get(f.person) || G.set(f.person, []).get(f.person)).push([r, f]);
-  const list = [...G].sort((a, b) => b[1].length - a[1].length),
+  // Named people first, then the ones seen most. People seen in one photo only wait behind a button.
+  const full = [...G].sort((a, b) => !!personName(b[0]) - !!personName(a[0]) || b[1].length - a[1].length),
+    once = full.filter(([id, l]) => l.length < 2 && !personName(id)),
+    list = seenOnce || full.length - once.length < 1 ? full : full.filter((x) => !once.includes(x)),
     un = all.filter((r) => !r.faces);
   const pick = new Set();
-  const face = async (c, r, f) => {
-    const u = await thumbURL(r);
-    if (!u) return;
-    const b = await createImageBitmap(await (await fetch(u)).blob()),
-      z = Math.max(f.box[2] * b.width, f.box[3] * b.height) * 1.6,
-      x = (f.box[0] + f.box[2] / 2) * b.width - z / 2,
-      y = (f.box[1] + f.box[3] / 2) * b.height - z / 2;
-    c.getContext('2d').drawImage(b, x, y, z, z, 0, 0, c.width, c.height);
+  // The average face of each person, to suggest that an unnamed group is someone already named.
+  const mean = ([, fs]) => {
+    const l = fs.filter((x) => x[1].emb).slice(0, 40);
+    if (!l.length) return null;
+    const m = l[0][1].emb.map((_, i) => l.reduce((a, x) => a + x[1].emb[i], 0)),
+      n = Math.hypot(...m) || 1;
+    return m.map((v) => v / n);
+  };
+  const known = full.filter(([id]) => personName(id)).map((x) => [x[0], mean(x)]);
+  const guess = (x) => {
+    if (personName(x[0]) || !known.length) return null;
+    const m = mean(x),
+      not = new Set(x[1].flatMap(([, f]) => f.not || []));
+    let best = null,
+      bs = 0.42;
+    for (const [id, k] of known) {
+      if (!m || !k || not.has(id)) continue;
+      const v = AI.samePerson(m, k);
+      if (v > bs) {
+        bs = v;
+        best = id;
+      }
+    }
+    return best;
   };
   const g = h(
     'div.ppl',
     list.map(([id, fs]) => {
       const p = lib.people.find((q) => q.id === id) || (lib.people.push({ id, name: '' }), lib.people.at(-1)),
         c = h('canvas', { width: 180, height: 180 });
-      face(c, ...fs[0]).catch(() => {});
+      faceCrop(c, ...fs[0]).catch(() => {});
+      const sure = guess([id, fs]);
       const e = h(
         'div.pp',
         h(
@@ -63,29 +87,27 @@ export async function people(root) {
           },
         }),
         h('small', fs.length + (fs.length === 1 ? ' photo' : ' photos')),
+        sure && tbtn(`Is this ${personName(sure)}?`, () => join([sure, id])),
       );
       return e;
     }),
   );
   let mrg = false;
   function join(ids) {
-    const [to, ...rest] = ids;
-    for (const r of all) {
-      let ch = false;
-      for (const f of r.faces || [])
-        if (rest.includes(f.person)) {
-          f.person = to;
-          ch = true;
-        }
-      if (ch) savePhoto(r);
-    }
-    const nm = ids.map((i) => lib.people.find((p) => p.id === i)?.name).find(Boolean);
-    lib.people = lib.people.filter((p) => !rest.includes(p.id));
-    const t = lib.people.find((p) => p.id === to);
-    if (t && nm) t.name = nm;
-    saveKV('people');
+    mergePeople(ids[0], ids.slice(1));
     people(root);
   }
+  if (list.length < full.length)
+    g.append(
+      h(
+        'div.empty',
+        { style: { gridColumn: '1 / -1' } },
+        tbtn(`Show ${once.length} ${once.length === 1 ? 'person' : 'people'} seen once`, () => {
+          seenOnce = true;
+          people(root);
+        }),
+      ),
+    );
   root.replaceChildren(
     h(
       'div.vh',

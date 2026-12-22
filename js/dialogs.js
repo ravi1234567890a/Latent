@@ -4,10 +4,10 @@ import { app, engine, load, withPhoto, prepare, commit, renderCanvas, refreshThu
 import { D, refresh, setBusy } from './stage.js';
 import { lib, addPhoto, dbPut, dbKeys, thumbURL, saveKV, savePhoto, emit } from './store.js';
 import { ACCEPT, RAW_EXT, IMG_EXT, kindOf, readExif, rawThumb, decode, MAXDIM } from './decode.js';
-import { L, selected, refreshLib, setAll, rateRow, phash, ham, go, analyze } from './library.js';
+import { L, selected, refreshLib, setAll, rateRow, phash, ham, go, analyze, lookalikes, tellUndo } from './library.js';
 import { matchTo, allPresets, presetRecipe } from './panels.js';
 import { EXPORT_DEF, FORMATS, exportOne, saveAll, nameFor } from './export.js';
-import { complete, defaults, effective } from './params.js';
+import { complete, defaults, effective, isEdited } from './params.js';
 import { h, btn, tbtn, toast, dialog, job, clone, uid, canvas, toBlob, clamp, sleep, fmtShutter } from './util.js';
 
 const sha = async (b) => [...new Uint8Array(await crypto.subtle.digest('SHA-1', b))].map((x) => x.toString(16).padStart(2, '0')).join('');
@@ -1298,70 +1298,121 @@ export async function duplicates(root) {
       r.phash = phash(c);
       savePhoto(r, true);
     });
-  const used = new Set(),
-    G = [];
-  for (const a of all) {
-    if (used.has(a.id) || !a.phash) continue;
-    const g = [a];
-    for (const b of all)
-      if (
-        b !== a &&
-        !used.has(b.id) &&
-        b.phash &&
-        ham(a.phash, b.phash) < 6 &&
-        Math.abs((a.w || 1) / (a.h || 1) - (b.w || 1) / (b.h || 1)) < 0.05
-      )
-        g.push(b);
-    if (g.length > 1) {
-      g.forEach((x) => used.add(x.id));
-      g.sort((x, y) => (y.w || 0) * (y.h || 0) - (x.w || 0) * (x.h || 0) || (y.size || 0) - (x.size || 0));
-      G.push(g);
-    }
+  // The copy you worked on is the one to keep: picked, then rated, then edited, then RAW, then the most pixels.
+  const worth = (r) => [r.flag || 0, r.rating || 0, +isEdited(r.p), +(r.kind === 'raw'), (r.w || 0) * (r.h || 0), r.size || 0];
+  const better = (a, b) => {
+    const x = worth(a),
+      y = worth(b),
+      i = x.findIndex((v, k) => v !== y[k]);
+    return i < 0 ? 0 : y[i] - x[i];
+  };
+  const apart = (lib.settings.notDup ||= []);
+  let G = lookalikes(all.filter((r) => r.phash)).filter((g) => !apart.some((s) => g.every((r) => s.includes(r.id))));
+  G.forEach((g) => g.sort(better));
+  const keep = new Set(G.map((g) => g[0].id));
+  const shown = 60;
+  const group = (g) => {
+    const cells = g.map((r) => {
+      const im = h('img', { alt: r.name });
+      thumbURL(r).then((u) => {
+        im.src = u || '';
+      });
+      const st = h('small');
+      const b = h(
+        'button.ic',
+        {
+          title: 'Keep or drop this one',
+          onclick: () => {
+            keep.has(r.id) ? keep.delete(r.id) : keep.add(r.id);
+            if (!g.some((x) => keep.has(x.id))) keep.add(r.id); // one of each group always stays
+            mark();
+          },
+        },
+        im,
+        h('span', r.name),
+        h(
+          'small',
+          [`${r.w || '?'} × ${r.h || '?'}`, r.kind === 'raw' && 'RAW', r.rating && '★'.repeat(r.rating), isEdited(r.p) && 'Edited']
+            .filter(Boolean)
+            .join('  '),
+        ),
+        st,
+      );
+      return { b, r, st };
+    });
+    const mark = () => {
+      for (const { b, r, st } of cells) {
+        const k = keep.has(r.id);
+        b.classList.toggle('s', k);
+        b.setAttribute('aria-pressed', k);
+        st.textContent = k ? 'Keep' : 'Extra';
+      }
+      count();
+    };
+    const row = h(
+      'div.dg',
+      cells.map((c) => c.b),
+      h(
+        'div.dga',
+        tbtn('Compare', () => {
+          app.sel = new Set(g.map((r) => r.id));
+          emit('compare');
+        }),
+        tbtn('Stack', () => {
+          setAll(g, { stack: uid(), cover: undefined });
+          drop();
+          tellUndo(`Stacked ${g.length} photos.`);
+        }),
+        tbtn('Not the same', () => {
+          apart.push(g.map((r) => r.id));
+          saveKV('settings');
+          drop();
+        }),
+      ),
+    );
+    const drop = () => {
+      G = G.filter((x) => x !== g);
+      row.remove();
+      count();
+    };
+    mark();
+    return row;
+  };
+  const extras = () => G.flatMap((g) => g.filter((r) => !keep.has(r.id)));
+  const title = h('b'),
+    pickBtn = tbtn('Review extras', () => {
+      const ids = extras().map((r) => r.id);
+      go({ type: 'ids', ids, name: 'Duplicates' });
+      app.sel = new Set(ids);
+      L.selecting = true;
+      emit('view', 'library');
+      refreshLib();
+    });
+  function count() {
+    const n = extras().length;
+    title.textContent = G.length ? `${G.length} group${G.length > 1 ? 's' : ''} of look-alikes` : 'No duplicates found';
+    pickBtn.hidden = !n;
+    pickBtn.lastChild.textContent = `Select ${n} extra${n === 1 ? '' : 's'}`;
   }
+  const list = h('div.dups');
+  const more = tbtn('Show more', () => fill());
+  let at = 0;
+  const fill = () => {
+    list.append(...G.slice(at, (at += shown)).map(group));
+    more.hidden = at >= G.length;
+    list.append(more);
+  };
   root.replaceChildren(
     h(
       'div.vh',
       btn('arrow-left', 'Back to library', () => emit('view', 'library')),
-      h('b', G.length ? `${G.length} group${G.length > 1 ? 's' : ''} of look-alikes` : 'No duplicates found'),
+      title,
       h('span.sp'),
-      G.length > 0 &&
-        tbtn('Select all but the largest', () => {
-          app.sel = new Set(G.flatMap((g) => g.slice(1).map((r) => r.id)));
-          go2();
-        }),
+      pickBtn,
     ),
-    h(
-      'div.dups',
-      G.map((g) =>
-        h(
-          'div.dg',
-          g.map((r, i) => {
-            const im = h('img', { alt: r.name });
-            thumbURL(r).then((u) => {
-              im.src = u || '';
-            });
-            return h(
-              'button.ic',
-              { onclick: () => emit('goto', r) },
-              im,
-              h('span', `${r.name}${i ? '' : ' (largest)'}`),
-              h('small', `${r.w || '?'} × ${r.h || '?'}`),
-            );
-          }),
-          tbtn('Compare', () => {
-            app.sel = new Set(g.map((r) => r.id));
-            emit('compare');
-          }),
-        ),
-      ),
-    ),
+    h('p.hint.duh', { hidden: !G.length }, 'Tap a photo to keep it or mark it as an extra. Nothing is deleted from here.'),
+    list,
   );
-  function go2() {
-    const ids = [...app.sel];
-    go({ type: 'ids', ids, name: 'Smaller duplicates' });
-    app.sel = new Set(ids);
-    L.selecting = true;
-    emit('view', 'library');
-    refreshLib();
-  }
+  fill();
+  count();
 }
