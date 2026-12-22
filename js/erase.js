@@ -138,7 +138,6 @@ export async function erase(work, { data, w, h, hole, way, key }) {
     flip = way === 'flip';
   let left = hole,
     use = way !== 'patches';
-  const odds = [];
   for (const [i, t] of tiles.entries()) {
     const k = `${key}:${flip ? 'f' : ''}${i}`,
       small = await work('eraseIn', { data, w, h, hole: left, t, flip });
@@ -168,9 +167,7 @@ export async function erase(work, { data, w, h, hole, way, key }) {
     const r = await work('eraseOut', { data, w, h, hole: left, t, flip, out, low: small.rgb, way: out ? (flip ? 'mix' : way) : 'patches' });
     data = r.data;
     left = r.left;
-    odds.push(+r.odd.toFixed(3));
   }
-  globalThis.latentOdds = odds;
   return data;
 }
 export { start as warmUp };

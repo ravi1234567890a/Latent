@@ -48,6 +48,7 @@ Nothing in Latent was generated. Every photo, look, model and icon comes from th
 - **People, face and tap-to-select models:** MediaPipe by Google (Apache 2.0)
 - **Face grouping:** MobileFaceNet from the Human library by Vladimir Mandic (MIT)
 - **Enlarging:** ESRGAN Slim from UpscalerJS by Kevin Scott (MIT)
+- **Object removal:** [MI-GAN](https://github.com/Picsart-AI-Research/MI-GAN) by Picsart AI Research (MIT, code and weights). The network was taken out of the ONNX file in the `migan-onnx` npm package and stored with 16-bit weights.
 - **AI runtime:** ONNX Runtime Web by Microsoft (MIT)
 - **RAW files:** LibRaw, through libraw-wasm (ISC, LGPL)
 - **HEIC files:** libheif and libde265, through libheif-js (LGPL 3.0)
