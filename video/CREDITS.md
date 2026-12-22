@@ -38,3 +38,4 @@ Big Buck Bunny, Tears of Steel and Sintel are shortened and re-encoded excerpts.
 - People and faces: MediaPipe, Apache 2.0. https://github.com/google-ai-edge/mediapipe
 - Fonts: Fontsource, OFL and Apache. https://fontsource.org
 - Icons: Lucide, ISC. https://lucide.dev
+- Camera log color spaces: matrices worked out with colour-science, BSD 3-Clause, which the tests also compare against. https://www.colour-science.org

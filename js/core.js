@@ -11,8 +11,34 @@ import { canvas, clone, clamp, toBlob, loadJSON, uid, job, toast } from './util.
 
 export const app = { E: null, cur: null, s: null, sel: new Set(), view: 'library', autoSync: false };
 export const engine = () => (app.E ||= new Engine());
+// When the browser takes the graphics chip away, start again with a fresh engine. Phones do this to pages in the background.
+let reviving = null,
+  losses = [];
+export const revive = () =>
+  (reviving ||= (async () => {
+    const now = Date.now();
+    losses = [...losses.filter((t) => now - t < 6e4), now];
+    if (losses.length > 3)
+      throw new Error('This device keeps running out of graphics memory. Close other tabs, then reload. Your edits are saved.');
+    if (losses.length > 1) keep = 1; // probably short of memory, so hold on to less
+    order.length = 0;
+    loading.clear();
+    for (let i = 0; ; i++) {
+      while (document.hidden) await new Promise((r) => document.addEventListener('visibilitychange', r, { once: true }));
+      await new Promise((r) => setTimeout(r, 250 * 2 ** i));
+      try {
+        const E = new Engine();
+        E.alive();
+        app.E = E;
+        emit('engine', E);
+        return E;
+      } catch (e) {
+        if (i > 4) throw new Error('The browser has not given the graphics chip back. Reload to go on. Your edits are saved.');
+      }
+    }
+  })().finally(() => (reviving = null)));
 const small = matchMedia('(pointer:coarse)').matches;
-const keep = small ? 1 : 3;
+let keep = small ? 1 : 3;
 const order = [];
 const pinned = new Map();
 const loading = new Map();
@@ -47,8 +73,12 @@ export async function lensFor(rec, w, h) {
 }
 export async function load(rec, pin) {
   await hist(rec); // history starts from the state before the first edit
-  const E = engine();
   if (pin) pinned.set(rec.id, (pinned.get(rec.id) || 0) + 1);
+  return source(rec);
+}
+async function source(rec) {
+  if (engine().lost) await revive();
+  const E = engine();
   if (E.sources.has(rec.id)) {
     order.splice(order.indexOf(rec.id), 1);
     order.push(rec.id);
@@ -59,6 +89,7 @@ export async function load(rec, pin) {
     // RAW photos edited before raw version 2 keep the development they were edited with.
     const old = rec.kind === 'raw' && !rec.rv && !!rec.touched && !!rec.matched,
       d = await decode(await fileBlob(rec), rec.name, Math.min(MAXDIM, E.max), old);
+    if (E.lost) return source(rec); // reset while the file was opening
     const s = E.addSource(rec.id, d.img, d.w, d.h, { headroom: d.headroom });
     s.file = rec.file;
     s.rec = rec;
@@ -79,6 +110,7 @@ export async function load(rec, pin) {
     }
     s.lens = await lensFor(rec, d.w, d.h).catch(() => null);
     s.lensKey = rec.p.lens;
+    if (E.lost) return source(rec);
     order.push(rec.id);
     for (const id of [...order]) {
       if (order.length <= keep) break;
@@ -88,7 +120,7 @@ export async function load(rec, pin) {
     }
     E.trim();
     return s;
-  })().finally(() => loading.delete(rec.id));
+  })().finally(() => loading.get(rec.id) === pr && loading.delete(rec.id));
   loading.set(rec.id, pr);
   return pr;
 }
@@ -97,9 +129,13 @@ export const unpin = (rec) => {
   n > 0 ? pinned.set(rec.id, n) : pinned.delete(rec.id);
 };
 export async function withPhoto(rec, fn) {
-  const s = await load(rec, true);
+  let s;
   try {
+    s = await load(rec, true);
     return await fn(s);
+  } catch (e) {
+    if (!s || (engine().sources.get(rec.id) === s && !engine().lost)) throw e;
+    return await fn(await source(rec)); // the graphics chip was reset halfway, so do it once more
   } finally {
     unpin(rec);
   }

@@ -391,102 +391,195 @@ function refiner(small, ax, ay) {
       i = b * g.w + a;
     return (g.a[i] * (1 - p) + g.a[i + 1] * p) * (1 - q) + (g.a[i + g.w] * (1 - p) + g.a[i + g.w + 1] * p) * q;
   };
-  return (cam, k) => {
-    const out = [],
+  // Looks up the corners of photo i in photo j. look(x, y) sets o to the expected place in j, or returns false.
+  const track = (i, j, look, o) => {
+    const A = G[i],
+      B = G[j],
       r = 7,
-      m = (2 * r + 1) ** 2;
-    for (let i = 0; i < G.length; i++)
-      for (let j = 0; j < G.length; j++) {
-        if (i === j || !cam[i] || !cam[j]) continue;
-        const A = G[i],
-          B = G[j],
-          to = place(cam[j], k, [ax[j], ay[j]]),
-          o = [0, 0],
-          a = [],
-          b = [];
-        const look = (x, y) => {
-          const p = [(x + 0.5 - A.w / 2) / A.L, (y + 0.5 - A.h / 2) / A.L];
-          if (!to(app(cam[i].R, ray(p, cam[i].f, k)), o)) return false;
-          o[0] = o[0] * B.w - 0.5;
-          o[1] = o[1] * B.h - 0.5;
-          return o[0] > 1 && o[1] > 1 && o[0] < B.w - 2 && o[1] < B.h - 2;
-        };
-        for (const [x, y] of spots[i]) {
-          if (!look(x, y)) continue;
-          const mid = [...o],
-            T = new Float32Array(m);
-          let ok = true,
-            ms = 0;
-          for (let v = -r, n = 0; v <= r && ok; v++)
-            for (let u = -r; u <= r; u++, n++) {
-              if (!look(x + u, y + v)) {
-                ok = false;
-                break;
-              }
-              ms += T[n] = read(B, o[0], o[1]);
-            }
-          if (!ok) continue;
-          ms /= m;
-          let dx = 0,
-            dy = 0,
-            like = 0;
-          for (let t = 0; t < 12; t++) {
-            const V = new Float32Array(m),
-              gx = new Float32Array(m),
-              gy = new Float32Array(m);
-            let s = 0,
-              vv = 0,
-              tt = 0,
-              vt = 0;
-            for (let v = -r, n = 0; v <= r; v++)
-              for (let u = -r; u <= r; u++, n++) {
-                const X = x + u + dx,
-                  Y = y + v + dy;
-                s += V[n] = read(A, X, Y);
-                gx[n] = read(A, X + 0.5, Y) - read(A, X - 0.5, Y) || 0;
-                gy[n] = read(A, X, Y + 0.5) - read(A, X, Y - 0.5) || 0;
-              }
-            s /= m;
-            for (let n = 0; n < m; n++) {
-              vv += (V[n] - s) ** 2;
-              tt += (T[n] - ms) ** 2;
-              vt += (V[n] - s) * (T[n] - ms);
-            }
-            like = vt / Math.sqrt(vv * tt || 1);
-            const g = Math.sqrt(vv / (tt || 1)); // brightness may differ
-            let xx = 0,
-              yy = 0,
-              xy = 0,
-              ex = 0,
-              ey = 0;
-            for (let n = 0; n < m; n++) {
-              const e = (T[n] - ms) * g - (V[n] - s);
-              xx += gx[n] * gx[n];
-              yy += gy[n] * gy[n];
-              xy += gx[n] * gy[n];
-              ex += gx[n] * e;
-              ey += gy[n] * e;
-            }
-            const D = xx * yy - xy * xy;
-            if (D < 1e-3) break;
-            const p = (yy * ex - xy * ey) / D,
-              q = (xx * ey - xy * ex) / D;
-            dx += p;
-            dy += q;
-            if (!(Math.hypot(dx, dy) < 9) || x + dx < r + 2 || y + dy < r + 2 || x + dx > A.w - r - 3 || y + dy > A.h - r - 3) {
-              like = 0;
-              break;
-            }
-            if (Math.hypot(p, q) < 0.01) break;
+      m = (2 * r + 1) ** 2,
+      a = [],
+      b = [];
+    for (const [x, y] of spots[i]) {
+      if (!look(x, y)) continue;
+      const mid = [...o],
+        T = new Float32Array(m);
+      let ok = true,
+        ms = 0;
+      for (let v = -r, n = 0; v <= r && ok; v++)
+        for (let u = -r; u <= r; u++, n++) {
+          if (!look(x + u, y + v)) {
+            ok = false;
+            break;
           }
-          if (like < 0.9) continue;
-          a.push([(x + dx + 0.5 - A.w / 2) / A.L, (y + dy + 0.5 - A.h / 2) / A.L]);
-          b.push([(mid[0] + 0.5 - B.w / 2) / B.L, (mid[1] + 0.5 - B.h / 2) / B.L]);
+          ms += T[n] = read(B, o[0], o[1]);
         }
-        if (a.length >= 8) out.push({ i, j, a, b });
+      if (!ok) continue;
+      ms /= m;
+      let dx = 0,
+        dy = 0,
+        like = 0;
+      for (let t = 0; t < 12; t++) {
+        const V = new Float32Array(m),
+          gx = new Float32Array(m),
+          gy = new Float32Array(m);
+        let s = 0,
+          vv = 0,
+          tt = 0,
+          vt = 0;
+        for (let v = -r, n = 0; v <= r; v++)
+          for (let u = -r; u <= r; u++, n++) {
+            const X = x + u + dx,
+              Y = y + v + dy;
+            s += V[n] = read(A, X, Y);
+            gx[n] = read(A, X + 0.5, Y) - read(A, X - 0.5, Y) || 0;
+            gy[n] = read(A, X, Y + 0.5) - read(A, X, Y - 0.5) || 0;
+          }
+        s /= m;
+        for (let n = 0; n < m; n++) {
+          vv += (V[n] - s) ** 2;
+          tt += (T[n] - ms) ** 2;
+          vt += (V[n] - s) * (T[n] - ms);
+        }
+        like = vt / Math.sqrt(vv * tt || 1);
+        const g = Math.sqrt(vv / (tt || 1)); // brightness may differ
+        let xx = 0,
+          yy = 0,
+          xy = 0,
+          ex = 0,
+          ey = 0;
+        for (let n = 0; n < m; n++) {
+          const e = (T[n] - ms) * g - (V[n] - s);
+          xx += gx[n] * gx[n];
+          yy += gy[n] * gy[n];
+          xy += gx[n] * gy[n];
+          ex += gx[n] * e;
+          ey += gy[n] * e;
+        }
+        const D = xx * yy - xy * xy;
+        if (D < 1e-3) break;
+        const p = (yy * ex - xy * ey) / D,
+          q = (xx * ey - xy * ex) / D;
+        dx += p;
+        dy += q;
+        if (!(Math.hypot(dx, dy) < 9) || x + dx < r + 2 || y + dy < r + 2 || x + dx > A.w - r - 3 || y + dy > A.h - r - 3) {
+          like = 0;
+          break;
+        }
+        if (Math.hypot(p, q) < 0.01) break;
       }
-    return out;
+      if (like < 0.9) continue;
+      a.push([(x + dx + 0.5 - A.w / 2) / A.L, (y + dy + 0.5 - A.h / 2) / A.L]);
+      b.push([(mid[0] + 0.5 - B.w / 2) / B.L, (mid[1] + 0.5 - B.h / 2) / B.L]);
+    }
+    return { i, j, a, b };
   };
+  return Object.assign(
+    (cam, k) => {
+      const out = [];
+      for (let i = 0; i < G.length; i++)
+        for (let j = 0; j < G.length; j++) {
+          if (i === j || !cam[i] || !cam[j]) continue;
+          const A = G[i],
+            B = G[j],
+            to = place(cam[j], k, [ax[j], ay[j]]),
+            o = [0, 0];
+          const look = (x, y) => {
+            const p = [(x + 0.5 - A.w / 2) / A.L, (y + 0.5 - A.h / 2) / A.L];
+            if (!to(app(cam[i].R, ray(p, cam[i].f, k)), o)) return false;
+            o[0] = o[0] * B.w - 0.5;
+            o[1] = o[1] * B.h - 0.5;
+            return o[0] > 1 && o[1] > 1 && o[0] < B.w - 2 && o[1] < B.h - 2;
+          };
+          const t = track(i, j, look, o);
+          if (t.a.length >= 8) out.push(t);
+        }
+      return out;
+    },
+    { track, G },
+  );
+}
+// Lines photos of the same view up with photo ref. small: ImageData about 1000 px long. first[i]: rough 3x3 match from ref to photo i, or null.
+// Gives, per photo, a 3x3 map from ref to it, with positions counted from the middle in units of the long side.
+export function alignFlat(small, ref, first) {
+  const R = refiner(small, [], []),
+    A = R.G[ref];
+  return small.map((_, i) => {
+    if (i === ref) return { H: I3, n: 1e4, error: 0 };
+    const B = R.G[i],
+      toPx = (g) => [g.L, 0, g.w / 2 - 0.5, 0, g.L, g.h / 2 - 0.5, 0, 0, 1],
+      start = [I3];
+    if (first[i]) start.push(mul(inv(toPx(B)), mul(first[i], toPx(A))));
+    let best = null;
+    for (let H of start) {
+      let res = null;
+      for (let round = 0; round < 3; round++) {
+        const o = [0, 0],
+          t = R.track(
+            ref,
+            i,
+            (x, y) => {
+              const p = app(H, [(x + 0.5 - A.w / 2) / A.L, (y + 0.5 - A.h / 2) / A.L, 1]);
+              o[0] = (p[0] / p[2]) * B.L + B.w / 2 - 0.5;
+              o[1] = (p[1] / p[2]) * B.L + B.h / 2 - 0.5;
+              return o[0] > 1 && o[1] > 1 && o[0] < B.w - 2 && o[1] < B.h - 2;
+            },
+            o,
+          );
+        if (t.a.length < 10) break;
+        // least squares, with moving things losing their say
+        const off = (M) =>
+          t.a.map((p, q) => {
+            const v = app(M, [p[0], p[1], 1]);
+            return Math.hypot(v[0] / v[2] - t.b[q][0], v[1] / v[2] - t.b[q][1]) * B.L;
+          });
+        let e = off(H);
+        for (let it = 0; it < 12; it++) {
+          const lim = Math.max(0.3, [...e].sort((x, y) => x - y)[e.length >> 1] * 1.5),
+            N = Array.from({ length: 8 }, () => new Array(8).fill(0)),
+            g = new Array(8).fill(0);
+          t.a.forEach(([x, y], q) => {
+            const [u, v] = t.b[q],
+              w = 1 / (1 + (e[q] / lim) ** 2) ** 2;
+            for (const [row, val] of [
+              [[x, y, 1, 0, 0, 0, -u * x, -u * y], u],
+              [[0, 0, 0, x, y, 1, -v * x, -v * y], v],
+            ])
+              for (let c = 0; c < 8; c++) {
+                g[c] += w * row[c] * val;
+                for (let d = 0; d < 8; d++) N[c][d] += w * row[c] * row[d];
+              }
+          });
+          for (let c = 0; c < 8; c++) {
+            // few matches must not twist the picture
+            const still = 1e-3 + (c > 5 ? 0.02 : 0);
+            N[c][c] += still;
+            g[c] += still * I3[c];
+          }
+          const h = solve(N, g);
+          if (!h) break;
+          H = [...h, 1];
+          e = off(H);
+        }
+        const near = e.filter((v) => v < 1.5).length;
+        res = { H, n: near, share: near / e.length, error: [...e].sort((x, y) => x - y)[e.length >> 1] };
+      }
+      if (!res || res.n < 10 || res.share < 0.4) continue;
+      // a sane match moves no corner far
+      const far = Math.max(
+        ...[
+          [-0.5, -0.4],
+          [0.5, -0.4],
+          [-0.5, 0.4],
+          [0.5, 0.4],
+        ].map(([x, y]) => {
+          const v = app(res.H, [x, y, 1]);
+          return Math.hypot(v[0] / v[2] - x, v[1] / v[2] - y);
+        }),
+      );
+      if (far < 0.2 && (!best || res.n > best.n)) best = res;
+    }
+    return best;
+  });
 }
 // Turns everything so the horizon is level and the middle of the view is straight ahead.
 export function level(cam) {
