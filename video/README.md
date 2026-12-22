@@ -18,6 +18,7 @@ Chrome, Edge, or Safari 26 and later. Format with `prettier --print-width 120 --
 | `js/gl.js` | WebGL2 compositor, grade shader, effects, masks, transitions |
 | `js/media.js` | Decoding, frame cache, filmstrips, waveforms, storage |
 | `js/projects.js` | Autosave, crash recovery, undo across reloads, versions, clean-up |
+| `js/source.js` | Source viewer, in and out points, subclips, missing files, light copies |
 | `js/audio.js`, `js/dsp.worker.js` | Live mix, offline mix, processing |
 | `js/text.js` | Titles and captions |
 | `js/ai.js`, `js/asr.worker.js` | On-device speech, people, faces, stabilizer, tracking |
@@ -47,7 +48,9 @@ Sequence `{ id, name, w, h, fps, tracks[], clips[], markers[], caps: { on, style
 Track `{ id, kind: video|audio, name, vol, pan, mute, solo, lock, hide, nosync (stays put when other tracks ripple) }`. Video tracks run bottom to top.
 Clip `{ id, tr, s, d, type: av|title|color|adjust|seq, m, in (seconds in the source), name, link, role, p, k, fx[], masks[], tin, tout, text, curves, hsl, lut, stab, hold, reverse, off }`.
 `p` holds fixed values and `k` keyframes `{ t (seconds from the clip start), v, e }` under the same names; defaults are `DEF` in `model.js`.
-Media `{ id, name, kind: video|image|audio, src, width, height, duration, fps, vfr, hasAudio, role, thumb, proxy, bin }`.
+Media `{ id, name, kind: video|image|audio, src, width, height, duration, fps, vfr, hasAudio, role, thumb, proxy, bin, mi, mo, file, base }`. `mi` and `mo` are the in and out points in seconds and are
+used by `makeClips` when no range is given; `file` is the id of the item whose stored file a subclip shares; `base` is where a
+camera stream's own clock starts.
 Caption `{ id, s, e (seconds), text, words: [{ w, s, e, c }] }`.
 
 Fields may be added. Do not rename or repurpose one: saved projects depend on them.
