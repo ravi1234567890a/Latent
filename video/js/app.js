@@ -2522,7 +2522,23 @@ async function boot() {
   };
   await A.open(p);
   await A.home();
+  // Inside the shell's iframe the browser reports no safe area, so the top inset is measured in the
+  // shell and only used when nothing of the shell sits above the editor.
+  const inset = () => {
+    const f = embedded && window.frameElement;
+    if (!f) return;
+    const d = f.ownerDocument,
+      b = d.createElement('div');
+    b.style.cssText = 'position:fixed;top:0;visibility:hidden;height:env(safe-area-inset-top,0px)';
+    d.body.append(b);
+    const n = Math.max(0, b.offsetHeight - f.getBoundingClientRect().top);
+    b.remove();
+    document.documentElement.style.setProperty('--sat', n + 'px');
+  };
+  inset();
+  addEventListener('resize', inset);
   window.studioShown = () => {
+    inset();
     A.panels.sharedList();
     A.layout();
   };

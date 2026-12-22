@@ -65,3 +65,8 @@ export const LIGHT_GLSL = `
    if(contrast>0.) cc=mix(z,mix(.5*pow(2.*z,vec3(k)),1.-.5*pow(2.-2.*z,vec3(k)),step(.5,z)),.62); else cc=z-contrast*.9*z*(1.-z)*(1.-2.*z);
    cc+=v-z; float y=dot(v,LW); return mix(setY(v,y,dot(cc,LW)),cc,.7); }
 `;
+// The same recipe with everything from the curve onward switched off, to read what goes into the curve.
+export const beforeCurve = (p) => {
+  const q = { ...p, off: { ...p.off, curve: true, mixer: true, grade: true, glow: true }, masks: [] };
+  return { ...q, look: null, mono: false, vibrance: 0, saturation: 0, vig: 0, grain: 0, cSh: 0 };
+};
