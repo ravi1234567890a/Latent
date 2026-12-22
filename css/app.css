@@ -1463,6 +1463,13 @@ dialog::backdrop {
   border-top: 1px solid var(--line);
 }
 #toasts {
+  inset: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: visible;
+  background: none;
+  color: inherit;
   position: fixed;
   left: 50%;
   bottom: calc(24px + env(safe-area-inset-bottom));
@@ -1956,7 +1963,23 @@ dialog.dlg.side {
     top: 14px;
   }
   .menu button {
-    min-height: 44px;
+    min-height: 48px;
+  }
+  .scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 59;
+    background: #0008;
+  }
+  .menu.sheet {
+    inset: auto 0 0;
+    max-width: none;
+    max-height: 70dvh;
+    padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
+    border: 0;
+    border-radius: 14px 14px 0 0;
+    font-size: 15px;
+    overscroll-behavior: contain;
   }
   .sl .v {
     font-size: 14px;
@@ -2174,12 +2197,32 @@ dialog.dlg.side {
     max-width: 100vw;
     margin: auto 0 0;
     border-radius: 14px 14px 0 0;
-    max-height: 90dvh;
+    max-height: calc(90dvh - var(--kb, 0px));
+    margin-bottom: var(--kb, 0px);
+  }
+  .dlg > header {
+    position: relative;
+    padding-top: 14px;
+    touch-action: none;
+  }
+  .dlg > header::before {
+    content: '';
+    position: absolute;
+    left: calc(50% - 18px);
+    top: 6px;
+    width: 36px;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--line);
+  }
+  .job button {
+    width: 44px;
+    height: 44px;
   }
   dialog.dlg.side {
-    margin: auto 0 0;
+    margin: auto 0 var(--kb, 0px);
     width: 100vw;
-    height: 62dvh;
+    height: min(62dvh, calc(100dvh - 60px - var(--kb, 0px)));
   }
   .dlg > footer {
     padding-bottom: calc(12px + env(safe-area-inset-bottom));
@@ -2188,7 +2231,7 @@ dialog.dlg.side {
     flex: 1;
   }
   #toasts {
-    bottom: calc(76px + env(safe-area-inset-bottom));
+    bottom: calc(76px + env(safe-area-inset-bottom) + var(--kb, 0px));
   }
   #jobs {
     bottom: calc(72px + env(safe-area-inset-bottom));
