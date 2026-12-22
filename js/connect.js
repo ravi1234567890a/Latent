@@ -64,6 +64,7 @@ const KEEP = [
   'sat',
   'phash',
   'matched',
+  'rv',
   'touched',
   'src',
   'thumb',
