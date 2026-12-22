@@ -26,7 +26,7 @@ The photo owner merges everything outside `video/`. The video owner merges `vide
 | Presets | `js/recipes.js`, `looks/`, `data/luts.json` | Presets tool in `panels.js` |
 | Library and search | `js/library.js`, `js/views.js` | `compare`, `duplicates` in `dialogs.js` |
 | Import, export and sharing | `js/export.js`, `js/connect.js`, `js/merge.js` | import, export and merge dialogs in `dialogs.js` |
-| Phone layout and design | `css/app.css`, `index.html` | markup in any file, kept to small edits |
+| Phone layout and design | `css/app.css`, `index.html`, `js/icons.js` | top bar, tool strip and view switching in `main.js`; buttons, menus, dialogs and toasts in `util.js`; small layout and touch edits in `panels.js`, `stage.js` and `library.js` |
 | Speed and reliability | `js/store.js`, `js/core.js` | render scheduling in `engine.js` and `stage.js` |
 
 Ask the photo owner before you:
@@ -37,6 +37,8 @@ Ask the photo owner before you:
 - add a file over 5 MB or a new dependency
 
 Put new code in a new module and import it where it is needed. Two branches adding a block to the same long file is the most common conflict.
+
+Styles for a feature go in their own file, `css/<area>.css`, linked from `index.html` after `app.css`. Leave `app.css` to the design branch, and use its existing colors and spacing.
 
 `js/icons.js` holds only the Lucide icons in use. Add one by copying its inner SVG from the `lucide-static` package.
 
