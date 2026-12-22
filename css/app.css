@@ -591,21 +591,15 @@ input[role='switch']:checked::after {
 }
 .grid {
   overflow-y: auto;
-  display: grid;
-  grid-template-columns: var(--cols);
-  grid-auto-rows: max-content;
-  gap: 4px;
-  padding: 4px 8px 80px;
-  align-content: start;
+  overflow-x: hidden;
   scrollbar-width: thin;
   outline: 0;
 }
-.grid.none {
-  display: block;
+.gv {
+  position: relative;
 }
 .c {
-  position: relative;
-  aspect-ratio: 1;
+  position: absolute;
   background: #202021;
   border-radius: 3px;
   overflow: hidden;
@@ -2037,10 +2031,6 @@ dialog.dlg.side {
   .si .ib {
     width: 44px;
     height: 44px;
-  }
-  .grid {
-    gap: 2px;
-    padding: 2px 2px 90px;
   }
   .c {
     border-radius: 0;

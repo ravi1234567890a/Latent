@@ -371,6 +371,250 @@ const T = {
     ok('motion blur leaves a still clip alone', String(r.still) === '100,150,200', r.still);
     ok('stacked color keeps smooth gradients', r.levels[1] > r.levels[0] * 1.5, r.levels.join(' to '));
   },
+  async tracking({ p }) {
+    const r = await p.evaluate(async () => {
+      const { follow } = await import('/video/js/ai.js'),
+        { Compositor } = await import('/video/js/gl.js'),
+        img = new Image();
+      img.src = 'media/flower.jpg';
+      await img.decode();
+      const W = 320,
+        H = 180,
+        cv = document.createElement('canvas');
+      cv.width = W;
+      cv.height = H;
+      const x = cv.getContext('2d', { willReadFrequently: true });
+      // a photo that slides, turns and grows by a known amount
+      const pose = i => ({ x: 110 + i * 1.3, y: 80 + 12 * Math.sin(i / 9), a: i * 0.006, s: 1 + i * 0.006 });
+      const shot = i => {
+        const o = pose(i);
+        x.setTransform(1, 0, 0, 1, 0, 0);
+        x.fillStyle = '#556';
+        x.fillRect(0, 0, W, H);
+        x.setTransform(o.s * Math.cos(o.a), o.s * Math.sin(o.a), -o.s * Math.sin(o.a), o.s * Math.cos(o.a), o.x, o.y);
+        x.drawImage(img, -60, -40, 120, 80);
+        const d = x.getImageData(0, 0, W, H).data,
+          L = new Float32Array(W * H);
+        for (let k = 0; k < L.length; k++) L[k] = d[k * 4] * 0.3 + d[k * 4 + 1] * 0.59 + d[k * 4 + 2] * 0.11;
+        return { t: i, L, w: W, h: H };
+      };
+      const run = async order => {
+        const s = pose(order[0]);
+        let e = 0,
+          n = 0,
+          l = null;
+        for await (const o of follow(
+          (async function* () {
+            for (const i of order) yield shot(i);
+          })(),
+          { x: s.x, y: s.y, hw: 40, hh: 28 },
+        )) {
+          const q = pose(o.t);
+          e = Math.max(e, Math.hypot(o.x - q.x, o.y - q.y));
+          n++;
+          l = [(o.s * s.s) / q.s, o.a + s.a - q.a];
+        }
+        return { e, n, l };
+      };
+      const F = Array.from({ length: 70 }, (_, i) => i),
+        out = { fwd: await run(F), back: await run([...F].reverse()) };
+      // a drawn mask turns with its rotation, and smoothing rounds its corners
+      const C = new Compositor(document.createElement('canvas'));
+      const on = (mask, X, Y) => {
+        C.render(
+          {
+            w: 640,
+            h: 360,
+            fps: 30,
+            tracks: [{ id: 'v', kind: 'video' }],
+            clips: [{ id: 'a', tr: 'v', s: 0, d: 9, type: 'color', color: '#ffffff', in: 0, p: {}, masks: [mask] }],
+            caps: { items: [] },
+          },
+          0,
+          {},
+          640,
+          360,
+        );
+        return C.read(640, 360).px[((180 + Y) * 640 + 320 + X) * 4];
+      };
+      const box = {
+        id: 'm',
+        shape: 'path',
+        pts: [
+          [-150, -20],
+          [150, -20],
+          [150, 20],
+          [-150, 20],
+        ],
+        w0: 300,
+        h0: 40,
+        p: { x: 0, y: 0, w: 300, h: 40, feather: 0 },
+      };
+      out.flat = [on(box, 120, 0), on(box, 0, 120)];
+      const up = { ...box, p: { ...box.p, rot: 90 } };
+      out.up = [on(up, 120, 0), on(up, 0, 120)];
+      const sq = {
+        id: 'm',
+        shape: 'path',
+        pts: [
+          [-100, -100],
+          [100, -100],
+          [100, 100],
+          [-100, 100],
+        ],
+        w0: 200,
+        h0: 200,
+        p: { x: 0, y: 0, w: 200, h: 200, feather: 0 },
+      };
+      out.curve = [on(sq, 0, 112), on({ ...sq, smooth: true }, 0, 112), on({ ...sq, smooth: true }, 0, 0)];
+      return out;
+    });
+    for (const k of ['fwd', 'back'])
+      ok(
+        'tracking ' + k + ' follows place, size and turn',
+        r[k].n > 66 && r[k].e < 2 && Math.abs(r[k].l[0] - 1) < 0.03 && Math.abs(r[k].l[1]) < 0.03,
+        JSON.stringify(r[k]),
+      );
+    ok('drawn masks rotate', String(r.flat) === '255,0' && String(r.up) === '0,255', [r.flat, r.up].join(' / '));
+    ok('smooth masks curve through their points', String(r.curve) === '0,255,255', r.curve);
+    // the real path: a clip from the demo, tracked through a speed ramp and backward
+    const t = await p.evaluate(async () => {
+      const A = latentVideo,
+        AI = await import('/video/js/ai.js'),
+        out = [];
+      const c = A.q.clips.find(c => c.type === 'av' && A.media(c.m)?.kind === 'video' && c.s > 0 && c.d < 120);
+      const mk = () => ({ id: 'm', shape: 'ellipse', p: { x: 0, y: 0, w: 500, h: 400 } });
+      const s = structuredClone(c);
+      s.k = {
+        sp: [
+          { t: 0, v: 0.6, e: 'ease' },
+          { t: s.d / A.q.fps, v: 1.2, e: 'linear' },
+        ],
+      };
+      for (const [cl, from, back] of [
+        [s, 0, false],
+        [{ ...c, reverse: true }, 0, false],
+        [c, c.d / A.q.fps - 0.2, true],
+      ]) {
+        const m = mk();
+        try {
+          const r = await AI.trackMask(A.q, A.media(c.m), cl, m, from, null, { back });
+          out.push(
+            r.n > 3 &&
+              ['x', 'y', 'w', 'h', 'rot'].every(n =>
+                m.k[n].every((k, i, l) => isFinite(k.v) && (!i || k.t > l[i - 1].t)),
+              ),
+          );
+        } catch (e) {
+          out.push(e.message);
+        }
+      }
+      return out;
+    });
+    ok(
+      'tracking works through a speed curve, reversed and backward',
+      t.every(v => v === true),
+      t.join(', '),
+    );
+  },
+  async slowmotion({ p }) {
+    const r = await p.evaluate(async () => {
+      const { Compositor } = await import('/video/js/gl.js'),
+        X = await import('/video/js/export.js'),
+        A = latentVideo,
+        img = new Image(),
+        out = {},
+        C = new Compositor(document.createElement('canvas'));
+      C.deep = true;
+      img.src = 'media/flower.jpg';
+      await img.decode();
+      // a photo panning by 46 of 1280 pixels between two frames: the middle must look like the photo at 23
+      const shot = dx => {
+        const c = document.createElement('canvas');
+        c.width = 1280;
+        c.height = 720;
+        c.getContext('2d').drawImage(img, -100 + dx, -60, 1480, 840);
+        return c;
+      };
+      const a = C.upload(null, shot(0)),
+        b = C.upload(null, shot(46)),
+        truth = C.upload(null, shot(23)),
+        other = C.upload(
+          null,
+          await (async () => {
+            const i = new Image();
+            i.src = 'media/sintel.jpg';
+            await i.decode();
+            const c = document.createElement('canvas');
+            c.width = 1280;
+            c.height = 720;
+            const x = c.getContext('2d');
+            x.filter = 'brightness(.25)';
+            x.drawImage(i, 0, 0, 1280, 720);
+            return c;
+          })(),
+        );
+      const px = fr => {
+        C.render(
+          {
+            w: 1280,
+            h: 720,
+            fps: 30,
+            tracks: [{ id: 'v', kind: 'video' }],
+            clips: [{ id: 'a', tr: 'v', s: 0, d: 9, type: 'av', in: 0, p: { ip: fr.ip } }],
+            caps: { items: [] },
+          },
+          0,
+          { frame: () => ({ w: 1280, h: 720, ...fr }) },
+          1280,
+          720,
+        );
+        return C.read(640, 360).px.slice();
+      };
+      const diff = (m, n) => {
+        let s = 0,
+          k = 0;
+        for (let y = 30; y < 330; y++)
+          for (let x = 40; x < 600; x++)
+            for (let c = 0; c < 3; c++) {
+              s += Math.abs(m[(y * 640 + x) * 4 + c] - n[(y * 640 + x) * 4 + c]);
+              k++;
+            }
+        return +(s / k).toFixed(2);
+      };
+      const T = px({ tex: truth }),
+        A0 = px({ tex: a });
+      out.err = [
+        diff(A0, T),
+        diff(px({ ip: 1, tex: a, next: b, mix: 0.5 }), T),
+        diff(px({ ip: 2, tex: a, next: b, mix: 0.5 }), T),
+      ];
+      const pair = {};
+      out.cut = [diff(px({ ip: 2, tex: a, next: other, mix: 0.5, pair }), A0), pair.cut];
+      // the real path: a slowed demo clip shows a different picture on every frame, in export too
+      const c = A.q.clips.find(c => c.type === 'av' && A.media(c.m)?.kind === 'video' && c.s > 0 && c.d < 120);
+      const same = async ip => {
+        const q = structuredClone({ ...A.q, clips: [{ ...c, s: 0, d: 60, k: {}, fx: [], tin: null, tout: null, p: { sp: 0.25, ip } }], caps: { items: [] } }),
+          h = [];
+        for (let f = 20; f < 26; f++) {
+          const i = await createImageBitmap(await X.still(A.p, q, f, A.setup, 320, 180)),
+            o = new OffscreenCanvas(320, 180).getContext('2d');
+          o.drawImage(i, 0, 0);
+          h.push(
+            o.getImageData(0, 0, 320, 180).data.join().length +
+              ':' +
+              o.getImageData(0, 0, 320, 180).data.reduce((s, v) => (s * 31 + v) >>> 0, 0),
+          );
+        }
+        return new Set(h).size;
+      };
+      out.frames = [await same(0), await same(1), await same(2)];
+      return out;
+    });
+    ok('optical flow lands close to the true in-between frame', r.err[2] < r.err[1] * 0.4, r.err.join(' / '));
+    ok('a cut inside the clip is not blended', r.cut[0] < 1 && r.cut[1] === true, r.cut);
+    ok('slowed clips get new in-between frames', r.frames[0] < 4 && r.frames[1] === 6 && r.frames[2] === 6, r.frames);
+  },
 };
 await Promise.all(
   Object.entries(T)

@@ -40,8 +40,10 @@ let el,
   grid,
   side,
   top,
-  io,
+  gv,
   clip = null;
+// The grid only keeps the cells near the screen in the page, so a library of any size opens and scrolls at the same speed.
+const V = { cells: new Map(), focus: null, cols: 0, size: 0, gap: 4, pad: 4, side: 8, w: 0, hh: 0, y: 0 };
 const S = () => lib.settings;
 const phone = () => innerWidth < 900;
 const all = () => [...lib.photos.values()];
@@ -56,20 +58,30 @@ export function mountLibrary(e) {
   top = h('div.ltop');
   grid = h('div.grid', { tabIndex: 0, role: 'listbox', 'aria-label': 'Photos', 'aria-multiselectable': true });
   el.append(side, h('div.lmain', top, grid));
-  io = new IntersectionObserver(
-    (es) =>
-      es.forEach(async (x) => {
-        if (!x.isIntersecting) return;
-        const r = lib.photos.get(x.target.dataset.id),
-          im = x.target.querySelector('img');
-        if (r && im && !im.dataset.ok) {
-          im.dataset.ok = 1;
-          const u = await thumbURL(r);
-          if (u) im.src = u;
-        }
-      }),
-    { root: grid, rootMargin: '600px' },
+  gv = h('div.gv');
+  grid.append(gv);
+  let raf = 0;
+  grid.addEventListener(
+    'scroll',
+    () => {
+      if (!grid.clientWidth) return;
+      raf ||= requestAnimationFrame(() => {
+        raf = 0;
+        const fast = Math.abs(grid.scrollTop - V.y) > grid.clientHeight;
+        V.y = grid.scrollTop;
+        drawGrid(false, fast);
+      });
+    },
+    { passive: true },
   );
+  new ResizeObserver(() => {
+    if (!grid.clientWidth || (grid.clientWidth === V.w && grid.clientHeight === V.hh)) return;
+    const row = V.cols ? Math.round((V.y - V.pad) / (V.size + V.gap)) * V.cols : 0,
+      keep = V.w === grid.clientWidth ? V.y : null;
+    layout();
+    grid.scrollTop = V.y = keep ?? (row > 0 ? Math.floor(row / V.cols) * (V.size + V.gap) + V.pad : 0);
+    drawGrid();
+  }).observe(grid);
   on((t, d) => {
     if (t === 'list' || t === 'removed') refreshSoon();
     else if (t === 'thumb') {
@@ -117,8 +129,19 @@ export function mountLibrary(e) {
     });
   refreshLib();
 }
-const cell = (id) => grid?.querySelector(`.c[data-id="${CSS.escape(id)}"]`);
-const refreshSoon = debounce(() => refreshLib(), 60),
+const cell = (id) => V.cells.get(id);
+let took = 0,
+  soon = 0;
+// While photos stream in, refresh less often when the library is large enough for a refresh to take time.
+const refreshSoon = () => {
+    soon ||= setTimeout(
+      () => {
+        soon = 0;
+        refreshLib();
+      },
+      Math.max(60, took * 8),
+    );
+  },
   sideSoon = debounce(() => sidebar(), 200);
 
 // ---------- search ----------
@@ -257,27 +280,31 @@ const text = (r) => {
   return t;
 };
 
-const inSrc = (r) => {
-  const s = L.src;
+const inSrc = (s = L.src) => {
   switch (s.type) {
-    case 'all':
-      return true;
-    case 'recent':
-      return r.added > Date.now() - 7 * 864e5;
+    case 'recent': {
+      const t = Date.now() - 7 * 864e5;
+      return (r) => r.added > t;
+    }
     case 'album': {
       const a = lib.albums.find((x) => x.id === s.id);
-      return a ? (a.rules ? smart(a)(r) : a.ids.includes(r.id)) : true;
+      if (!a) return () => true;
+      if (a.rules) return smart(a);
+      const ids = new Set(a.ids);
+      return (r) => ids.has(r.id);
     }
     case 'folder':
-      return (r.folder || '') === s.id;
+      return (r) => (r.folder || '') === s.id;
     case 'person':
-      return r.faces?.some((f) => f.person === s.id);
-    case 'ids':
-      return s.ids.includes(r.id);
+      return (r) => r.faces?.some((f) => f.person === s.id);
+    case 'ids': {
+      const ids = new Set(s.ids);
+      return (r) => ids.has(r.id);
+    }
     case 'date':
-      return ymd(r) === s.id;
+      return (r) => ymd(r) === s.id;
     default:
-      return true;
+      return () => true;
   }
 };
 const ymd = (r) => {
@@ -295,12 +322,15 @@ export const smart = (a) => {
     (!u.kind || r.kind === u.kind) &&
     (!u.edited || isEdited(r.p) === (u.edited === 'yes'));
 };
+// IMG_2 comes before IMG_10
+const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' }).compare;
 export function compute() {
   const f = L.f,
     q = L.q.trim() ? parseQuery(L.q) : null;
+  const src = inSrc();
   let l = all().filter(
     (r) =>
-      inSrc(r) &&
+      src(r) &&
       (!f.rating || (r.rating || 0) >= f.rating) &&
       (f.flag === '' || String(r.flag || 0) === f.flag) &&
       (!f.label || r.label === f.label) &&
@@ -309,25 +339,25 @@ export function compute() {
       (!f.edited || isEdited(r.p) === (f.edited === 'yes')) &&
       (!q || q(r)),
   );
+  const place = L.sort === 'custom' && new Map(lib.albums.find((x) => x.id === L.src.id)?.ids?.map((id, i) => [id, i]));
   const k =
     {
       taken: (r) => r.taken || r.added,
       added: (r) => r.added,
-      name: (r) => r.name.toLowerCase(),
+      name: () => 0,
       rating: (r) => r.rating || 0,
       edited: (r) => r.mod || 0,
       size: (r) => r.size || 0,
       sharp: (r) => r.sharp ?? -1,
-      custom: (r) => {
-        const a = lib.albums.find((x) => x.id === L.src.id);
-        return a?.ids ? -a.ids.indexOf(r.id) : 0;
-      },
+      custom: (r) => -(place?.get(r.id) ?? 0),
     }[L.sort] || ((r) => r.added);
-  const cache = new Map(l.map((r) => [r, k(r)]));
+  const cache = new Map(l.map((r) => [r, k(r)])),
+    dir = L.desc ? -1 : 1;
   l.sort((a, b) => {
     const x = cache.get(a),
       y = cache.get(b);
-    return (x < y ? -1 : x > y ? 1 : a.name.localeCompare(b.name) * (L.desc ? -1 : 1)) * (L.desc ? -1 : 1);
+    if (x !== y) return x < y ? -dir : dir;
+    return byName(a.name, b.name) * (L.sort === 'name' ? dir : 1);
   });
   const heads = new Map();
   l = l.filter((r) => {
@@ -343,31 +373,116 @@ export function compute() {
   return (L.list = l);
 }
 export function refreshLib() {
+  const t = performance.now();
   compute();
   header();
   sidebar();
-  const have = new Map([...grid.children].map((c) => [c.dataset.id, c]));
-  const cols = S().cols || (phone() ? 3 : 0);
-  grid.style.setProperty('--cols', cols ? `repeat(${cols},1fr)` : 'repeat(auto-fill,minmax(176px,1fr))');
-  if (!L.list.length) {
-    grid.replaceChildren(
+  const none = !L.list.length;
+  grid.classList.toggle('none', none);
+  grid.querySelector('.empty')?.remove();
+  if (none)
+    grid.append(
       h(
         'div.empty',
-        all().length
+        lib.photos.size
           ? [h('p', 'No photos match.'), tbtn('Clear search and filters', clearFilters)]
           : [h('p', 'Your library is empty.'), tbtn('Import photos', () => emit('import'), '.pri', 'image-plus')],
       ),
     );
-    grid.classList.add('none');
-    return;
+  layout();
+  drawGrid(true);
+  took = performance.now() - t;
+}
+function layout() {
+  const w = grid.clientWidth;
+  if (!w) return;
+  const ph = phone();
+  V.w = w;
+  V.hh = grid.clientHeight;
+  V.gap = ph ? 2 : 4;
+  V.pad = V.gap;
+  V.side = ph ? 2 : 8;
+  const full = w - V.side * 2;
+  V.cols = S().cols || (ph ? 3 : Math.max(1, Math.floor((full + V.gap) / (176 + V.gap))));
+  V.size = (full - V.gap * (V.cols - 1)) / V.cols;
+  const rows = Math.ceil(L.list.length / V.cols);
+  gv.style.height = (rows ? rows * (V.size + V.gap) + V.pad + (ph ? 90 : 80) : 0) + 'px';
+}
+let late = 0;
+function drawGrid(repaint, fast) {
+  if (!V.cols) return;
+  const step = V.size + V.gap,
+    y = grid.scrollTop,
+    over = Math.max(400, V.hh * 0.75),
+    a = Math.max(0, Math.floor((y - over) / step)) * V.cols,
+    b = Math.min(L.list.length, Math.ceil((y + V.hh + over) / step) * V.cols),
+    want = new Set();
+  const fresh = [];
+  for (let i = a; i < b; i++) {
+    const r = L.list[i];
+    want.add(r.id);
+    let c = V.cells.get(r.id);
+    if (!c) {
+      V.cells.set(r.id, (c = newCell(r)));
+      fresh.push(c);
+      paintCell(c, r);
+    } else if (repaint) paintCell(c, r);
+    if (c._i !== i || c._z !== V.size) {
+      c._i = i;
+      c._z = V.size;
+      c.style.cssText += `;width:${V.size}px;height:${V.size}px;left:${V.side + (i % V.cols) * step}px;top:${V.pad + Math.floor(i / V.cols) * step}px`;
+      c.setAttribute('aria-posinset', i + 1);
+    }
+    c.setAttribute('aria-setsize', L.list.length);
   }
-  grid.classList.remove('none');
-  const next = L.list.map((r) => {
-    const c = have.get(r.id) || newCell(r);
-    paintCell(c, r);
-    return c;
-  });
-  grid.replaceChildren(...next);
+  for (const [id, c] of V.cells)
+    if (!want.has(id)) {
+      c.remove();
+      V.cells.delete(id);
+    }
+  gv.append(...fresh);
+  // When someone flings through thousands of photos, wait until they slow down before reading thumbnails.
+  clearTimeout(late);
+  if (fast) late = setTimeout(loadThumbs, 90);
+  else loadThumbs();
+}
+function loadThumbs() {
+  for (const [id, c] of V.cells) {
+    const im = c.firstChild,
+      r = lib.photos.get(id);
+    if (im.dataset.ok || !r) continue;
+    im.dataset.ok = 1;
+    thumbURL(r).then((u) => {
+      if (u) im.src = u;
+    });
+  }
+}
+// Arrow keys: move the selection, or extend it with Shift.
+export function moveSel(k, extend) {
+  if (!L.list.length) return;
+  const n = V.cols || 1,
+    from = V.focus && app.sel.has(V.focus) ? V.focus : [...app.sel][0],
+    i = from ? L.list.findIndex((r) => r.id === from) : -1,
+    j = Math.min(L.list.length - 1, Math.max(0, i < 0 ? 0 : i + { arrowright: 1, arrowleft: -1, arrowdown: n, arrowup: -n }[k]));
+  V.focus = L.list[j].id;
+  if (extend && L.anchor) rangeTo(V.focus);
+  else {
+    L.anchor = V.focus;
+    select([V.focus]);
+  }
+  reveal(j);
+}
+function reveal(j) {
+  const step = V.size + V.gap,
+    y = V.pad + Math.floor(j / V.cols) * step;
+  if (y < grid.scrollTop) grid.scrollTop = y - V.pad;
+  else if (y + step > grid.scrollTop + V.hh) grid.scrollTop = y + step - V.hh;
+}
+function rangeTo(id) {
+  const a = L.list.findIndex((x) => x.id === L.anchor),
+    b = L.list.findIndex((x) => x.id === id);
+  if (a < 0) return select([id]);
+  select(L.list.slice(Math.min(a, b), Math.max(a, b) + 1).map((x) => x.id));
 }
 const clearFilters = () => {
   L.q = '';
@@ -379,14 +494,13 @@ function newCell(r) {
   const c = h(
     'div.c',
     { data: { id: r.id }, role: 'option', draggable: !phone() },
-    h('img', { alt: r.title || r.name, loading: 'lazy', decoding: 'async', draggable: false }),
+    h('img', { alt: r.title || r.name, decoding: 'async', draggable: false }),
     h('div.m'),
   );
   c.addEventListener('dragstart', (e) => {
     if (!app.sel.has(r.id)) select([r.id]);
     e.dataTransfer.setData('text/latent', [...app.sel].join());
   });
-  io.observe(c);
   return c;
 }
 export const labelCss = (n) => S().labels.find((l) => l[0] === n)?.[1];
@@ -424,8 +538,8 @@ function toggleSel(id) {
   repaintSel();
 }
 function repaintSel() {
-  for (const c of grid.children) {
-    const s = app.sel.has(c.dataset.id);
+  for (const [id, c] of V.cells) {
+    const s = app.sel.has(id);
     c.classList.toggle('s', s);
     c.setAttribute('aria-selected', s);
   }
@@ -449,9 +563,8 @@ function click(e) {
   }
   if (L.selecting || e.metaKey || e.ctrlKey) return toggleSel(id);
   if (e.shiftKey && L.anchor) {
-    const a = L.list.findIndex((x) => x.id === L.anchor),
-      b = L.list.findIndex((x) => x.id === id);
-    return select(L.list.slice(Math.min(a, b), Math.max(a, b) + 1).map((x) => x.id));
+    V.focus = id;
+    return rangeTo(id);
   }
   if (phone()) return emit('goto', r);
   L.anchor = id;
