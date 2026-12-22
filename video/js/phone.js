@@ -986,6 +986,15 @@ export function buildHome(A) {
         { class: 'in' },
         h(
           'button',
+          {
+            class: 'tophoto',
+            onclick: () => (window.parent.studio ? window.parent.studio.goto('photo') : (location.href = '../index.html')),
+          },
+          icon('image'),
+          'Photo',
+        ),
+        h(
+          'button',
           { class: 'new', onclick: pick },
           h('i', null, icon('plus')),
           h(
