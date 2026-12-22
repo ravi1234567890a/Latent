@@ -1,5 +1,5 @@
 // The photo on screen: zoom, pan, compare, overlays and every tool that works directly on the picture.
-import { app, engine, load, prepare, commit, AI, bmpKey, ensureComp } from './core.js';
+import { app, engine, load, prepare, commit, AI, bmpKey, ensureComp, revive } from './core.js';
 import { effective, defaults, HUE_DEG, setVigCenter } from './params.js';
 import { mapping, cropInside, refit } from './geometry.js';
 import { h, $, clamp, canvas, toast, uid, icon, debounce } from './util.js';
@@ -71,12 +71,37 @@ export function mountStage(el) {
   wrap = h('div.wrap');
   refBox = h('div.refbox', { hidden: true });
   root.append(refBox, wrap);
-  wrap.append(engine().cv, hdrCanvas, bcv, svg, splitBar, cur, busy, info);
-  engine().cv.classList.add('main');
+  wrap.append(hdrCanvas, bcv, svg, splitBar, cur, busy, info);
+  useEngine(engine());
+  on((t, d) => t === 'engine' && useEngine(d));
   new ResizeObserver(() => draw()).observe(wrap);
   on((t, d) => t === 'denoised' && d === D.s && draw());
   gestures();
-  engine().onlost = () => toast('The graphics chip was reset by the browser. Your edits are saved. Reload to continue.', 9000);
+}
+function useEngine(E) {
+  wrap.querySelector('canvas.main')?.remove();
+  E.cv.classList.add('main');
+  wrap.prepend(E.cv);
+  E.onlost = recover;
+}
+// Carry on where the user was after the browser resets the graphics chip.
+async function recover() {
+  D.s = app.s = null;
+  setBusy('Restarting graphics');
+  try {
+    await revive();
+    const rec = D.rec;
+    if (!rec || app.view !== 'develop') return;
+    const s = await load(rec);
+    if (D.rec !== rec) return;
+    D.s = app.s = s;
+    D.lastSig = null;
+    await refresh();
+  } catch (e) {
+    toast(e.message, 12000);
+  } finally {
+    setBusy('');
+  }
 }
 export const setBusy = (t) => {
   busy.hidden = !t;
@@ -97,7 +122,7 @@ export async function openPhoto(rec) {
   const t = setTimeout(() => app.cur?.id === id && setBusy('Opening ' + rec.name), 180);
   try {
     const s = await load(rec);
-    if (app.cur?.id !== id) return;
+    if (app.cur?.id !== id || engine().sources.get(id) !== s) return; // moved on, or the graphics restarted and reopened it
     D.s = app.s = s;
     if (s.note) toast(s.note, 7000);
     emit('recipe', rec);
@@ -128,13 +153,14 @@ export async function refresh() {
       do {
         again = false;
         await prepare(s, D.rec.p, (t) => t !== 'heal' && setBusy(t));
-      } while (again);
+      } while (again && D.s === s);
     } catch (e) {
-      toast(e.message, 6000);
+      if (D.s === s) toast(e.message, 6000);
     } finally {
-      setBusy('');
+      if (D.s) setBusy('');
       refreshing = null;
     }
+    if (D.s && D.s !== s) return refresh(); // another photo opened meanwhile
     if (D.s === s) {
       D.lastSig = null;
       draw();
