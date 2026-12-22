@@ -1,0 +1,597 @@
+// Media access: reading files, decoding frames by their real timestamps, thumbnails, waveforms, storage.
+import * as MB from 'mediabunny';
+export { MB };
+export const RATE = 48000,
+  BLOCK = 4; // audio is held as 4 s stereo blocks at 48 kHz
+const phone = matchMedia('(pointer:coarse)').matches;
+
+// ---- IndexedDB
+const open = (name, stores) =>
+  new Promise((ok, no) => {
+    let r;
+    try {
+      r = indexedDB.open(name, 1);
+    } catch (e) {
+      return no(e);
+    }
+    r.onupgradeneeded = () => {
+      for (const s of stores)
+        if (!r.result.objectStoreNames.contains(s)) r.result.createObjectStore(s, { keyPath: 'id' });
+    };
+    r.onsuccess = () => ok(r.result);
+    r.onerror = () => no(r.error);
+  });
+const dbs = {};
+const db = (n, s) =>
+  (dbs[n] ??= open(n, s).catch(e => {
+    delete dbs[n];
+    throw e;
+  }));
+const run = async (n, stores, store, mode, fn) => {
+  const d = await db(n, stores);
+  return new Promise((ok, no) => {
+    const t = d.transaction(store, mode),
+      r = fn(t.objectStore(store));
+    t.oncomplete = () => ok(r?.result);
+    t.onerror = t.onabort = () => no(t.error);
+  });
+};
+const LV = ['projects', 'files', 'versions'];
+export const store = {
+  get: (s, id) => run('latent-video', LV, s, 'readonly', o => o.get(id)),
+  put: (s, v) => run('latent-video', LV, s, 'readwrite', o => o.put(v)),
+  del: (s, id) => run('latent-video', LV, s, 'readwrite', o => o.delete(id)),
+  all: s => run('latent-video', LV, s, 'readonly', o => o.getAll()),
+  keys: s => run('latent-video', LV, s, 'readonly', o => o.getAllKeys()),
+};
+export const shared = {
+  all: () => run('studio-shared', ['media'], 'media', 'readonly', o => o.getAll()),
+  put: v => run('studio-shared', ['media'], 'media', 'readwrite', o => o.put(v)),
+};
+
+// ---- open media
+const files = new Map(),
+  opened = new Map();
+export const missing = new Set();
+export const setFile = (id, blob) => {
+  files.set(id, blob);
+  opened.delete(id);
+  missing.delete(id);
+};
+export async function getBlob(m) {
+  if (files.has(m.id)) return files.get(m.id);
+  let b;
+  if (m.src?.at != null) {
+    b = (await pack(m.src.path)).slice(m.src.at, m.src.at + m.src.len, 'audio/mpeg');
+  } else if (m.src?.path) {
+    const r = await fetch(m.src.path);
+    if (!r.ok) throw new Error('Could not load ' + m.name);
+    b = await r.blob();
+  } else if (m.src?.shared) b = (await shared.all()).find(x => x.id === m.src.shared)?.blob;
+  else b = (await store.get('files', m.id))?.blob;
+  if (!b) throw new Error(m.name + ' is offline');
+  files.set(m.id, b);
+  return b;
+}
+// Many small sounds live in one file; a sound's src gives its byte range.
+export const packs = {};
+export async function pack(path) {
+  if (packs[path]) return packs[path];
+  const r = await fetch(path);
+  if (!r.ok) throw new Error('Could not load the sounds.');
+  return (packs[path] = await r.blob());
+}
+// Safari before 26 decodes video but has no AudioDecoder: decode the whole file once with Web Audio instead.
+const WHOLE = 400e6;
+function wholeSink(blob) {
+  if (blob.size > WHOLE) return null;
+  let p;
+  const get = () => (p ??= blob.arrayBuffer().then(b => new OfflineAudioContext(2, 1, 48000).decodeAudioData(b)));
+  return {
+    async *buffers(a = 0, z = Infinity) {
+      const b = await get(),
+        R = b.sampleRate,
+        C = b.numberOfChannels;
+      for (let i = Math.floor(a); i < Math.min(z, b.duration); i++) {
+        const o = i * R,
+          n = Math.min(R, b.length - o);
+        if (n <= 0) return;
+        const x = new AudioBuffer({ length: n, numberOfChannels: C, sampleRate: R });
+        for (let c = 0; c < C; c++) x.copyToChannel(b.getChannelData(c).subarray(o, o + n), c);
+        yield { buffer: x, timestamp: i, duration: n / R };
+      }
+    },
+  };
+}
+export function openMedia(m, proxy) {
+  const key = proxy && m.proxy ? m.id + '#p' : m.id;
+  let p = opened.get(key);
+  if (!p) {
+    p = (async () => {
+      const blob = proxy && m.proxy ? (await store.get('files', m.id + '#p'))?.blob : await getBlob(m);
+      if (!blob) {
+        m.proxy = false;
+        return openMedia(m);
+      }
+      if (m.kind === 'image') return { image: await createImageBitmap(blob) };
+      const input = new MB.Input({ formats: MB.ALL_FORMATS, source: new MB.BlobSource(blob) }),
+        v = await input.getPrimaryVideoTrack(),
+        a = await input.getPrimaryAudioTrack();
+      return {
+        input,
+        v,
+        a,
+        vs: v && (await v.canDecode()) ? new MB.VideoSampleSink(v) : null,
+        as: a && (await a.canDecode()) ? new MB.AudioBufferSink(a) : a ? wholeSink(blob) : null,
+        turn: v ? (v.rotation / 90) | 0 : 0,
+        t0: v ? await v.getFirstTimestamp() : 0,
+      };
+    })();
+    p.catch(() => {
+      opened.delete(key);
+      missing.add(m.id);
+    });
+    opened.set(key, p);
+  }
+  return p;
+}
+export async function probe(file, m) {
+  // fills a media item from a file
+  if (m.kind === 'image') {
+    const b = await createImageBitmap(file);
+    m.width = b.width;
+    m.height = b.height;
+    m.duration = 0;
+    m.thumb = shrink(b, b.width, b.height);
+    b.close();
+    return m;
+  }
+  const input = new MB.Input({ formats: MB.ALL_FORMATS, source: new MB.BlobSource(file) });
+  if (!(await input.canRead())) throw new Error('This file type cannot be read.');
+  const v = await input.getPrimaryVideoTrack(),
+    a = await input.getPrimaryAudioTrack();
+  m.duration = await input.computeDuration();
+  if (v) {
+    if (!(await v.canDecode())) throw new Error(`This browser cannot decode ${v.codec || 'this'} video.`);
+    m.kind = 'video';
+    m.width = v.displayWidth;
+    m.height = v.displayHeight;
+    m.codec = v.codec;
+    m.duration = await v.computeDuration();
+    const r = await v.computeFrameRateMetrics({ targetPacketCount: 200 });
+    m.fps = +(r.bestGuessFrameRate || 30).toFixed(3);
+    m.vfr = r.underlyingFrameRate == null;
+  } else m.kind = 'audio';
+  m.hasAudio = !!(a && ((await a.canDecode()) || !('AudioDecoder' in window)));
+  if (a) {
+    m.acodec = a.codec;
+  }
+  if (!v && !m.hasAudio) throw new Error('No picture or sound that this browser can decode.');
+  return m;
+}
+export function shrink(src, w, h, W = 160) {
+  const c = document.createElement('canvas'),
+    H = Math.round((W * h) / w);
+  c.width = W;
+  c.height = H;
+  c.getContext('2d').drawImage(src, 0, 0, W, H);
+  return c.toDataURL('image/jpeg', 0.6);
+}
+
+// Filmstrip: a row of small frames per media item.
+const strips = new Map();
+let q = Promise.resolve();
+const later = f => {
+  const p = q.then(f, f);
+  q = p.catch(() => {});
+  return p;
+};
+export const strip = m => strips.get(m.id);
+export function makeStrip(m, done) {
+  if (strips.has(m.id) || m.kind === 'audio') return;
+  const s = {
+    every: Math.max(0.5, (m.duration || 1) / 40),
+    h: 44,
+    w: Math.round((44 * m.width) / m.height) || 78,
+    img: [],
+  };
+  strips.set(m.id, s);
+  later(async () => {
+    const o = await openMedia(m, true);
+    if (o.image) {
+      const c = document.createElement('canvas');
+      c.width = s.w;
+      c.height = s.h;
+      c.getContext('2d').drawImage(o.image, 0, 0, s.w, s.h);
+      s.img[0] = c;
+      s.every = 1e9;
+      m.thumb ||= shrink(o.image, m.width, m.height);
+      return done?.();
+    }
+    if (!o.v) return;
+    const sink = new MB.CanvasSink(o.v, { height: s.h * 2, poolSize: 0 }),
+      ts = [];
+    for (let t = 0; t < m.duration; t += s.every) ts.push(o.t0 + t + 0.02);
+    let i = 0;
+    for await (const f of sink.canvasesAtTimestamps(ts)) {
+      s.img[i++] = f?.canvas;
+      if (f && !m.thumb && i >= Math.min(3, ts.length)) m.thumb = shrink(f.canvas, f.canvas.width, f.canvas.height);
+      if (i % 6 === 0) done?.();
+    }
+    done?.();
+  }).catch(() => {});
+}
+// Waveform peaks: 50 per second, kept as bytes.
+const peaks = new Map();
+export const PPS = 50;
+export const getPeaks = m => peaks.get(m.id);
+export function makePeaks(m, done) {
+  if (peaks.has(m.id) || !m.hasAudio) return peaks.get(m.id)?.p;
+  const P = { d: new Uint8Array(Math.ceil((m.duration || 1) * PPS) + 2) };
+  peaks.set(m.id, P);
+  return (P.p = later(async () => {
+    const o = await openMedia(m);
+    let n = 0;
+    if (!o.as) return;
+    for await (const { buffer: b, timestamp: t } of o.as.buffers()) {
+      const d = b.getChannelData(0),
+        e = b.numberOfChannels > 1 ? b.getChannelData(1) : d,
+        st = b.sampleRate / PPS;
+      for (let i = 0; i < d.length; i += 4) {
+        const k = Math.floor((t - 0 + i / b.sampleRate) * PPS),
+          v = Math.max(Math.abs(d[i]), Math.abs(e[i])) * 255;
+        if (k >= 0 && k < P.d.length && v > P.d[k]) P.d[k] = Math.min(255, v);
+      }
+      if (++n % 200 === 0) {
+        done?.();
+        await new Promise(r => setTimeout(r));
+      }
+    }
+    P.ready = true;
+    done?.();
+  }).catch(() => {}));
+}
+
+// ---- audio blocks
+const clampi = (i, n) => (i < 0 ? 0 : i >= n ? n - 1 : i);
+const blocks = new Map();
+const BMAX = phone ? 30 : 90;
+export function audioBlock(m, i) {
+  const k = m.id + ':' + i;
+  let b = blocks.get(k);
+  if (b) {
+    blocks.delete(k);
+    blocks.set(k, b);
+    return b;
+  }
+  b = (async () => {
+    const o = await openMedia(m),
+      n = BLOCK * RATE,
+      L = new Float32Array(n),
+      R = new Float32Array(n);
+    if (!o.as) return [L, R];
+    const a = i * BLOCK,
+      z = a + BLOCK;
+    let tail = null,
+      tl = 0,
+      tr = 0;
+    for await (const { buffer: x, timestamp: t } of o.as.buffers(Math.max(0, a - 0.05), z + 0.05)) {
+      const sr = x.sampleRate,
+        l = x.getChannelData(0),
+        chn = x.numberOfChannels,
+        r = chn > 1 ? x.getChannelData(1) : l,
+        c = chn >= 3 ? x.getChannelData(2) : null,
+        N = l.length;
+      const from = Math.max(0, Math.ceil((t - 1 / sr - a) * RATE)),
+        to = Math.min(n, Math.ceil((t + (N - 1) / sr - a) * RATE)); // interpolate across buffer edges with the previous sample
+      for (let j = from; j < to; j++) {
+        const p = (a + j / RATE - t) * sr,
+          k0 = Math.floor(p),
+          f = p - k0,
+          k1 = clampi(k0 + 1, N);
+        const l0 = k0 < 0 ? (tail ? tl : l[0]) : l[clampi(k0, N)],
+          r0 = k0 < 0 ? (tail ? tr : r[0]) : r[clampi(k0, N)];
+        L[j] = l0 + (l[k1] - l0) * f;
+        R[j] = r0 + (r[k1] - r0) * f;
+        if (c) {
+          const q = c[Math.max(0, k0)] * 0.707;
+          L[j] += q;
+          R[j] += q;
+        }
+      }
+      tail = true;
+      tl = l[N - 1];
+      tr = r[N - 1];
+    }
+    return [L, R];
+  })();
+  blocks.set(k, b);
+  b.catch(() => blocks.delete(k));
+  while (blocks.size > BMAX) blocks.delete(blocks.keys().next().value);
+  return b;
+}
+export async function pcm(m, t0, dur) {
+  // stereo Float32 for a source range
+  const n = Math.round(dur * RATE),
+    L = new Float32Array(n),
+    R = new Float32Array(n),
+    s0 = Math.round(t0 * RATE),
+    B = BLOCK * RATE;
+  for (let i = Math.max(0, Math.floor(s0 / B)); i * B < s0 + n; i++) {
+    if (m.duration && i * BLOCK > m.duration) break;
+    const [l, r] = await audioBlock(m, i),
+      o = i * B - s0,
+      a = Math.max(0, -o),
+      z = Math.min(B, n - o);
+    if (z > a) {
+      L.set(l.subarray(a, z), o + a);
+      R.set(r.subarray(a, z), o + a);
+    }
+  }
+  return [L, R];
+}
+
+// ---- picture cursors: one per clip, holding the frame that covers the wanted time
+export class Frames {
+  constructor(comp, mediaOf) {
+    this.comp = comp;
+    this.mediaOf = mediaOf;
+    this.map = new Map();
+    this.images = new Map();
+    this.proxy = true;
+    this.hook = null;
+    this.max = phone ? 5 : 10;
+  }
+  key(c) {
+    return c.id;
+  }
+  cursor(c) {
+    let k = this.map.get(c.id);
+    const m = this.mediaOf(c.m);
+    if (!m || m.kind === 'image') return null;
+    if (k && k.m !== m.id) {
+      this.drop(c.id);
+      k = null;
+    }
+    if (!k) {
+      k = new Cursor(this, m, c);
+      this.map.set(c.id, k);
+      if (this.map.size > this.max)
+        for (const [id, o] of this.map) {
+          if (id !== c.id && !o.running && performance.now() - o.used > 700) {
+            this.drop(id);
+            if (this.map.size <= this.max) break;
+          }
+        }
+    }
+    k.used = performance.now();
+    k.c = c;
+    return k;
+  }
+  drop(id) {
+    this.map.get(id)?.close();
+    this.map.delete(id);
+  }
+  clear() {
+    for (const id of [...this.map.keys()]) this.drop(id);
+  }
+  async image(m) {
+    let i = this.images.get(m.id);
+    if (i?.tex?.gen === this.comp.gen) return i;
+    const o = await openMedia(m);
+    let src = o.image;
+    const M = Math.min(this.comp.maxTex, phone ? 4096 : 8192);
+    i = { w: src.width, h: src.height, tex: null };
+    if (Math.max(i.w, i.h) > M) {
+      const s = M / Math.max(i.w, i.h);
+      src = await createImageBitmap(src, {
+        resizeWidth: Math.round(i.w * s),
+        resizeHeight: Math.round(i.h * s),
+        resizeQuality: 'high',
+      });
+    }
+    i.tex = this.comp.upload(null, src, true);
+    this.images.set(m.id, i);
+    return i;
+  }
+  // Ask for a frame. Resolves once the exact frame is ready; playback does not wait for it.
+  want(c, t) {
+    const m = this.mediaOf(c.m);
+    if (!m || missing.has(m.id)) return Promise.resolve();
+    if (m.kind === 'image') return this.image(m).catch(() => {});
+    return this.cursor(c).want(t);
+  }
+  peek(c) {
+    const m = this.mediaOf(c.m);
+    if (!m) return null;
+    if (m.kind === 'image') return this.images.get(m.id) || null;
+    const k = this.map.get(c.id);
+    return k?.cur ? { tex: k.cur.tex, w: k.cur.w, h: k.cur.h, turn: k.turn, mask: k.cur.mask } : null;
+  }
+}
+class Cursor {
+  constructor(F, m, c) {
+    this.F = F;
+    this.m = m.id;
+    this.media = m;
+    this.c = c;
+    this.cur = null;
+    this.nx = null;
+    this.t = 0;
+    this.waits = [];
+  }
+  covers(t) {
+    return (
+      this.cur &&
+      t >= this.cur.ts - 1e-4 &&
+      (this.nx ? t < this.nx.timestamp - 1e-4 : this.ended || t < this.cur.ts + this.cur.dur - 1e-4)
+    );
+  }
+  want(t) {
+    t = Math.max(0, t);
+    this.t = t;
+    if (!this.running && this.covers(t) && !this.maskMissing()) return Promise.resolve();
+    return new Promise(r => {
+      this.waits.push(r);
+      if (!this.running) this.loop();
+    });
+  }
+  maskMissing() {
+    return this.F.hook && this.c.fx?.some(e => e.type === 'person' && !e.off) && this.cur && !this.cur.mask;
+  }
+  async loop() {
+    this.running = true;
+    try {
+      const o = (this.o ??= await openMedia(this.media, this.F.proxy));
+      this.turn = o.turn;
+      if (!o.vs) {
+        return;
+      }
+      while (!this.dead && (!this.covers(this.t) || this.maskMissing())) {
+        const t = this.t + o.t0 * 0;
+        if (this.c.reverse && this.rev) {
+          const h = this.rev.find(r => t >= r.ts - 1e-4 && t < r.ts + r.dur - 1e-4);
+          if (h) {
+            this.show(h);
+            break;
+          }
+        }
+        if (this.c.reverse && this.cur && t < this.cur.ts) {
+          await this.chunk(o, t);
+          continue;
+        }
+        if (this.it && this.cur && t >= this.cur.ts && t - this.cur.ts < 1.2 && !this.ended && !this.maskMissing()) {
+          if (this.nx) {
+            if (t >= this.nx.timestamp - 1e-4) {
+              const s = this.nx;
+              this.nx = null;
+              const r = await this.it.next();
+              this.nx = r.done ? null : r.value;
+              this.ended = r.done;
+              if (this.nx && t >= this.nx.timestamp - 1e-4) {
+                s.close();
+                continue;
+              }
+              await this.put(s);
+            } else break;
+          } else {
+            const r = await this.it.next();
+            this.nx = r.done ? null : r.value;
+            this.ended = r.done;
+          }
+          continue;
+        }
+        this.stop();
+        this.it = o.vs.samples(Math.max(0, t));
+        let r = await this.it.next();
+        if (r.done) {
+          const s = await o.vs.getSample(1e9).catch(() => null);
+          if (s) await this.put(s);
+          this.ended = true;
+          break;
+        }
+        const s = r.value;
+        r = await this.it.next();
+        this.nx = r.done ? null : r.value;
+        this.ended = r.done;
+        await this.put(s);
+        if (t < s.timestamp) this.cur.ts = Math.min(this.cur.ts, t);
+      }
+    } catch (e) {
+      if (!this.dead) {
+        console.warn(this.media.name, e);
+        if (!this.fails) {
+          this.fails = 1;
+          this.stop();
+        } else missing.add(this.m);
+      }
+    } finally {
+      this.running = false;
+      const w = this.waits;
+      this.waits = [];
+      for (const r of w) r();
+      if (this.dead) this.close();
+    }
+  }
+  async put(s, keep) {
+    const vf = s.toVideoFrame(),
+      old = keep ? null : this.own;
+    const tex = this.F.comp.upload(old, vf),
+      f = { ts: s.timestamp, dur: s.duration || 0.033, tex, w: vf.displayWidth, h: vf.displayHeight };
+    if (this.F.hook && this.c.fx?.some(e => e.type === 'person' && !e.off))
+      try {
+        f.mask = await this.F.hook(vf, keep ? null : this.maskTex);
+        if (!keep) this.maskTex = f.mask;
+      } catch (e) {
+        console.warn(e);
+      }
+    vf.close();
+    s.close();
+    if (!keep) {
+      this.own = tex;
+      this.cur = f;
+    }
+    return f;
+  }
+  show(f) {
+    this.cur = f;
+  }
+  async chunk(o, t) {
+    for (const r of this.rev || []) if (r !== this.cur) this.F.comp.free(r.tex);
+    const keep = this.cur;
+    this.stop();
+    this.rev = [];
+    for await (const s of o.vs.samples(Math.max(0, t - 0.3), t + 0.02)) this.rev.push(await this.put(s, true));
+    if (!this.rev.length) {
+      this.ended = true;
+      return;
+    }
+    this.rev[this.rev.length - 1].dur = Math.max(
+      this.rev[this.rev.length - 1].dur,
+      t + 0.01 - this.rev[this.rev.length - 1].ts,
+    );
+    if (t < this.rev[0].ts) this.rev[0].ts = t;
+    void keep;
+  }
+  stop() {
+    this.nx?.close();
+    this.nx = null;
+    this.it?.return?.();
+    this.it = null;
+    this.ended = false;
+  }
+  close() {
+    this.dead = true;
+    if (this.running) return;
+    this.stop();
+    this.F.comp.free(this.own);
+    this.F.comp.free(this.maskTex);
+    for (const r of this.rev || []) this.F.comp.free(r.tex);
+    this.own = this.rev = null;
+  }
+}
+export async function makeProxy(m, onp) {
+  // light 540p copy for smooth editing; export always uses the original
+  const input = new MB.Input({ formats: MB.ALL_FORMATS, source: new MB.BlobSource(await getBlob(m)) }),
+    out = new MB.Output({ format: new MB.Mp4OutputFormat(), target: new MB.BufferTarget() }),
+    vert = m.height > m.width;
+  const cv = await MB.Conversion.init({
+    input,
+    output: out,
+    video: {
+      [vert ? 'width' : 'height']: 540,
+      codec: 'avc',
+      bitrate: 2e6,
+      keyFrameInterval: 0.5,
+      forceTranscode: true,
+      allowTransformationMetadata: false,
+    },
+    audio: { discard: true },
+  });
+  if (!cv.isValid) throw new Error('This browser cannot make a proxy for this file.');
+  cv.onProgress = onp;
+  await cv.execute();
+  await store.put('files', { id: m.id + '#p', blob: new Blob([out.target.buffer], { type: 'video/mp4' }) });
+  m.proxy = true;
+  opened.delete(m.id + '#p');
+}

@@ -1,0 +1,4 @@
+// Feature modules. Each exports mount(A, P, kit) and is listed here on its own line.
+// A.  the app (state, commands, playback).  P.  the panels.  kit: slider, param, section, drag and so on.
+// A module can replace a tab with P.views.<tab> = body => {}, or add commands to A and P.
+export const MODS = [];
