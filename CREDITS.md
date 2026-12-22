@@ -38,6 +38,7 @@ Nothing in Latent was generated. Every photo, look, model and icon comes from th
   - [Calotype](https://github.com/tobiashaas/Calotype) looks and retouch presets by Tobias Haas and contributors ([CC0](https://github.com/tobiashaas/Calotype#license))
   - Three masking presets from [Lightroom-Presets](https://github.com/Questtion/Lightroom-Presets) by Amalio Quinteros (MIT)
 - **Lens profiles** (`data/lenses.json`): [Lensfun database](https://lensfun.github.io) contributors. [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/). Converted from XML to JSON.
+- **Camera color profiles** (`data/cameras/`): from [RawTherapee](https://github.com/Beep6581/RawTherapee/tree/dev/rtdata/dcpprofiles). Only profiles marked public domain or CC0. Converted from DCP to JSON.
 - **World map** (`data/world.json`): [Natural Earth](https://www.naturalearthdata.com) through world-atlas. Public domain.
 
 ## AI models and software
@@ -51,7 +52,7 @@ Nothing in Latent was generated. Every photo, look, model and icon comes from th
 - **Enlarging:** [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) general x4 v3 by Xintao Wang and others (BSD 3-Clause), with ESRGAN Slim from UpscalerJS by Kevin Scott (MIT) as the fallback
 - **AI denoise:** [FFDNet](https://github.com/cszn/KAIR) by Kai Zhang and others (MIT)
 - **AI runtime:** ONNX Runtime Web by Microsoft (MIT)
-- **RAW files:** LibRaw, through libraw-wasm (ISC, LGPL)
+- **RAW files:** LibRaw (LGPL 2.1 or CDDL 1.0), built with the wrapper and script in `vendor/libraw/src/`
 - **HEIC files:** libheif and libde265, through libheif-js (LGPL 3.0)
 - **Computer vision:** OpenCV.js (Apache 2.0)
 - **TIFF, EXIF, ZIP and maps:** UTIF, exifr, piexifjs, fflate, topojson-client (MIT, ISC)
