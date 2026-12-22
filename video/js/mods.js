@@ -5,4 +5,9 @@ import * as workspace from './workspace.js';
 import * as previews from './previews.js';
 import * as keys from './keys.js';
 
-export const MODS = [workspace.mount, previews.mount, keys.mount, keyer.mount];
+// prettier-ignore
+export const MODS = [
+  workspace.mount,
+  previews.mount,
+  keys.mount,
+];
