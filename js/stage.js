@@ -10,7 +10,7 @@ import { sampleColor } from './color-sample.js';
 import { curveInput } from './light-curve.js';
 import { beforeCurve } from './light-tone.js';
 import { emit, lib, on } from './store.js';
-import { retouchOverlay, retouchPointer } from './retouch-stage.js';
+import { dustView, retouchOverlay, retouchPointer } from './retouch-stage.js';
 
 export const D = {
   rec: null,
@@ -30,7 +30,7 @@ export const D = {
   showMask: 1,
   ov: [1, 0.2, 0.15],
   brush: { size: 6, soft: 60, flow: 100, erase: false, auto: false },
-  retouch: { mode: 'remove', pick: 'paint', edit: 'new', size: 3, feather: 40, opacity: 100 },
+  retouch: { mode: 'remove', pick: 'paint', edit: 'new', size: 3, feather: 40, opacity: 100, dustAt: 50 },
   ref: null,
   grid: 'thirds',
   lights: 0,
@@ -261,6 +261,11 @@ function paint() {
       ov: D.ov,
       edges: !!D.edges,
     });
+    if (D.tool === 'retouch' && D.retouch.dust && !D.split && !D.before && !wantFast) {
+      dustView(E.cv, bcv, g.dpr);
+      bcv.style.clipPath = '';
+      bcv.hidden = false;
+    }
     showHdr(D, g.p, { view, W, H, fast: wantFast }, E.cv);
     emit('drawn', g);
   } catch (e) {

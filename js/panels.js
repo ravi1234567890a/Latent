@@ -1061,18 +1061,40 @@ async function redEyes() {
   try {
     const f = await AI.faces(engine(), D.s);
     let n = 0;
-    const pl = AI.plain(engine(), D.s);
+    const pl = AI.plain(engine(), D.s, 2600),
+      d = pl.id.data;
+    D.s.plain = null;
     for (const x of f)
       for (const [c, e] of [
         [468, 469],
         [473, 474],
       ]) {
-        const [a, b] = x.lm[c],
-          r = Math.hypot((x.lm[e][0] - a) * pl.W, (x.lm[e][1] - b) * pl.H),
-          i = (clamp((b * pl.H) | 0, 0, pl.H - 1) * pl.W + clamp((a * pl.W) | 0, 0, pl.W - 1)) * 4,
-          d = pl.id.data;
-        if (d[i] > 1.35 * Math.max(d[i + 1], d[i + 2]) + 8) {
-          D.rec.p.heals.push({ id: uid(), mode: 'redeye', pts: [[a, b]], r: (r * 1.25) / Math.max(pl.W, pl.H), opacity: 100 });
+        const [a, b] = [x.lm[c][0] * pl.W, x.lm[c][1] * pl.H],
+          r = Math.max(2, Math.hypot(x.lm[e][0] * pl.W - a, x.lm[e][1] * pl.H - b));
+        let all = 0,
+          red = 0,
+          sx = 0,
+          sy = 0;
+        for (let v = Math.max(0, Math.floor(b - r)); v <= Math.min(pl.H - 1, b + r); v++)
+          for (let u = Math.max(0, Math.floor(a - r)); u <= Math.min(pl.W - 1, a + r); u++) {
+            if (Math.hypot(u - a, v - b) > r) continue;
+            const i = (v * pl.W + u) * 4;
+            all++;
+            if (d[i] > 60 && d[i] > 1.75 * (Math.max(d[i + 1], d[i + 2]) + 8)) {
+              red++;
+              sx += u;
+              sy += v;
+            }
+          }
+        if (red > 3 && red > all * 0.08) {
+          D.rec.p.heals.push({
+            id: uid(),
+            mode: 'redeye',
+            v: 2,
+            pts: [[+(sx / red / pl.W).toFixed(4), +(sy / red / pl.H).toFixed(4)]],
+            r: +(r / Math.max(pl.W, pl.H)).toFixed(5),
+            opacity: 100,
+          });
           n++;
         }
       }
@@ -1081,7 +1103,7 @@ async function redEyes() {
       changed('Fix red eyes', ['heals']);
       build();
       toast(`Fixed ${n} eye${n > 1 ? 's' : ''}.`);
-    } else toast(f.length ? 'No red eyes found.' : 'No faces found.');
+    } else toast(f.length ? 'No red eyes found. You can also tap one with the Red eye tool.' : 'No faces found.');
   } catch (e) {
     toast(e.message);
   }

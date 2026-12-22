@@ -25,7 +25,8 @@ const HINTS = {
   portrait: 'Pores and the shape of the face are kept. Remove single blemishes with the button below.',
   heal: 'Copies texture from nearby and matches color and light.',
   clone: 'Copies pixels exactly from another spot. Drag the dashed circle to choose where.',
-  redeye: 'Tap the red pupil.',
+  redeye: 'Tap the red pupil. It does not have to be exact.',
+  pet: 'Tap the glowing pupil. Works for green, yellow, blue, white and red glow.',
   gen: 'Paint an area and describe what should be there. Needs your own API key in Settings.',
 };
 const quiet = { live: false, done() {} };
@@ -65,7 +66,26 @@ function spotCard(p) {
           changed('Spot opacity', ['heals']);
         },
       }),
+    q.mode === 'redeye' &&
+      q.v &&
+      slider({ key: 'dark', label: 'Darkness', min: 0, max: 100, step: 1, def: 70 }, () => q, {
+        live: false,
+        done: () => {
+          refresh();
+          changed('Pupil darkness', ['heals']);
+        },
+      }),
     row(
+      q.pet &&
+        tbtn(
+          q.spark === 0 ? 'Add sparkle' : 'Remove sparkle',
+          () => {
+            q.spark = q.spark === 0 ? 1 : 0;
+            again('Eye sparkle', 'Fixing the eye');
+          },
+          '',
+          'sparkle',
+        ),
       isNew(q) &&
         tbtn(
           `Try another (${((q.v || 0) % WAYS.length) + 1} of ${WAYS.length})`,
@@ -255,8 +275,20 @@ export function retouchTool({ spots, redEyes }) {
           build();
         },
       ),
+    R.mode === 'redeye' &&
+      chips(
+        [
+          [0, 'Person'],
+          [1, 'Pet'],
+        ],
+        () => (R.pet ? 1 : 0),
+        (v) => {
+          R.pet = +v;
+          build();
+        },
+      ),
     R.mode === 'portrait' && portraitCard(),
-    hint(HINTS[R.mode === 'remove' && R.pick === 'object' ? 'object' : R.mode]),
+    hint(HINTS[R.mode === 'remove' && R.pick === 'object' ? 'object' : R.mode === 'redeye' && R.pet ? 'pet' : R.mode]),
     spotCard(p),
     R.mode !== 'portrait' &&
       !(R.mode === 'remove' && R.pick === 'object' && R.edit === 'new') &&
@@ -273,6 +305,26 @@ export function retouchTool({ spots, redEyes }) {
       tbtn('Red eyes', redEyes, '', 'eye'),
       tbtn('Open closed eyes', () => emit('openeyes'), '', 'scan-eye'),
     ),
+    row(
+      tbtn(
+        R.dust ? 'Hide dust view' : 'Show dust view',
+        () => {
+          R.dust = !R.dust;
+          draw();
+          build();
+        },
+        R.dust ? '.on' : '',
+        'contrast',
+      ),
+    ),
+    R.dust && [
+      slider({ key: 'dustAt', label: 'Dust sensitivity', min: 0, max: 100, step: 1, def: 50 }, () => R, {
+        live: false,
+        input: () => draw(),
+        done() {},
+      }),
+      hint('Dust shows as white dots on black. Pick Heal or Remove and tap each one.'),
+    ],
     p.heals.length > 0 &&
       row(
         tbtn(

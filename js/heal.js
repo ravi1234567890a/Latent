@@ -161,7 +161,7 @@ export async function applyHeals(E, s, heals) {
         let p = s.healCache.get(chain),
           hr = 1;
         if (!p && (hl.mode === 'patch' || hl.mode === 'redeye')) {
-          p = await (hl.mode === 'patch' ? patch : redEye)(s, b, hl);
+          p = await (hl.mode === 'patch' ? patch : hl.v ? fixEye : redEye)(s, b, hl);
           if (!p) continue;
           s.healCache.set(chain, p);
         }
@@ -410,6 +410,107 @@ async function patch(s, b, hl) {
   for (let i = 0; i < n.length; i += 4) {
     const k = (n[i + 3] / 255) * o;
     for (let z = 0; z < 3; z++) d.data[i + z] = d.data[i + z] * (1 - k) + n[i + z] * k;
+  }
+  return { d, x: x0, y: y0 };
+}
+// Flash in an eye. The glow itself is found, so the tap and the brush size don't have to be exact.
+// People: pixels much redder than the skin. Pets: pixels closer to the color at the tap than to the color around the eye.
+async function fixEye(s, b, hl) {
+  if (!hl.pet) return eyeAt(s, b, hl, 1);
+  // a glow larger than the brush: look wider until its surroundings come into view
+  for (const k of [1, 1.6, 2.5, 4, 6]) {
+    const p = await eyeAt(s, b, hl, k);
+    if (p) return p;
+  }
+  return null;
+}
+async function eyeAt(s, b, hl, wider) {
+  const L = Math.max(s.tw, s.th),
+    r = Math.max(2, hl.r * L * wider),
+    cx = hl.pts[0][0] * s.tw,
+    cy = hl.pts[0][1] * s.th,
+    z = r * 1.8,
+    x0 = clamp(Math.floor(cx - z), 0, s.tw - 2),
+    y0 = clamp(Math.floor(cy - z), 0, s.th - 2),
+    W = clamp(Math.ceil(z * 2), 2, s.tw - x0),
+    H = clamp(Math.ceil(z * 2), 2, s.th - y0),
+    d = b.get(x0, y0, W, H),
+    q = d.data,
+    n = W * H,
+    k = new Float32Array(n),
+    far = (i) => Math.hypot(x0 + (i % W) + 0.5 - cx, y0 + ((i / W) | 0) + 0.5 - cy) / r,
+    red = (i) => q[i * 4] / (Math.max(q[i * 4 + 1], q[i * 4 + 2]) + 8);
+  const mid = [0, 0, 0, 0],
+    rim = [[], [], []];
+  for (let i = 0; i < n; i++) {
+    const f = far(i);
+    if (f < 0.3) {
+      for (let c = 0; c < 3; c++) mid[c] += q[i * 4 + c];
+      mid[3]++;
+    } else if (f > 1.2 && f < 1.75) for (let c = 0; c < 3; c++) rim[c].push(q[i * 4 + c]);
+  }
+  const A = mid.slice(0, 3).map((v) => v / (mid[3] || 1)),
+    B = rim.map((a) => a.sort((u, v) => u - v)[a.length >> 1] || 0),
+    ax = A.map((v, c) => v - B[c]),
+    len = ax.reduce((t, v) => t + v * v, 0);
+  if (hl.pet && (len < 1600 || A[0] + A[1] + A[2] < B[0] + B[1] + B[2])) return null; // no glow in view
+  for (let i = 0; i < n; i++) {
+    if (far(i) > 1.7) continue;
+    if (hl.pet) k[i] = clamp((((q[i * 4] - B[0]) * ax[0] + (q[i * 4 + 1] - B[1]) * ax[1] + (q[i * 4 + 2] - B[2]) * ax[2]) / len - 0.4) * 4);
+    else if (q[i * 4] > 45) k[i] = clamp((red(i) - 1.55) * 3);
+  }
+  // the glow nearest the tap, and nothing else that happens to match
+  let seed = -1,
+    best = 1.1;
+  for (let i = 0; i < n; i++) if (k[i] > 0.5 && far(i) < best) best = far((seed = i));
+  if (seed < 0) return null;
+  const m = new Uint8Array(n),
+    todo = [seed];
+  m[seed] = 1;
+  while (todo.length) {
+    const i = todo.pop(),
+      x = i % W;
+    for (const j of [x && i - 1, x < W - 1 && i + 1, i - W, i + W]) if (j > 0 && j < n && !m[j] && k[j] > 0.25) todo.push(((m[j] = 1), j));
+  }
+  // Close the holes: whatever the outside can't reach is part of the pupil. That includes the reflection of the lamp.
+  const out = new Uint8Array(n),
+    edge = [];
+  for (let i = 0; i < n; i++) if (!m[i] && (i < W || i >= n - W || i % W === 0 || i % W === W - 1)) edge.push(((out[i] = 1), i));
+  while (edge.length) {
+    const i = edge.pop(),
+      x = i % W;
+    for (const j of [x && i - 1, x < W - 1 && i + 1, i - W, i + W]) if (j >= 0 && j < n && !m[j] && !out[j]) edge.push(((out[j] = 1), j));
+  }
+  let count = 0,
+    mx = 0,
+    my = 0;
+  for (let i = 0; i < n; i++) {
+    if (out[i]) continue;
+    count++;
+    mx += i % W;
+    my += (i / W) | 0;
+  }
+  const R = Math.sqrt(count / Math.PI);
+  if (hl.pet && R > r * 1.15 && wider < 6) return null; // it runs out of view
+  const soft = await blurMask(
+      Uint8Array.from(out, (v) => (v ? 0 : 255)),
+      W,
+      H,
+      Math.max(0.6, R * 0.1),
+    ),
+    dark = (hl.dark ?? 70) / 100,
+    lx = mx / count - R * 0.3,
+    ly = my / count - R * 0.35;
+  for (let i = 0; i < n; i++) {
+    const glow = hl.pet ? 1 : clamp((red(i) - 1.2) * 4), // people keep the reflection, which isn't red
+      a = clamp((soft[i] / 255) * (hl.pet ? 3 : 1.6)) * glow * ((hl.opacity ?? 100) / 100);
+    if (!a) continue;
+    const p = i * 4,
+      g = hl.pet
+        ? (0.3 * q[p] + 0.59 * q[p + 1] + 0.11 * q[p + 2]) * 0.35 * (1 - dark) + 9
+        : ((q[p + 1] + q[p + 2]) / 2) * (1.25 - dark * 0.75),
+      spark = hl.pet && hl.spark !== 0 ? clamp((1 - Math.hypot((i % W) - lx, ((i / W) | 0) - ly) / Math.max(1.2, R * 0.2)) * 2.5) : 0;
+    for (let c = 0; c < 3; c++) q[p + c] = q[p + c] * (1 - a) + (g * (1 - spark) + 235 * spark) * a;
   }
   return { d, x: x0, y: y0 };
 }
