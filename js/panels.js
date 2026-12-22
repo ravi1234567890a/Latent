@@ -555,7 +555,7 @@ async function removeFringes() {
   const s = D.s,
     p = D.rec.p;
   setBusy('Looking for color fringes');
-  await sleep(30);
+  await new Promise((r) => setTimeout(r, 30));
   try {
     const { how, ...v } = (await import('./fringe.js')).autoFringe(s, p);
     if (D.s !== s) return;
