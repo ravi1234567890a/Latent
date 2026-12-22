@@ -55,7 +55,8 @@ Nothing in Latent was generated. Every photo, look, model and icon comes from th
 - **RAW files:** LibRaw (LGPL 2.1 or CDDL 1.0), built with the wrapper and script in `vendor/libraw/src/`
 - **HEIC files:** libheif and libde265, through libheif-js (LGPL 3.0)
 - **Computer vision:** OpenCV.js (Apache 2.0)
-- **TIFF, EXIF, ZIP and maps:** UTIF, exifr, piexifjs, fflate, topojson-client (MIT, ISC)
+- **TIFF, EXIF, ZIP and maps:** UTIF, exifr, fflate, topojson-client (MIT, ISC)
+- **Color profiles in exported files:** [Compact ICC Profiles](https://github.com/saucecontrol/Compact-ICC-Profiles) by Clinton Ingram (CC0)
 - **Icons:** Lucide (ISC)
 - **Typeface:** Geist by Vercel (OFL 1.1)
 
