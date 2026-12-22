@@ -56,7 +56,9 @@ export async function load(rec, pin) {
   }
   if (loading.has(rec.id)) return loading.get(rec.id);
   const pr = (async () => {
-    const d = await decode(await fileBlob(rec), rec.name, Math.min(MAXDIM, E.max));
+    // RAW photos edited before raw version 2 keep the development they were edited with.
+    const old = rec.kind === 'raw' && !rec.rv && !!rec.touched && !!rec.matched,
+      d = await decode(await fileBlob(rec), rec.name, Math.min(MAXDIM, E.max), old);
     const s = E.addSource(rec.id, d.img, d.w, d.h, { headroom: d.headroom });
     s.file = rec.file;
     s.rec = rec;
@@ -66,7 +68,8 @@ export async function load(rec, pin) {
       rec.h = d.h;
       savePhoto(rec, true);
     }
-    if (d.curve && !rec.matched) {
+    if (d.curve && (!rec.matched || rec.rv !== d.rv)) {
+      rec.rv = d.rv;
       rec.matched = d.curve;
       if (!rec.touched) {
         rec.p.curves = { ...rec.p.curves, l: d.curve };

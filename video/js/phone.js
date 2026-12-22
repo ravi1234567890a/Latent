@@ -33,12 +33,13 @@ export function buildPhone(A, P) {
     stab: { t: 'Steady', tab: 'clip', secs: ['stab'] },
     masks: { t: 'Masks', tab: 'clip', secs: ['masks'], full: 1 },
     fx: { t: 'Effects on this clip', tab: 'clip', secs: ['fx'], full: 1 },
+    keys: { t: 'Keyframes', tab: 'clip', secs: ['keys'], full: 1 },
     tset: { t: 'Transition', tab: 'clip', secs: ['trans'] },
     text: {
       t: 'Edit text',
       tab: 'clip',
       secs: ['text'],
-      pick: e => !e.matches('.row') && !/Comes in|Goes out/.test(e.textContent),
+      pick: e => !e.matches('.row') && !/Comes in|Goes out|^Moves|^Keeps moving/.test(e.textContent),
       focus: 'textarea',
     },
     tstyle: {
@@ -51,7 +52,7 @@ export function buildPhone(A, P) {
       t: 'Text animation',
       tab: 'clip',
       secs: ['text'],
-      pick: e => /Comes in|Goes out|^Seconds/.test(e.textContent),
+      pick: e => /Comes in|Goes out|^Moves|^Keeps moving|^Seconds/.test(e.textContent),
       rows: 1,
     },
     vol: { t: 'Volume', tab: 'sound', secs: ['lvl'] },
@@ -60,7 +61,7 @@ export function buildPhone(A, P) {
     history: { t: 'History', tab: 'history', full: 1 },
   };
   const ALIAS = { clip: 'fx', color: 'adjust', sound: 'vol' },
-    FOC = { text: 'text', speed: 'speed', trans: 'tset', masks: 'masks', stab: 'stab' };
+    FOC = { text: 'text', speed: 'speed', trans: 'tset', keys: 'keys', masks: 'masks', stab: 'stab' };
   H.show = (k, focus) => H.open((focus && FOC[focus]) || ALIAS[k] || k);
   H.open = k => {
     const s = SHEETS[k];
@@ -239,6 +240,7 @@ export function buildPhone(A, P) {
       crop: ['crop', 'Crop', () => H.open('crop')],
       motion: ['move', 'Transform', () => H.open('motion')],
       fx: ['wand-sparkles', 'Effects', () => H.open(A.vclip?.fx?.length ? 'fx' : 'effects')],
+      keys: ['diamond', 'Keyframes', () => H.open('keys')],
       masks: ['circle-dot', 'Mask', () => H.open('masks')],
       cut: [
         'person-standing',
@@ -332,7 +334,7 @@ export function buildPhone(A, P) {
       k = c.type + main + vid + !!a;
       l =
         c.type === 'title'
-          ? [c.text?.shape ? 'text' : 'text', 'tstyle', 'tanim', 'split', 'dup', 'op', 'masks', 'del']
+          ? [c.text?.shape ? 'text' : 'text', 'tstyle', 'tanim', 'split', 'dup', 'op', 'keys', 'masks', 'del']
           : [
               'split',
               c.type !== 'color' && c.type !== 'adjust' && 'speed',
@@ -343,6 +345,7 @@ export function buildPhone(A, P) {
               c.type !== 'adjust' && 'motion',
               c.type !== 'adjust' && 'anim',
               'fx',
+              'keys',
               'masks',
               vid && 'cut',
               vid && 'stab',
@@ -910,6 +913,7 @@ export function buildHome(A) {
   A.home = async () => {
     A.pause();
     A.panels.close();
+    await A.flush();
     el.hidden = false;
     $('#app').inert = true;
     const all = (await MD.store.all('projects').catch(() => [])).sort((a, b) => b.modified - a.modified),
@@ -944,6 +948,13 @@ export function buildHome(A) {
             const b = e.currentTarget.getBoundingClientRect();
             menu(b.right - 200, b.bottom, [
               [
+                'Earlier versions',
+                async () => {
+                  await A.openWith(() => A.open(p));
+                  A.versions();
+                },
+              ],
+              [
                 'Duplicate',
                 async () => {
                   const n = { ...p, id: uid(), name: p.name + ' copy', modified: Date.now() };
@@ -959,7 +970,7 @@ export function buildHome(A) {
               [
                 'Delete',
                 async () => {
-                  await MD.store.del('projects', r.id);
+                  await A.trash(r);
                   row.remove();
                   toast(
                     r.name + ' deleted',
@@ -988,7 +999,8 @@ export function buildHome(A) {
           'button',
           {
             class: 'tophoto',
-            onclick: () => (window.parent.studio ? window.parent.studio.goto('photo') : (location.href = '../index.html')),
+            onclick: () =>
+              window.parent.studio ? window.parent.studio.goto('photo') : (location.href = '../index.html'),
           },
           icon('image'),
           'Photo',

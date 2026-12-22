@@ -144,6 +144,7 @@ async function rig(p, q, setup, burn) {
     F = new Frames(C, id => p.media.find(m => m.id === id)),
     T = new TextLayer(C),
     seqOf = id => p.seqs.find(s => s.id === id);
+  C.deep = true;
   F.proxy = false;
   F.max = 14;
   await setup?.(C, F);

@@ -27,6 +27,7 @@ import {
 } from './ui.js';
 import * as X from './export.js';
 import { buildPanels } from './panels.js';
+import { saving, loadLast } from './projects.js';
 const { end, clamp, uid, val } = M,
   embedded = window.parent !== window;
 
@@ -147,36 +148,6 @@ export const A = (window.latentVideo = {
     this.panels?.update();
     this.overlay();
   },
-  save() {
-    if (!this.p.media.length && !this.q.clips.length && this.hist.stack.length < 2) return;
-    $('#save').textContent = 'Saving…';
-    clearTimeout(this.sv);
-    this.sv = setTimeout(async () => {
-      try {
-        const json = JSON.stringify(this.p);
-        await MD.store.put('projects', { id: this.p.id, name: this.p.name, modified: this.p.modified, json });
-        localStorage.setItem('latent-video-last', this.p.id);
-        if (Date.now() - (this.lastV || 0) > 6e4) {
-          this.lastV = Date.now();
-          await MD.store.put('versions', { id: this.p.id + '@' + Date.now(), pid: this.p.id, t: Date.now(), json });
-          const v = (await MD.store.keys('versions')).filter(k => k.startsWith(this.p.id)).sort();
-          for (const k of v.slice(0, -25)) await MD.store.del('versions', k);
-        }
-        $('#save').textContent = 'Saved on this device';
-      } catch (e) {
-        $('#save').textContent = 'Not saved. Use Save project file.';
-        if (!this.warned) {
-          this.warned = 1;
-          toast(
-            'This browser is not keeping data. Save a project file before you leave.',
-            ['Save file', () => this.saveFile()],
-            9000,
-          );
-        }
-      }
-    }, 350);
-  },
-
   // ---- picture
   async frame(f, exact) {
     const q = this.q,
@@ -491,9 +462,10 @@ export const A = (window.latentVideo = {
         });
     }
     if (!this.S.sel.size) return toast('Select a clip first.');
+    if (!this.sel.some(c => M.unlocked(this.q, c))) return toast('This track is locked.');
     this.edit(ripple ? 'Ripple delete' : 'Delete', () => {
       if (ripple) M.rippleDelete(this.q, this.S.sel);
-      else this.q.clips = this.q.clips.filter(c => !this.S.sel.has(c.id));
+      else M.remove(this.q, this.S.sel);
       this.S.sel.clear();
     });
   },
@@ -910,51 +882,6 @@ export const A = (window.latentVideo = {
       this.tl.draw();
     } else this.edit('Cut to angle ' + (n + 1), () => M.cutToAngle(this.q, this.S.f, n));
   },
-  async syncClips() {
-    const q = this.q,
-      cs = this.sel.filter(c => M.track(q, c.tr).kind === 'audio' && c.type === 'av');
-    if (cs.length < 2) return toast('Select two or more clips with sound to line them up.');
-    const p = progress('Lining up clips by sound');
-    try {
-      const pk = [];
-      for (const c of cs) {
-        const m = this.media(c.m);
-        await MD.makePeaks(m, () => {});
-        const P = MD.getPeaks(m);
-        await P?.p;
-        const a = Math.floor(c.in * MD.PPS);
-        pk.push(P.d.slice(a, a + Math.ceil(M.srcSpan(c, q.fps) * MD.PPS)));
-      }
-      const off = [0];
-      for (let i = 1; i < cs.length; i++) {
-        const r = await dsp('xcorr', { a: pk[0], b: pk[i] });
-        off.push(r.offset / MD.PPS);
-      }
-      this.edit('Synchronize', () => {
-        const s0 = cs[0].s;
-        const mv = cs.map((c, i) => Math.round(s0 + off[i] * q.fps) - c.s),
-          low = Math.min(0, ...cs.map((c, i) => c.s + mv[i]));
-        cs.forEach((c, i) => {
-          const n = M.audioTracks(q);
-          for (const o of [...M.linked(q, new Set([c.id]))].map(id => q.clips.find(x => x.id === id))) {
-            o.s += mv[i] - low;
-            if (i) {
-              const k = M.track(q, o.tr).kind,
-                l = k === 'audio' ? n : M.videoTracks(q);
-              while ((k === 'audio' ? M.audioTracks(q) : M.videoTracks(q)).length <= i) M.addTrack(q, k);
-              o.tr = (k === 'audio' ? M.audioTracks(q) : M.videoTracks(q))[i].id;
-              void l;
-            }
-          }
-        });
-      });
-      toast('Clips lined up. Press 1 to 9 during playback to cut between angles.');
-    } catch (e) {
-      toast(e.message);
-    }
-    p.close();
-  },
-
   // ---- files
   async importFiles(list, at) {
     const added = [];
@@ -1002,6 +929,7 @@ export const A = (window.latentVideo = {
           this.refresh(true);
           continue;
         }
+        if (m.mute) toast(`${f.name} has ${m.mute} sound, which this browser cannot play. The picture was imported without it.`, null, 8000);
         MD.setFile(m.id, f);
         this.p.media.push(m);
         added.push(m);
@@ -1127,6 +1055,7 @@ export const A = (window.latentVideo = {
   async open(p) {
     this.pause();
     this.closeSource();
+    await this.flush(); // the project being left may still have an edit waiting to be saved
     this.F.clear();
     this.p = p;
     this.S.sel.clear();
@@ -1134,6 +1063,7 @@ export const A = (window.latentVideo = {
     this.S.in = this.S.out = null;
     this.S.tv = this.S.ta = null;
     this.hist = new M.History(p);
+    await this.reopened();
     this.tracks();
     const off = [];
     await Promise.all(
@@ -1169,114 +1099,6 @@ export const A = (window.latentVideo = {
     f.onchange = () => this.importFiles([...f.files]);
     f.click();
   },
-  async projects() {
-    const all = (await MD.store.all('projects').catch(() => [])).sort((a, b) => b.modified - a.modified),
-      vs = (await MD.store.all('versions').catch(() => [])).filter(v => v.pid === this.p.id).sort((a, b) => b.t - a.t);
-    const when = t => new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
-    const d = dialog(
-      'Projects',
-      h(
-        'div',
-        null,
-        h(
-          'div',
-          { class: 'bar' },
-          h(
-            'button',
-            {
-              class: 'go',
-              onclick: () => {
-                d.close();
-                const p = M.newProject();
-                this.open(p);
-              },
-            },
-            'New project',
-          ),
-          h(
-            'button',
-            {
-              class: 'b',
-              onclick: () => {
-                d.close();
-                this.pick('.json,application/json');
-              },
-            },
-            'Open project file',
-          ),
-          h('button', { class: 'b', onclick: () => this.saveFile() }, 'Save project file'),
-          h(
-            'button',
-            {
-              class: 'b',
-              onclick: () => {
-                d.close();
-                this.demo().then(p => this.open(p));
-              },
-            },
-            'Open the demo',
-          ),
-        ),
-        all.map(r =>
-          h(
-            'div',
-            { class: 'li' },
-            h(
-              'span',
-              {
-                role: 'button',
-                tabIndex: 0,
-                onclick: () => {
-                  d.close();
-                  this.open(JSON.parse(r.json));
-                },
-                onkeydown: e => e.key === 'Enter' && e.target.click(),
-              },
-              h('b', null, r.name + (r.id === this.p.id ? ' (open)' : '')),
-              h('small', null, when(r.modified)),
-            ),
-            r.id !== this.p.id &&
-              btn('trash-2', 'Delete ' + r.name, async e => {
-                const el = e.currentTarget.parentElement;
-                if (
-                  await confirmBox(
-                    'Delete project?',
-                    `“${r.name}” will be removed from this browser. This cannot be undone.`,
-                    'Delete',
-                  )
-                ) {
-                  await MD.store.del('projects', r.id);
-                  el.remove();
-                }
-              }),
-          ),
-        ),
-        vs.length > 1 &&
-          h(
-            'details',
-            { class: 'sec' },
-            h('summary', null, `Earlier versions of this project (${vs.length})`),
-            vs.map(v =>
-              h(
-                'button',
-                {
-                  class: 'li',
-                  onclick: () => {
-                    d.close();
-                    const p = JSON.parse(v.json);
-                    this.p = p;
-                    this.commit('Restore version', this.view());
-                    this.open(p);
-                  },
-                },
-                when(v.t),
-              ),
-            ),
-          ),
-      ),
-    );
-  },
-
   // ---- source monitor
   openSource(m) {
     this.pause();
@@ -1578,6 +1400,7 @@ export const A = (window.latentVideo = {
             btn('zoom-in', 'Zoom in (=)', () => this.tl.zoom(1.5)),
             btn('zoom-out', 'Zoom out (-)', () => this.tl.zoom(0.67)),
             btn('unfold-horizontal', 'Fit timeline (\\)', () => this.tl.fit()),
+            ...(this.moreTools?.() || []),
           ]),
     );
   },
@@ -1642,18 +1465,7 @@ export const A = (window.latentVideo = {
           },
           'M',
         ],
-        ...q.markers
-          .filter(m => Math.abs(m.f - f) * this.tl.ppf < 9)
-          .map(m => [
-            'Rename marker',
-            async () => {
-              const n = await ask('Marker name', m.name);
-              if (n != null)
-                this.edit('Rename marker', () => {
-                  m.name = n;
-                });
-            },
-          ]),
+        ...(this.markerItems?.(f) || []),
       ]);
     if (hit.z !== 'clip' || !c)
       return menu(x, y, [
@@ -1699,6 +1511,7 @@ export const A = (window.latentVideo = {
       '-',
       [c.off ? 'Enable' : 'Disable', () => this.enable(), 'Shift+D'],
       ['Link or unlink', () => this.link(), 'Ctrl+L'],
+      ...(this.tl.clipItems?.(c) || []),
       ['Nest', () => this.nest()],
       v && ['Insert freeze frame', () => this.hold()],
       v && ['Detect scene cuts', () => this.scenes()],
@@ -2295,8 +2108,8 @@ const K = {
 for (let i = 1; i < 10; i++) K[i] = () => A.angle(i - 1);
 function nudge(n) {
   if (!A.S.sel.size) return;
-  const cs = A.sel,
-    q = A.q;
+  const q = A.q,
+    cs = A.sel.filter(c => M.unlocked(q, c));
   if (cs.some(c => c.s + n < 0)) return;
   A.edit('Nudge', () => {
     for (const c of cs) c.s += n;
@@ -2412,6 +2225,7 @@ A.demo = async function () {
 async function boot() {
   try {
     A.C = new Compositor($('#view'));
+    A.C.deep = !touch();
   } catch (e) {
     $('#boot').textContent = e.message;
     return;
@@ -2464,11 +2278,10 @@ async function boot() {
     await addFont(new File([f.blob], f.name)).catch(() => {});
   A.COLOR = COLOR;
   phoneCommands(A);
+  saving(A);
   let p = null;
   try {
-    const last = localStorage.getItem('latent-video-last'),
-      r = last && (await MD.store.get('projects', last));
-    if (r) p = JSON.parse(r.json);
+    p = await loadLast();
   } catch (e) {
     console.warn(e);
   }
@@ -2544,6 +2357,7 @@ async function boot() {
   };
   void fresh;
   A.ready = true;
+  A.sweep().catch(e => console.warn('clean-up', e));
 }
 boot().catch(e => {
   console.error(e);

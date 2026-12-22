@@ -2,6 +2,18 @@
 // A.  the app (state, commands, playback).  P.  the panels.  kit: slider, param, section, drag and so on.
 // A module can replace a tab with P.views.<tab> = body => {}, or add commands to A and P.
 import * as workspace from './workspace.js';
+import * as previews from './previews.js';
+import * as keys from './keys.js';
+import * as titles from './titles.js';
+import * as sound from './sound.js';
+import * as timelineTools from './timeline-tools.js';
 
+// prettier-ignore
 export const MODS = [
-  workspace.mount,];
+  workspace.mount,
+  previews.mount,
+  keys.mount,
+  titles.mount,
+  sound.mount,
+  timelineTools.mount,
+];

@@ -48,14 +48,19 @@ const BLUR =
 const COPY = HEAD + `uniform sampler2D t; void main(){ o=texture(t,uv); }`;
 const SHOW =
   HEAD +
-  `uniform sampler2D t; uniform bool flip; void main(){ vec4 c=texture(t,flip?vec2(uv.x,1.-uv.y):uv); o=vec4(c.rgb,1.); }`;
+  `uniform sampler2D t; uniform bool flip; void main(){ vec4 c=texture(t,flip?vec2(uv.x,1.-uv.y):uv); o=vec4(c.rgb+(hash(gl_FragCoord.xy*.0137)-.5)*.0038,1.); }`; // under half a step of noise, so gradients do not band and exact values stay exact
 const BLEND =
   HEAD +
   `uniform sampler2D t,d,m; uniform bool hasMask; uniform float op; uniform int mode;
+float mx(vec3 c){return max(c.r,max(c.g,c.b));} float mn(vec3 c){return min(c.r,min(c.g,c.b));}
+vec3 SAT(vec3 c,float s){float a=mn(c),z=mx(c);return z>a?(c-a)*s/(z-a):vec3(0.);}
+vec3 LUM(vec3 c,float l){c+=l-luma(c);float a=mn(c),z=mx(c);if(a<0.)c=l+(c-l)*l/max(l-a,1e-5);if(z>1.)c=l+(c-l)*(1.-l)/max(z-l,1e-5);return c;}
 vec3 B(vec3 b,vec3 s){ if(mode==1)return b*s; if(mode==2)return 1.-(1.-b)*(1.-s); if(mode==3)return mix(2.*b*s,1.-2.*(1.-b)*(1.-s),step(.5,b)); if(mode==4)return mix(b-(1.-2.*s)*b*(1.-b),b+(2.*s-1.)*(sqrt(b)-b),step(.5,s)); if(mode==5)return mix(2.*b*s,1.-2.*(1.-b)*(1.-s),step(.5,s));
  if(mode==6)return min(b+s,1.); if(mode==7)return min(b,s); if(mode==8)return max(b,s); if(mode==9)return abs(b-s); if(mode==10)return min(b/max(1.-s,1e-4),1.); if(mode==11)return 1.-min((1.-b)/max(s,1e-4),1.);
- if(mode==12){float l=luma(b);return clamp(s+(l-luma(s)),0.,1.);} if(mode==13)return clamp(b+(luma(s)-luma(b)),0.,1.); if(mode==14)return max(b-s,0.); return s; }
-void main(){ vec4 s=texture(t,uv), b=texture(d,uv); float k=op*(hasMask?texture(m,uv).r:1.); s*=k; if(mode==0){ o=s+b*(1.-s.a); return; }
+ if(mode==12){float l=luma(b);return clamp(s+(l-luma(s)),0.,1.);} if(mode==13)return clamp(b+(luma(s)-luma(b)),0.,1.); if(mode==14)return max(b-s,0.);
+ if(mode==16)return max(b+s-1.,0.); if(mode==17)return luma(b)<luma(s)?b:s; if(mode==18)return luma(b)>luma(s)?b:s; if(mode==19)return mix(1.-min((1.-b)/max(2.*s,1e-4),1.),min(b/max(2.-2.*s,1e-4),1.),step(.5,s)); if(mode==20)return clamp(b+2.*s-1.,0.,1.); if(mode==21)return mix(min(b,2.*s),max(b,2.*s-1.),step(.5,s)); if(mode==22)return step(1.,b+s); if(mode==23)return b+s-2.*b*s; if(mode==24)return min(b/max(s,1e-4),1.);
+ if(mode==25)return LUM(SAT(s,mx(b)-mn(b)),luma(b)); if(mode==26)return LUM(SAT(b,mx(s)-mn(s)),luma(b)); return s; }
+void main(){ vec4 s=texture(t,uv), b=texture(d,uv); float k=op*(hasMask?texture(m,uv).r:1.); s*=k; if(mode==0){ o=s+b*(1.-s.a); return; } if(mode==15){ o=hash(gl_FragCoord.xy*.0173)<s.a?vec4(s.rgb/s.a,1.):b; return; }
  vec3 cs=s.a>0.?s.rgb/s.a:vec3(0.), cb=b.a>0.?b.rgb/b.a:vec3(0.); vec3 c=mix(cs,B(cb,cs),b.a); o=vec4(c*s.a+b.rgb*(1.-s.a), s.a+b.a*(1.-s.a)); }`;
 const MIXM = HEAD + `uniform sampler2D t,d,m; void main(){ o=mix(texture(d,uv),texture(t,uv),texture(m,uv).r); }`;
 const MASK =
@@ -236,8 +241,25 @@ export const FX = {
       ['c', 'Softness', 0, 100, 20],
       ['d', 'Spill removal', 0, 100, 70],
       ['e', 'Show matte (0 or 1)', 0, 1, 0],
+      ['f', 'Key saturation', 10, 100, 100],
+      ['g', 'Key brightness', 10, 100, 100],
+      ['choke', 'Shrink edge', -20, 20, 0],
+      ['soft', 'Smooth edge', 0, 20, 0],
+      ['lo', 'Clean background', 0, 100, 0],
+      ['hi', 'Fill subject', 0, 100, 0],
     ],
-    `vec4 s=texture(t,uv); vec3 v=s.a>0.?s.rgb/s.a:vec3(0.); vec3 k=hsv2rgb(vec3(a/360.,1.,1.)); mat3 Y=mat3(.299,-.169,.5,.587,-.331,-.419,.114,.5,-.081); vec2 q=(Y*v).yz,kk=(Y*k).yz; vec2 n=normalize(kk); float al=dot(q,n)/length(kk); float side=abs(dot(q,vec2(-n.y,n.x)))/length(kk); float th=(1.-b/100.)*.55+.02; float A=1.-smoothstep(th,th+.02+c/220.,al-side*1.1); float sp=max(0.,al-side*.6)*d/100.; v=clamp(v-k*sp*.9+sp*.35,0.,1.); o=e>.5?vec4(vec3(A),1.)*s.a:vec4(v,1.)*A*s.a;`,
+    // the matte is measured in the color plane, against the picked color, so dull and dark screens key as well as pure ones
+    `mat3 Y=mat3(.299,-.169,.5,.587,-.331,-.419,.114,.5,-.081); vec3 k=hsv2rgb(vec3(a/360.,1.,1.)); vec2 kk=(Y*hsv2rgb(vec3(a/360.,f/100.,g/100.))).yz; float kl=length(kk); vec2 n=kk/kl;
+     #define AL(C) dot((Y*(C)).yz,n)/kl
+     #define SD(C) abs(dot((Y*(C)).yz,vec2(-n.y,n.x)))/kl
+     #define UN(C) ((C).a>0.?(C).rgb/(C).a:vec3(0.))
+     float th=(1.-b/100.)*.55+.02;
+     #define MT(C) (1.-smoothstep(th,th+.02+c/220.,AL(C)-SD(C)*1.1))
+     vec4 s=texture(t,uv); vec3 v=UN(s); float A=MT(v);
+     if(abs(choke)>.01){ for(int i=0;i<16;i++){ float z=float(i)*.3927; vec3 w=UN(texture(t,uv+vec2(cos(z),sin(z))*abs(choke)*K*px)); float m=MT(w); A=choke>0.?min(A,m):max(A,m); } }
+     if(soft>.01){ float m=A,W=1.; for(int i=1;i<24;i++){ float z=float(i),r=sqrt(z/24.)*soft*K; m+=MT(UN(texture(t,uv+vec2(cos(z*2.4),sin(z*2.4))*r*px))); W++; } A=choke>0.?min(A,m/W):m/W; }
+     A=clamp((A-lo/200.)/max(.01,1.-lo/200.-hi/200.),0.,1.);
+     float al=AL(v),sp=max(0.,al-SD(v)*.6)*d/100.*min(1.,kl/length((Y*k).yz)); v=clamp(v-k*sp*.9+sp*.35,0.,1.); o=e>.5?vec4(vec3(A),1.)*s.a:vec4(v,1.)*A*s.a;`,
   ],
   lkey: [
     'Luma key',
@@ -338,6 +360,22 @@ export const BLENDS = [
   'Color',
   'Luminosity',
   'Subtract',
+  'Dissolve',
+  'Linear burn',
+  'Darker color',
+  'Lighter color',
+  'Vivid light',
+  'Linear light',
+  'Pin light',
+  'Hard mix',
+  'Exclusion',
+  'Divide',
+  'Hue',
+  'Saturation',
+];
+// The menu order, grouped the way editors expect. Saved projects store the index above, so only add at the end there.
+export const BLEND_MENU = [
+  0, 15, 7, 1, 11, 16, 17, 8, 2, 10, 6, 18, 3, 4, 5, 19, 20, 21, 22, 9, 23, 14, 24, 25, 26, 12, 13,
 ];
 
 export class Compositor {
@@ -377,14 +415,16 @@ export class Compositor {
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
     gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.BROWSER_DEFAULT_WEBGL);
+    this.half = !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'));
     this.dummy = this.tex(1, 1, new Uint8Array([0, 0, 0, 0]));
     this.maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE);
   }
-  tex(w, h, data = null) {
+  tex(w, h, data = null, half = false) {
     const gl = this.gl,
       t = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, t);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    if (half) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
+    else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
     this.params();
     return t;
   }
@@ -463,11 +503,13 @@ export class Compositor {
     }
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
-  fbo(clear) {
+  // `deep` keeps 16 bits a channel between steps, so stacked effects do not band. Phones preview in 8 bits to save memory.
+  fbo(clear, half = this.deep) {
     const gl = this.gl;
-    let f = this.pool.find(f => !f.used && f.w === this.w && f.h === this.h);
+    half = !!half && this.half;
+    let f = this.pool.find(f => !f.used && f.w === this.w && f.h === this.h && f.half === half);
     if (!f) {
-      f = { w: this.w, h: this.h, t: this.tex(this.w, this.h), fb: gl.createFramebuffer() };
+      f = { w: this.w, h: this.h, half, t: this.tex(this.w, this.h, null, half), fb: gl.createFramebuffer() };
       gl.bindFramebuffer(gl.FRAMEBUFFER, f.fb);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, f.t, 0);
       this.pool.push(f);
@@ -533,6 +575,13 @@ export class Compositor {
     t = this.tex(256, 1, d);
     this.curves.set(key, t);
     return t;
+  }
+
+  srcProg() {
+    return this.prog('src', SRC);
+  }
+  showProg() {
+    return this.prog('show', SHOW);
   }
 
   // Draws one frame of a sequence into a texture. env supplies media: env.frame(clip, srcTime) -> {tex,w,h,turn}|null, env.text(clip,...) , env.seq(id)
@@ -666,14 +715,11 @@ export class Compositor {
       r += s.r;
       sc *= s.z;
     }
-    this.draw(this.prog('src', SRC), L, {
+    const place = (x, y, sc, r, sx, sy) => ({
       t: tex,
       seq: [q.w, q.h],
       size: [dw * s0, dh * s0],
-      scl: [
-        ((sc * v('sx')) / 100) * (c.p?.flipH ? -1 : 1) || 1e-4,
-        ((sc * v('sy')) / 100) * (c.p?.flipV ? -1 : 1) || 1e-4,
-      ],
+      scl: [((sc * sx) / 100) * (c.p?.flipH ? -1 : 1) || 1e-4, ((sc * sy) / 100) * (c.p?.flipV ? -1 : 1) || 1e-4],
       pos: [x, y],
       anchor: [v('ax'), v('ay')],
       rot: (r * Math.PI) / 180,
@@ -682,6 +728,48 @@ export class Compositor {
       turn,
       flipY: sub ? 1 : 0,
     });
+    // Motion blur: add up the clip at several moments while the shutter is open. 50 is a normal 180 degree shutter.
+    const mb = v('mb'),
+      still = place(x, y, sc, r, v('sx'), v('sy'));
+    let shots = null;
+    if (mb > 0 && this.half && ['x', 'y', 'scale', 'sx', 'sy', 'rot'].some(n => c.k?.[n]?.length > 1)) {
+      const at = t => ['x', 'y', 'scale', 'rot', 'sx', 'sy'].map(n => val(c, n, t)),
+        now = at(lt),
+        open = mb / 100 / q.fps,
+        a = at(lt - open / 2),
+        b = at(lt + open / 2),
+        R = Math.hypot(dw, dh) * s0 * 0.5 * (now[2] / 100),
+        far =
+          (Math.hypot(b[0] - a[0], b[1] - a[1]) +
+            ((Math.abs(b[2] - a[2]) + Math.abs(b[4] - a[4]) + Math.abs(b[5] - a[5])) / 100) * R +
+            ((Math.abs(b[3] - a[3]) * Math.PI) / 180) * R) *
+          k;
+      if (far > 0.7) {
+        const n = clamp(Math.ceil(far / 2.5), 3, this.deep ? 32 : 14);
+        // offsets from the current pose, so the stabilizer's own correction is kept and not blurred
+        shots = Array.from({ length: n }, (_, i) => {
+          const p = at(lt + ((i + 0.5) / n - 0.5) * open);
+          return place(
+            x + p[0] - now[0],
+            y + p[1] - now[1],
+            sc * (p[2] / (now[2] || 1e-3)),
+            r + p[3] - now[3],
+            p[4],
+            p[5],
+          );
+        });
+      }
+    }
+    if (shots) {
+      const gl = this.gl;
+      this.rel(L);
+      L = this.fbo(true, true);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE);
+      gl.blendColor(0, 0, 0, 1 / shots.length);
+      for (const s of shots) this.draw(this.prog('src', SRC), L, s);
+      gl.disable(gl.BLEND);
+    } else this.draw(this.prog('src', SRC), L, still);
     if (sub) this.rel(sub);
     L = this.grade(q, c, f, L, env, { size: [dw * s0, dh * s0], scl: sc, pos: [x, y], rot: r, c });
     if (withOp) {
@@ -877,7 +965,7 @@ export class Compositor {
         extra +
         'void main(){' +
         d[3] +
-        '}',
+        ' o=clamp(o,0.,1.); }',
     );
     const o = this.fbo();
     this.draw(P, o, un);
@@ -937,7 +1025,7 @@ export class Compositor {
     try {
       P = this.prog(
         'tr_' + d.name,
-        `#version 300 es\nprecision highp float; precision highp int; in vec2 uv; out vec4 outc; uniform sampler2D A,B; uniform float progress,ratio;\n#define texture2D texture\nvec4 getFromColor(vec2 p){return texture(A,p);} vec4 getToColor(vec2 p){return texture(B,p);}\n${d.glsl}\nvoid main(){ outc=transition(uv); }`,
+        `#version 300 es\nprecision highp float; precision highp int; in vec2 uv; out vec4 outc; uniform sampler2D A,B; uniform float progress,ratio;\n#define texture2D texture\nvec4 getFromColor(vec2 p){return texture(A,p);} vec4 getToColor(vec2 p){return texture(B,p);}\n${d.glsl}\nvoid main(){ outc=clamp(transition(uv),0.,1.); }`,
       );
     } catch (e) {
       console.warn(e.message);
