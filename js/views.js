@@ -595,7 +595,7 @@ function printDlg(rs) {
     const pdf = new PDF();
     let items = [],
       k = 0;
-    const res = await batch('Preparing pages', rs, async (r) => {
+    const each = async (r) => {
       const c = (k % n) % cols,
         y = Math.floor((k % n) / cols),
         x0 = o.margin + c * (cw + gap),
@@ -617,9 +617,12 @@ function printDlg(rs) {
         pdf.page(W, H, items);
         items = [];
       }
+    };
+    await batch('Preparing pages', rs, each, (res) => {
+      if (res.stopped) return;
+      if (items.length) pdf.page(W, H, items);
+      if (pdf.pages.length) save('latent-print.pdf', pdf.blob());
     });
-    if (items.length) pdf.page(W, H, items);
-    if (res.done) save('latent-print.pdf', pdf.blob());
   }
 }
 function bookDlg(rs) {
@@ -698,7 +701,7 @@ function bookDlg(rs) {
       i += k;
       n++;
     }
-    await batch('Laying out the book', units, async ([st, l]) => {
+    const each = async ([st, l]) => {
       if (st === 'full') {
         const m = await pdfImg(pdf, l[0], W, H, true, 250);
         pdf.page(W, H, [{ ...m, x: 0, y: 0 }], bg);
@@ -714,8 +717,13 @@ function bookDlg(rs) {
         }
         pdf.page(W, H, its, bg);
       }
-    });
-    save((o.title.replace(/[^\w -]+/g, '') || 'book') + '.pdf', pdf.blob());
+    };
+    await batch(
+      'Laying out the book',
+      units,
+      each,
+      (res) => res.stopped || save((o.title.replace(/[^\w -]+/g, '') || 'book') + '.pdf', pdf.blob()),
+    );
   }
 }
 
@@ -777,7 +785,7 @@ function galleryDlg(rs) {
         f.onload = () => r(f.result);
         f.readAsDataURL(b);
       });
-    await batch('Building gallery', rs, async (r) => {
+    const each = async (r) => {
       const c = await renderCanvas(r, o.px),
         s = Math.min(1, 700 / Math.max(c.width, c.height)),
         t = canvas(c.width * s, c.height * s);
@@ -792,13 +800,16 @@ function galleryDlg(rs) {
         b = await b64(sm);
       } else files.push([a, big], [b, sm]);
       it.push({ a, b, w: c.width, h: c.height, t: r.title || '', c: r.caption || '' });
-    });
-    if (!it.length) return;
-    const D = o.theme === 'dark';
-    const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(o.title)}</title><style>*{box-sizing:border-box}body{margin:0;background:${D ? '#151516' : '#fafafa'};color:${D ? '#eee' : '#222'};font:16px/1.5 system-ui,sans-serif}h1{font-weight:600;font-size:clamp(24px,5vw,40px);margin:0;padding:8vh 16px 4vh;max-width:1600px}main{display:flex;flex-wrap:wrap;gap:6px;padding:0 6px 10vh}main a{flex:var(--r) 1 calc(var(--r)*260px);display:block;position:relative}main img{width:100%;height:100%;object-fit:cover;display:block}dialog{border:0;padding:0;background:#000e;width:100vw;height:100dvh;max-width:none;max-height:none;color:#eee}dialog img{width:100%;height:calc(100% - 64px);object-fit:contain}dialog p{margin:0;height:64px;display:flex;align-items:center;gap:16px;padding:0 16px}dialog p span{flex:1}button,dialog a{background:none;border:0;color:inherit;font:inherit;padding:10px;cursor:pointer}</style></head><body><h1>${esc(o.title)}</h1><main>${it.map((x, i) => `<a href="${x.a}" data-i="${i}" style="--r:${(x.w / x.h).toFixed(3)};aspect-ratio:${x.w}/${x.h}"><img src="${x.b}" alt="${esc(x.t)}" loading="lazy"></a>`).join('')}</main><dialog><img alt=""><p><span></span>${o.dl ? '<a download>Download</a>' : ''}<button data-d="-1">Previous</button><button data-d="1">Next</button><button data-d="0">Close</button></p></dialog><script>const A=[...document.querySelectorAll('main a')],T=${JSON.stringify(it.map((x) => [x.t, x.c].filter(Boolean).join('. '))).replace(/</g, '\\u003c')},d=document.querySelector('dialog');let i=0;function s(n){i=(n+A.length)%A.length;d.querySelector('img').src=A[i].href;d.querySelector('span').textContent=T[i];const l=d.querySelector('a');if(l)l.href=A[i].href;d.open||d.showModal()}A.forEach((a,n)=>a.onclick=e=>{e.preventDefault();s(n)});d.onclick=e=>{const v=e.target.dataset.d;v==='0'?d.close():v&&s(i+ +v)};addEventListener('keydown',e=>{if(d.open)e.key==='ArrowRight'?s(i+1):e.key==='ArrowLeft'&&s(i-1)})</script></body></html>`;
-    const f = new Blob([html], { type: 'text/html' });
-    if (o.one) save((o.title.replace(/[^\w -]+/g, '') || 'gallery') + '.html', f);
-    else saveAll([['index.html', f], ...files], o.title.replace(/[^\w -]+/g, '') || 'gallery');
+    };
+    await batch('Building gallery', rs, each, (res) => res.stopped || finish());
+    function finish() {
+      if (!it.length) return;
+      const D = o.theme === 'dark';
+      const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(o.title)}</title><style>*{box-sizing:border-box}body{margin:0;background:${D ? '#151516' : '#fafafa'};color:${D ? '#eee' : '#222'};font:16px/1.5 system-ui,sans-serif}h1{font-weight:600;font-size:clamp(24px,5vw,40px);margin:0;padding:8vh 16px 4vh;max-width:1600px}main{display:flex;flex-wrap:wrap;gap:6px;padding:0 6px 10vh}main a{flex:var(--r) 1 calc(var(--r)*260px);display:block;position:relative}main img{width:100%;height:100%;object-fit:cover;display:block}dialog{border:0;padding:0;background:#000e;width:100vw;height:100dvh;max-width:none;max-height:none;color:#eee}dialog img{width:100%;height:calc(100% - 64px);object-fit:contain}dialog p{margin:0;height:64px;display:flex;align-items:center;gap:16px;padding:0 16px}dialog p span{flex:1}button,dialog a{background:none;border:0;color:inherit;font:inherit;padding:10px;cursor:pointer}</style></head><body><h1>${esc(o.title)}</h1><main>${it.map((x, i) => `<a href="${x.a}" data-i="${i}" style="--r:${(x.w / x.h).toFixed(3)};aspect-ratio:${x.w}/${x.h}"><img src="${x.b}" alt="${esc(x.t)}" loading="lazy"></a>`).join('')}</main><dialog><img alt=""><p><span></span>${o.dl ? '<a download>Download</a>' : ''}<button data-d="-1">Previous</button><button data-d="1">Next</button><button data-d="0">Close</button></p></dialog><script>const A=[...document.querySelectorAll('main a')],T=${JSON.stringify(it.map((x) => [x.t, x.c].filter(Boolean).join('. '))).replace(/</g, '\\u003c')},d=document.querySelector('dialog');let i=0;function s(n){i=(n+A.length)%A.length;d.querySelector('img').src=A[i].href;d.querySelector('span').textContent=T[i];const l=d.querySelector('a');if(l)l.href=A[i].href;d.open||d.showModal()}A.forEach((a,n)=>a.onclick=e=>{e.preventDefault();s(n)});d.onclick=e=>{const v=e.target.dataset.d;v==='0'?d.close():v&&s(i+ +v)};addEventListener('keydown',e=>{if(d.open)e.key==='ArrowRight'?s(i+1):e.key==='ArrowLeft'&&s(i-1)})</script></body></html>`;
+      const f = new Blob([html], { type: 'text/html' });
+      if (o.one) save((o.title.replace(/[^\w -]+/g, '') || 'gallery') + '.html', f);
+      else saveAll([['index.html', f], ...files], o.title.replace(/[^\w -]+/g, '') || 'gallery');
+    }
   }
 }
 export function outputs() {

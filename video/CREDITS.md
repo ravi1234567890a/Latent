@@ -27,6 +27,7 @@ Big Buck Bunny, Tears of Steel and Sintel are shortened and re-encoded excerpts.
 - Sound effects: SFX Kit by Wyzowl and Alvana Audio ambience, CC0. https://github.com/wyzowl/sfx-kit
 - Film looks: Film-Luts by Yahia Angelo, from G'MIC, MIT. https://github.com/YahiaAngelo/Film-Luts
 - Transitions: GL Transitions, by many authors, MIT. https://gl-transitions.com
+- Caption styles: ten of them after the templates in pycaps by Franco Zanardi, MIT. https://github.com/francozanardi/pycaps
 - Title motion: animate.css 3.7.2 by Daniel Eden, MIT. https://github.com/animate-css/animate.css
 - Title templates: after Remotion Templates by React Video Editor, MIT. https://github.com/reactvideoeditor/remotion-templates
 - Media library: Mediabunny, MPL 2.0. https://mediabunny.dev
@@ -37,3 +38,4 @@ Big Buck Bunny, Tears of Steel and Sintel are shortened and re-encoded excerpts.
 - People and faces: MediaPipe, Apache 2.0. https://github.com/google-ai-edge/mediapipe
 - Fonts: Fontsource, OFL and Apache. https://fontsource.org
 - Icons: Lucide, ISC. https://lucide.dev
+- Camera log color spaces: matrices worked out with colour-science, BSD 3-Clause, which the tests also compare against. https://www.colour-science.org
