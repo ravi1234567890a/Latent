@@ -114,6 +114,19 @@ const EASE = {
   out: t => 1 - (1 - t) ** 3,
   ease: t => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2),
 };
+// A keyframe with e: 'bez' has its own curve, b: [x1, y1, x2, y2], as in CSS cubic-bezier.
+function bezier([x1, y1, x2, y2], u) {
+  const f = (a, b, t) => 3 * a * t * (1 - t) ** 2 + 3 * b * t * t * (1 - t) + t ** 3;
+  let lo = 0,
+    hi = 1;
+  for (let i = 0; i < 22; i++) {
+    const m = (lo + hi) / 2;
+    if (f(x1, x2, m) < u) lo = m;
+    else hi = m;
+  }
+  return f(y1, y2, (lo + hi) / 2);
+}
+export const easeFn = k => (k.e === 'bez' && k.b ? u => bezier(k.b, u) : EASE[k.e] || EASE.linear);
 export function evalKeys(ks, t) {
   if (t <= ks[0].t) return ks[0].v;
   const n = ks.length;
@@ -122,7 +135,7 @@ export function evalKeys(ks, t) {
   while (ks[i].t < t) i++;
   const a = ks[i - 1],
     b = ks[i],
-    u = (EASE[a.e] || EASE.linear)((t - a.t) / (b.t - a.t || 1e-9));
+    u = easeFn(a)((t - a.t) / (b.t - a.t || 1e-9));
   return a.v + (b.v - a.v) * u;
 }
 // value of a parameter at local time t (seconds from the clip start)
@@ -160,7 +173,7 @@ export function sourceAdvance(c, t) {
   let s = 0;
   const n = Math.max(1, Math.ceil(t * 60)),
     h = t / n;
-  for (let i = 0; i < n; i++) s += evalKeys(ks, (i + 0.5) * h) * h;
+  for (let i = 0; i < n; i++) s += Math.max(0.02, evalKeys(ks, (i + 0.5) * h)) * h;
   return s;
 }
 export const srcSpan = (c, fps) => sourceAdvance(c, c.d / fps);
@@ -277,7 +290,7 @@ export function split(q, ids, f) {
     out = [];
   for (const id of ids) {
     const c = q.clips.find(c => c.id === id),
-      r = c && splitClip(q, c, f);
+      r = c && unlocked(q, c) && splitClip(q, c, f);
     if (r) {
       if (r.link) r.link = map[r.link] ??= uid();
       out.push(r);
@@ -289,11 +302,48 @@ export const linked = (q, ids) => {
   const L = new Set(q.clips.filter(c => ids.has(c.id) && c.link).map(c => c.link));
   return new Set(q.clips.filter(c => ids.has(c.id) || (c.link && L.has(c.link))).map(c => c.id));
 };
-const unlocked = (q, c) => !track(q, c.tr)?.lock;
+export const unlocked = (q, c) => !track(q, c.tr)?.lock;
+// A track with `nosync` keeps its place when an edit on another track ripples. `own` holds the tracks being edited.
+const follows = (q, c, own) => unlocked(q, c) && (!track(q, c.tr)?.nosync || own.has(c.tr));
+// Linked clips on other tracks that play alongside this one, whatever their exact edges (J and L cuts included).
+export const mates = (q, c) =>
+  c.link
+    ? q.clips.filter(o => o !== c && o.link === c.link && o.tr !== c.tr && o.s < end(c) && end(o) > c.s && unlocked(q, o))
+    : [];
 
 export function rippleShift(q, from, delta, except = new Set()) {
   if (!delta) return;
   for (const c of q.clips) if (c.s >= from && !except.has(c.id) && unlocked(q, c)) c.s = Math.max(0, c.s + delta);
+  shiftNotes(q, from, delta);
+}
+// Move everything after an edit. `starts` maps an edited track to the frame its later clips begin at.
+// Nothing ends up overlapping: the main track and the edited tracks limit how far a gap closes,
+// and an overlay or sound that would collide moves to a free track. Captions and markers move from `notes` on.
+// Returns the frames moved.
+export function ripple(q, from, delta, { except = new Set(), starts = {}, notes = from } = {}) {
+  if (!delta) return 0;
+  const own = new Set(Object.keys(starts)),
+    go = new Set(q.clips.filter(c => !except.has(c.id) && follows(q, c, own) && c.s >= (starts[c.tr] ?? from)));
+  const links = new Set([...go].filter(c => c.link).map(c => c.link));
+  for (const c of q.clips) if (c.link && links.has(c.link) && !except.has(c.id) && follows(q, c, own)) go.add(c);
+  if (delta < 0) {
+    let room = -delta;
+    const main = videoTracks(q)[0]?.id;
+    for (const c of go) {
+      room = Math.min(room, c.s);
+      if (c.tr === main || own.has(c.tr))
+        for (const o of q.clips) if (o.tr === c.tr && !go.has(o) && o.s < c.s) room = Math.min(room, c.s - end(o));
+    }
+    delta = -Math.max(0, room);
+    if (!delta) return 0;
+    removeCaps(q, (notes + delta) / q.fps, notes / q.fps);
+  }
+  for (const c of go) c.s += delta;
+  shiftNotes(q, notes, delta);
+  if (delta < 0) untangle(q);
+  return delta;
+}
+function shiftNotes(q, from, delta) {
   for (const m of q.markers) if (m.f >= from) m.f = Math.max(0, m.f + delta);
   const fs = from / q.fps,
     ds = delta / q.fps;
@@ -327,17 +377,17 @@ export function removeCaps(q, a, b) {
 export function lift(q, a, b, tracks) {
   for (const t of q.tracks) if (!t.lock && (!tracks || tracks.has(t.id))) overwriteRegion(q, t.id, a, b);
 }
-export function extract(q, a, b) {
+export function extract(q, a, b, own = new Set()) {
   // remove a time range everywhere and close the gap
   if (b <= a) return;
-  lift(q, a, b);
+  lift(q, a, b, new Set(q.tracks.filter(t => !t.nosync || own.has(t.id)).map(t => t.id)));
   removeCaps(q, a / q.fps, b / q.fps);
   for (const i of q.caps.items)
     if (i.words) for (const w of i.words) if (w.s < b / q.fps && w.s >= a / q.fps) w.s = a / q.fps;
   const fps = q.fps,
     A = a / fps,
     B = b / fps;
-  for (const c of q.clips) if (c.s >= b && unlocked(q, c)) c.s -= b - a;
+  for (const c of q.clips) if (c.s >= b && follows(q, c, own)) c.s -= b - a;
   for (const m of q.markers)
     if (m.f >= b) m.f -= b - a;
     else if (m.f > a) m.f = a;
@@ -354,6 +404,7 @@ export function extract(q, a, b) {
 // Closing a gap can slide one overlay or sound under another. Move the later one to a free track instead of overlapping.
 export function untangle(q) {
   for (const t of [...q.tracks]) {
+    if (t.lock) continue;
     let last = null;
     for (const c of clipsOn(q, t.id)) {
       if (!last || c.s >= end(last)) {
@@ -366,22 +417,26 @@ export function untangle(q) {
     }
   }
 }
-export function insertGap(q, at, d) {
+export function insertGap(q, at, d, own = new Set()) {
   // split everything at the point and push it right
   for (const c of [...q.clips])
-    if (unlocked(q, c) && c.s < at && end(c) > at)
+    if (follows(q, c, own) && c.s < at && end(c) > at)
       split(
         q,
         [...linked(q, new Set([c.id]))].filter(id => {
           const o = q.clips.find(x => x.id === id);
-          return o && o.s < at && end(o) > at;
+          return o && follows(q, o, own) && o.s < at && end(o) > at;
         }),
         at,
       );
-  rippleShift(q, at, d);
+  for (const c of q.clips) if (c.s >= at && follows(q, c, own)) c.s += d;
+  shiftNotes(q, at, d);
+}
+export function remove(q, ids) {
+  q.clips = q.clips.filter(c => !ids.has(c.id) || !unlocked(q, c));
 }
 export function rippleDelete(q, ids) {
-  const cs = q.clips.filter(c => ids.has(c.id));
+  const cs = q.clips.filter(c => ids.has(c.id) && unlocked(q, c));
   if (!cs.length) return;
   const spans = [...cs]
     .sort((a, b) => b.s - a.s)
@@ -394,40 +449,23 @@ export function rippleDelete(q, ids) {
       } else m.push([...s]);
       return m;
     }, []);
-  q.clips = q.clips.filter(c => !ids.has(c.id));
-  for (const [a, b] of spans) {
-    // close only as far as every other track allows, so nothing is overwritten
-    let room = b - a;
-    for (const t of q.tracks) {
-      if (t.lock) continue;
-      const cl = clipsOn(q, t.id),
-        nx = cl.find(c => c.s >= b);
-      if (!nx) continue;
-      const pv = cl.filter(c => c.s < b).pop();
-      if (pv) room = Math.min(room, nx.s - end(pv));
-    }
-    if (room > 0) {
-      removeCaps(q, (b - room) / q.fps, b / q.fps);
-      rippleShift(q, b, -room);
-    }
-  }
+  const starts = b => Object.fromEntries(cs.map(c => [c.tr, b]));
+  remove(q, ids);
+  for (const [a, b] of spans) ripple(q, b, a - b, { starts: starts(b) });
 }
-export function rippleTrim(q, c, edge, delta, all) {
-  // delta in frames, positive = later
-  const set = [...linked(q, new Set([c.id]))]
-    .map(id => q.clips.find(o => o.id === id))
-    .filter(o => o.s === c.s && o.d === c.d);
-  const e0 = end(c);
-  if (edge === 'start') {
-    for (const o of set) {
+export function rippleTrim(q, c, edge, delta, solo) {
+  // delta in frames, positive = later. Linked clips keep their J or L cut and stay in sync.
+  const set = [c, ...(solo ? [] : mates(q, c))],
+    from = end(c),
+    notes = edge === 'start' ? c.s + Math.max(0, delta) : from,
+    starts = Object.fromEntries(set.map(o => [o.tr, end(o)]));
+  for (const o of set) {
+    if (edge === 'start') {
       trimStart(q, o, o.s + delta);
       o.s -= delta;
-    }
-    rippleShift(q, e0, -delta, new Set(set.map(o => o.id)));
-  } else {
-    for (const o of set) trimEnd(q, o, end(o) + delta);
-    rippleShift(q, e0, delta, new Set(set.map(o => o.id)));
+    } else trimEnd(q, o, end(o) + delta);
   }
+  return ripple(q, from, edge === 'start' ? -delta : delta, { except: new Set(set.map(o => o.id)), starts, notes });
 }
 export function closeGaps(q) {
   const cov = q.clips.map(c => [c.s, end(c)]).sort((a, b) => a[0] - b[0]);
@@ -450,7 +488,8 @@ export function headroom(q, c, media) {
   const f = v => Math.max(0, Math.floor(v + 1e-3));
   return c.reverse ? { left: f(R), right: f(L) } : { left: f(L), right: f(R) };
 }
-export function setSpeed(q, c, sp, ripple) {
+export function setSpeed(q, c, sp, push) {
+  if (!unlocked(q, c)) return;
   const span = srcSpan(c, q.fps),
     e0 = end(c);
   (c.p ??= {}).sp = sp;
@@ -458,19 +497,38 @@ export function setSpeed(q, c, sp, ripple) {
   const d = Math.max(1, Math.round((span / sp) * q.fps));
   c.d = d;
   for (const o of q.clips)
-    if (o !== c && o.link && o.link === c.link && end(o) === e0) {
+    if (o !== c && o.link && o.link === c.link && end(o) === e0 && unlocked(q, o)) {
       (o.p ??= {}).sp = sp;
       if (o.k) delete o.k.sp;
       o.d = d;
     }
   const n = clipsOn(q, c.tr).find(o => o.s >= e0);
-  if (ripple || (n && n.s < c.s + d)) {
-    const ids = new Set(q.clips.filter(o => o === c || (o.link && o.link === c.link)).map(o => o.id));
-    rippleShift(q, e0, c.s + d - e0, ids);
+  if (push || (n && n.s < c.s + d)) {
+    const set = q.clips.filter(o => o === c || (o.link && o.link === c.link));
+    ripple(q, e0, c.s + d - e0, { except: new Set(set.map(o => o.id)), starts: { [c.tr]: e0 } });
   }
 }
+// After the speed curve changes, keep showing the same stretch of source and let the length follow.
+export function refitSpeed(q, c, span) {
+  const e0 = end(c),
+    set = [c, ...q.clips.filter(o => o !== c && o.link && o.link === c.link && o.s === c.s && end(o) === e0)];
+  let lo = 0,
+    hi = 1;
+  while (sourceAdvance(c, hi) < span && hi < 36000) hi *= 2;
+  for (let i = 0; i < 30; i++) {
+    const m = (lo + hi) / 2;
+    if (sourceAdvance(c, m) < span) lo = m;
+    else hi = m;
+  }
+  const d = Math.max(1, Math.round(hi * q.fps));
+  for (const o of set) {
+    o.d = d;
+    if (o !== c) (o.k ??= {}).sp = structuredClone(c.k?.sp || []);
+  }
+  rippleShift(q, e0, end(c) - e0, new Set(set.map(o => o.id)));
+}
 export function nest(p, q, ids) {
-  const cs = q.clips.filter(c => ids.has(c.id));
+  const cs = q.clips.filter(c => ids.has(c.id) && unlocked(q, c));
   if (!cs.length) return null;
   const a = Math.min(...cs.map(c => c.s)),
     b = Math.max(...cs.map(end)),
@@ -484,7 +542,7 @@ export function nest(p, q, ids) {
     au = used.find(t => t.kind === 'audio'),
     link = uid(),
     out = [];
-  q.clips = q.clips.filter(c => !ids.has(c.id));
+  remove(q, ids);
   for (const t of [v, au])
     if (t) {
       const c = { id: uid(), tr: t.id, s: a, d: b - a, type: 'seq', seq: n.id, in: 0, name: n.name, link, p: {} };
@@ -495,10 +553,11 @@ export function nest(p, q, ids) {
 }
 // Multicam without nesting: from the playhead on, only the chosen video track stays visible.
 export function cutToAngle(q, f, n, tracks) {
-  const vs = tracks || videoTracks(q);
-  if (!vs[n]) return false;
+  const all = tracks || videoTracks(q),
+    vs = all.filter(t => !t.lock);
+  if (!all[n]) return false;
   for (const t of vs) for (const c of clipsOn(q, t.id)) if (c.s < f && end(c) > f) splitClip(q, c, f);
-  for (const t of vs) for (const c of clipsOn(q, t.id)) if (c.s >= f) c.off = t !== vs[n];
+  for (const t of vs) for (const c of clipsOn(q, t.id)) if (c.s >= f) c.off = t !== all[n];
   return true;
 }
 export function makeClips(p, q, m, at, o = {}) {
@@ -520,7 +579,10 @@ export function place(q, cs, tv, ta, mode) {
   if (!cs.length) return;
   const at = cs[0].s,
     d = cs[0].d;
-  if (mode === 'insert') insertGap(q, at, d);
+  const open = id => (track(q, id)?.lock ? (q.tracks.find(t => t.kind === track(q, id).kind && !t.lock) || addTrack(q, track(q, id).kind)).id : id);
+  if (cs.some(c => c.kind !== 'audio')) tv = open(tv);
+  if (cs.some(c => c.kind === 'audio')) ta = open(ta);
+  if (mode === 'insert') insertGap(q, at, d, new Set(cs.map(c => (c.kind === 'audio' ? ta : tv))));
   for (const c of cs) {
     c.tr = c.kind === 'audio' ? ta : tv;
     delete c.kind;

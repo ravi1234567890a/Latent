@@ -42,6 +42,7 @@ export const store = {
   put: (s, v) => run('latent-video', LV, s, 'readwrite', o => o.put(v)),
   del: (s, id) => run('latent-video', LV, s, 'readwrite', o => o.delete(id)),
   all: s => run('latent-video', LV, s, 'readonly', o => o.getAll()),
+  range: (s, a, b) => run('latent-video', LV, s, 'readonly', o => o.getAll(IDBKeyRange.bound(a, b))),
   keys: s => run('latent-video', LV, s, 'readonly', o => o.getAllKeys()),
 };
 export const shared = {
@@ -52,14 +53,23 @@ export const shared = {
 // ---- open media
 const files = new Map(),
   opened = new Map();
-export const missing = new Set();
+export const missing = new Set(); // the file is not here
+const broken = new Map(); // the file is here but would not decode just now: tried again after a moment, never called offline
+const unusable = id => missing.has(id) || performance.now() - (broken.get(id) ?? -1e9) < 2000;
+// Items cut from one file (subclips) share its stored copy.
+export const fileId = m => m.file || m.id;
 export const setFile = (id, blob) => {
   files.set(id, blob);
-  opened.delete(id);
+  for (const k of [id, id + '#p']) {
+    opened.get(k)?.then(o => o.input?.dispose?.()).catch(() => {});
+    opened.delete(k);
+  }
   missing.delete(id);
+  broken.delete(id);
 };
 export async function getBlob(m) {
-  if (files.has(m.id)) return files.get(m.id);
+  const id = fileId(m);
+  if (files.has(id)) return files.get(id);
   let b;
   if (m.src?.at != null) {
     b = (await pack(m.src.path)).slice(m.src.at, m.src.at + m.src.len, 'audio/mpeg');
@@ -68,9 +78,9 @@ export async function getBlob(m) {
     if (!r.ok) throw new Error('Could not load ' + m.name);
     b = await r.blob();
   } else if (m.src?.shared) b = (await shared.all()).find(x => x.id === m.src.shared)?.blob;
-  else b = (await store.get('files', m.id))?.blob;
+  else b = (await store.get('files', id))?.blob;
   if (!b) throw new Error(m.name + ' is offline');
-  files.set(m.id, b);
+  files.set(id, b);
   return b;
 }
 // Many small sounds live in one file; a sound's src gives its byte range.
@@ -103,38 +113,90 @@ function wholeSink(blob) {
     },
   };
 }
+// Browsers cannot decode ProRes. The decoder is only downloaded when a ProRes file turns up.
+let prores;
+const ready = async v => {
+  if (v?.codec === 'prores')
+    await (prores ??= import('../lib/mediabunny-prores.min.mjs').then(
+      x => x.registerProresDecoder(),
+      e => {
+        prores = null;
+        throw new Error('The ProRes decoder could not be loaded. Check the connection and import the file again.');
+      },
+    ));
+  return v;
+};
+// Camera streams (.ts, .mts) can start hours into their own clock. Everything else in the editor counts from 0.
+const shiftV = (k, b) =>
+  !b
+    ? k
+    : {
+        async *samples(a = 0, z = Infinity) {
+          for await (const s of k.samples(a + b, z + b)) {
+            s.setTimestamp(s.timestamp - b);
+            yield s;
+          }
+        },
+        async getSample(t) {
+          const s = await k.getSample(t + b);
+          s?.setTimestamp(s.timestamp - b);
+          return s;
+        },
+      };
+const shiftA = (k, b) =>
+  !b || !k
+    ? k
+    : {
+        async *buffers(a = 0, z = Infinity) {
+          for await (const x of k.buffers(a + b, z + b)) yield { ...x, timestamp: x.timestamp - b };
+        },
+      };
 export function openMedia(m, proxy) {
-  const key = proxy && m.proxy ? m.id + '#p' : m.id;
+  const id = fileId(m),
+    key = proxy && m.proxy ? id + '#p' : id;
   let p = opened.get(key);
   if (!p) {
     p = (async () => {
-      const blob = proxy && m.proxy ? (await store.get('files', m.id + '#p'))?.blob : await getBlob(m);
+      const blob =
+        proxy && m.proxy
+          ? (await store.get('files', id + '#p'))?.blob
+          : await getBlob(m).catch(e => {
+              missing.add(id).add(m.id);
+              throw e;
+            });
       if (!blob) {
         m.proxy = false;
         return openMedia(m);
       }
       if (m.kind === 'image') return { image: await createImageBitmap(blob) };
       const input = new MB.Input({ formats: MB.ALL_FORMATS, source: new MB.BlobSource(blob) }),
-        v = await input.getPrimaryVideoTrack(),
-        a = await input.getPrimaryAudioTrack();
+        v = await ready(await input.getPrimaryVideoTrack()),
+        a = await input.getPrimaryAudioTrack(),
+        base = key === id ? m.base || 0 : 0;
       return {
         input,
+        base,
         v,
         a,
-        vs: v && (await v.canDecode()) ? new MB.VideoSampleSink(v) : null,
-        as: a && (await a.canDecode()) ? new MB.AudioBufferSink(a) : a ? wholeSink(blob) : null,
+        vs: v && (await v.canDecode()) ? shiftV(new MB.VideoSampleSink(v), base) : null,
+        as: a && (await a.canDecode()) ? shiftA(new MB.AudioBufferSink(a), base) : a && !('AudioDecoder' in window) ? wholeSink(blob) : null,
         turn: v ? (v.rotation / 90) | 0 : 0,
         t0: v ? await v.getFirstTimestamp() : 0,
       };
     })();
-    p.catch(() => {
-      opened.delete(key);
-      missing.add(m.id);
-    });
+    p.catch(() => opened.delete(key));
     opened.set(key, p);
   }
   return p;
 }
+const cannotRead = n =>
+  /\.(avi|wmv|flv|mpe?g|vob|3gp|mxf|r3d|braw|insv)$/i.test(n)
+    ? `${n.split('.').pop().toUpperCase()} files cannot be opened in a browser. Convert it to MP4 or MOV first.`
+    : 'This file is damaged or not a video, sound or picture file.';
+const cannotDecode = c =>
+  c === 'hevc'
+    ? 'This browser cannot play HEVC (H.265) video. Try Safari or Chrome on a newer device, or set the iPhone camera to Most Compatible under Settings, Camera, Formats.'
+    : `This browser cannot play ${c ? c.toUpperCase() : 'this kind of'} video. Convert it to H.264 MP4 first.`;
 export async function probe(file, m) {
   // fills a media item from a file
   if (m.kind === 'image') {
@@ -147,17 +209,22 @@ export async function probe(file, m) {
     return m;
   }
   const input = new MB.Input({ formats: MB.ALL_FORMATS, source: new MB.BlobSource(file) });
-  if (!(await input.canRead())) throw new Error('This file type cannot be read.');
-  const v = await input.getPrimaryVideoTrack(),
+  if (!(await input.canRead())) throw new Error(cannotRead(file.name));
+  const v = await ready(await input.getPrimaryVideoTrack()),
     a = await input.getPrimaryAudioTrack();
   m.duration = await input.computeDuration();
   if (v) {
-    if (!(await v.canDecode())) throw new Error(`This browser cannot decode ${v.codec || 'this'} video.`);
+    if (!(await v.canDecode())) throw new Error(cannotDecode(v.codec));
     m.kind = 'video';
     m.width = v.displayWidth;
     m.height = v.displayHeight;
     m.codec = v.codec;
     m.duration = await v.computeDuration();
+    const first = Math.min(await v.getFirstTimestamp(), a ? await a.getFirstTimestamp() : Infinity);
+    if (first > 0.5) {
+      m.base = first;
+      m.duration -= first;
+    }
     const r = await v.computeFrameRateMetrics({ targetPacketCount: 200 });
     m.fps = +(r.bestGuessFrameRate || 30).toFixed(3);
     m.vfr = r.underlyingFrameRate == null;
@@ -165,6 +232,7 @@ export async function probe(file, m) {
   m.hasAudio = !!(a && ((await a.canDecode()) || !('AudioDecoder' in window)));
   if (a) {
     m.acodec = a.codec;
+    m.mute = v && !m.hasAudio ? (a.codec || 'unknown').toUpperCase() : undefined;
   }
   if (!v && !m.hasAudio) throw new Error('No picture or sound that this browser can decode.');
   return m;
@@ -211,7 +279,7 @@ export function makeStrip(m, done) {
     if (!o.v) return;
     const sink = new MB.CanvasSink(o.v, { height: s.h * 2, poolSize: 0 }),
       ts = [];
-    for (let t = 0; t < m.duration; t += s.every) ts.push(o.t0 + t + 0.02);
+    for (let t = 0; t < m.duration; t += s.every) ts.push(Math.max(o.t0, o.base + t) + 0.02);
     let i = 0;
     for await (const f of sink.canvasesAtTimestamps(ts)) {
       s.img[i++] = f?.canvas;
@@ -397,7 +465,7 @@ export class Frames {
   // Ask for a frame. Resolves once the exact frame is ready; playback does not wait for it.
   want(c, t) {
     const m = this.mediaOf(c.m);
-    if (!m || missing.has(m.id)) return Promise.resolve();
+    if (!m || unusable(m.id)) return Promise.resolve();
     if (m.kind === 'image') return this.image(m).catch(() => {});
     return this.cursor(c).want(t);
   }
@@ -503,7 +571,10 @@ class Cursor {
         if (!this.fails) {
           this.fails = 1;
           this.stop();
-        } else missing.add(this.m);
+        } else {
+          this.fails = 0;
+          broken.set(this.m, performance.now());
+        }
       }
     } finally {
       this.running = false;
