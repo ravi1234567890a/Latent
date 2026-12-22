@@ -3479,6 +3479,56 @@ export function buildPanels(A) {
       ),
     );
   };
+  P.duck = async () => {
+    const pr = progress('Listening for speech');
+    try {
+      const before = A.view(),
+        n = await AI.duck(A.p, A.q);
+      if (n) {
+        A.commit('Duck music', before);
+        toast(`Music now dips under ${n} stretch${n > 1 ? 'es' : ''} of speech`);
+      } else toast('Set one clip to Dialogue and one to Music first.');
+    } catch (e) {
+      toast(e.message);
+    }
+    pr.close();
+  };
+  // Voiceover: records from the playhead while the video plays, then places the take there.
+  let take = null;
+  P.recording = () => !!take;
+  P.record = async () => {
+    if (take) return take.stop();
+    let mic;
+    try {
+      mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false } });
+    } catch {
+      return toast('The microphone is not available. Check that this site is allowed to use it.');
+    }
+    const at = S.f,
+      parts = [],
+      rec = new MediaRecorder(mic);
+    rec.ondataavailable = e => parts.push(e.data);
+    rec.onstop = async () => {
+      take = null;
+      A.S.recording = false;
+      mic.getTracks().forEach(t => t.stop());
+      A.pause();
+      nav();
+      const type = parts[0]?.type || 'audio/webm',
+        ext = type.includes('mp4') ? 'm4a' : 'webm',
+        name = `Voiceover ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.${ext}`,
+        [m] = await A.importFiles([new File(parts, name, { type })]);
+      if (!m) return;
+      m.role = 'dialogue';
+      A.seek(at);
+      A.addSound(m, 'dialogue');
+    };
+    take = rec;
+    A.S.recording = true;
+    rec.start();
+    A.play();
+    nav();
+  };
   const recBtn = () => {
     let rec;
     const b = h(

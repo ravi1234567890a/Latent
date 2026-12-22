@@ -163,7 +163,7 @@ input[type='range']::-moz-range-thumb {
 #app {
   display: grid;
   height: 100%;
-  grid-template: 46px minmax(0, 1fr) 5px var(--tlh) / minmax(260px, 320px) minmax(0, 1fr) minmax(280px, 330px);
+  grid-template: 46px minmax(0, 1fr) 5px var(--tlh) / minmax(260px, 346px) minmax(0, 1fr) minmax(280px, 330px);
   grid-template-areas: 'top top top' 'left mon right' 'split split split' 'time time time';
 }
 #top {
@@ -1555,5 +1555,13 @@ body.big #stage {
 @media (max-width: 860px) and (max-height: 620px) {
   #stage {
     height: var(--sth, clamp(150px, 33dvh, 300px));
+  }
+}
+
+@media (max-width: 860px) {
+  #nav .rec {
+    flex: 1 !important;
+    max-width: none !important;
+    color: var(--accent);
   }
 }

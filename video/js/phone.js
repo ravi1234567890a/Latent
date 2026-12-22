@@ -267,6 +267,19 @@ export function buildPhone(A, P) {
       anim: ['activity', 'Movement', e => A.moves(e)],
       up: ['picture-in-picture-2', 'Overlay', () => A.lift()],
       ref: ['ratio', 'Reframe', () => P.vertical(A.q)],
+      rate: [
+        'gauge',
+        'Speed',
+        e => {
+          const r = e.currentTarget.getBoundingClientRect(),
+            sp = A.aclip?.p?.sp ?? 1;
+          menu(
+            r.left,
+            r.top - 8,
+            [0.5, 0.75, 1, 1.25, 1.5, 2].map(v => [(v === sp ? '✓ ' : '') + v + '×', () => A.speed(v, false)]),
+          );
+        },
+      ],
       fade: [
         'chevrons-left-right',
         'Fade',
@@ -293,7 +306,7 @@ export function buildPhone(A, P) {
       ['palette', 'Filters', () => H.open('looks')],
       ['sliders-horizontal', 'Adjust', () => H.open('adjust')],
       ['ratio', 'Format', e => A.formats(e)],
-      ['mic', 'Voiceover', e => P.record(e)],
+      ['mic', 'Voiceover', () => P.record()],
       ['layers', 'Mixer', () => H.open('mix')],
       ['sparkles', 'Assistant', () => P.assistant()],
       ['history', 'History', () => H.open('history')],
@@ -304,6 +317,11 @@ export function buildPhone(A, P) {
     const c = A.vclip,
       a = A.aclip;
     let k, l;
+    if (S.recording) {
+      N.dataset.k = 'rec';
+      N.replaceChildren(btn('square', 'Stop recording', () => P.record(), { class: 'rec', text: true }));
+      return;
+    }
     if (S.source) {
       k = 'src';
       l = [];
@@ -345,7 +363,7 @@ export function buildPhone(A, P) {
         'split',
         'vol',
         'fade',
-        'speed',
+        'rate',
         'clean',
         a.role === 'music' && 'duck',
         a.role === 'music' && 'beats',
@@ -573,6 +591,7 @@ export function phoneCommands(A) {
       return out;
     });
     for (const m of ms.filter(m => m.kind === 'audio')) A.addSound(m);
+    A.select([]);
     A.layout();
     if (first) A.tl.fit();
     A.seek(first ? 0 : at0 + 1);
