@@ -31,7 +31,7 @@ import {
   rotate90,
   overlay,
 } from './stage.js';
-import { mountPanels, setTool, TOOLS, build, scopeBox } from './panels.js';
+import { mountPanels, setTool, TOOLS, build, scopeBox, addComp } from './panels.js';
 import * as Lib from './library.js';
 import {
   pickFiles,
@@ -453,6 +453,19 @@ const CMD = {
   tcrop: ['Crop', 'r', dev(() => setTool('crop'))],
   tret: ['Retouch', 'q', dev(() => setTool('retouch'))],
   tmask: ['Masks', 'w', dev(() => setTool('masks'))],
+  mbrush: ['New brush mask', 'k', dev(() => addComp('brush', 'Brush'))],
+  mlinear: ['New linear gradient mask', 'm', dev(() => addComp('linear', 'Linear gradient'))],
+  mradial: ['New radial gradient mask', 'shift+m', dev(() => addComp('radial', 'Radial gradient'))],
+  mover: [
+    'Show or hide the mask overlay',
+    'o',
+    dev(() => {
+      if (D.tool !== 'masks') return;
+      D.showMask = D.showMask === 1 ? 0 : 1;
+      draw();
+      build();
+    }),
+  ],
   thist: ['History', 'h', dev(() => setTool('history'))],
   bigger: ['Bigger brush', ']', dev(() => bumpBrush(1.15))],
   smaller: ['Smaller brush', '[', dev(() => bumpBrush(1 / 1.15))],

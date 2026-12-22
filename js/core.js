@@ -148,7 +148,7 @@ export const bmpKey = (c) =>
     : c.type === 'object' || c.type === 'brush'
       ? c.bmp
       : AI.PEOPLE_PARTS[c.type]
-        ? 'person-' + c.type
+        ? 'person-' + c.type + (c.who == null ? '' : '@' + c.who)
         : AI.SCENE[c.type]
           ? 'scene-' + c.type
           : null;
@@ -165,7 +165,7 @@ export async function ensureComp(E, s, c) {
   c.bmp = k;
   if (c.type === 'subject') await AI.subject(E, s);
   else if (c.type === 'object') await AI.object(E, s, c.pts, k);
-  else if (AI.PEOPLE_PARTS[c.type]) await AI.personPart(E, s, c.type);
+  else if (AI.PEOPLE_PARTS[c.type]) await AI.personPart(E, s, c.type, c.who);
   else await AI.scenePart(E, s, c.type);
 }
 async function lookPng(id) {
