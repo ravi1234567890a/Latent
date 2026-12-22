@@ -3,8 +3,8 @@
 import { plain } from './ai.js';
 
 const VS = `#version 300 es
-in vec4 seg; in vec2 rad; in vec2 corner; in vec3 c0,c1; uniform vec2 dims; uniform float px; out vec2 P; flat out vec4 S; flat out vec2 R; flat out vec3 A,B;
-void main(){ vec2 a=seg.xy,b=seg.zw,d=b-a; float l=length(d); d=l>1e-7?d/l:vec2(1.,0.); vec2 n=vec2(-d.y,d.x); float r=max(rad.x,rad.y)+px*2.;
+in vec4 seg; in vec2 rad; in vec2 corner; in vec3 c0,c1; uniform vec2 dims; uniform float px,spread; out vec2 P; flat out vec4 S; flat out vec2 R; flat out vec3 A,B;
+void main(){ vec2 a=seg.xy,b=seg.zw,d=b-a; float l=length(d); d=l>1e-7?d/l:vec2(1.,0.); vec2 n=vec2(-d.y,d.x); float r=max(rad.x,rad.y)*spread+px*2.;
  P=mix(a,b,corner.x*.5+.5)+d*corner.x*r+n*corner.y*r; S=seg; R=rad; A=c0; B=c1; gl_Position=vec4(P/dims*2.-1.,0.,1.); }`;
 const HEAD = `#version 300 es
 precision highp float; out vec4 o;
@@ -24,7 +24,7 @@ const SHADERS = {
       `in vec2 P; flat in vec4 S; flat in vec2 R; flat in vec3 A,B; uniform float px,core,soft; uniform vec2 dims; uniform sampler2D photo;
   float erf(float x){ return sign(x)*sqrt(1.-exp(-1.2732395*x*x)); }
   void main(){ vec2 d=S.zw-S.xy; float t=clamp(dot(P-S.xy,d)/max(dot(d,d),1e-12),0.,1.); float q=length(P-S.xy-d*t), r=max(mix(R.x,R.y,t),px); float h=r*core, s=max(r*soft*1.41421,px*.5);
-   float m=.5*(erf((h-q)/s)+erf((h+q)/s)); vec3 e=texture(photo,P/dims).rgb-mix(A,B,t); float y=dot(e,vec3(.299,.587,.114)); vec3 c=e-y; float k=sqrt(y*y*.8+dot(c,c)*3.); o=vec4(m*(1.-smoothstep(.07,.17,k))); }`,
+   float m=.5*(erf((h-q)/s)+erf((h+q)/s)); vec2 u=P/dims,g=1./vec2(textureSize(photo,0)); vec3 e=texture(photo,u).rgb*2.; for(int i=0;i<4;i++){ vec2 v=vec2(i<2?g.x:-g.x,(i&1)==0?g.y:-g.y); e+=texture(photo,u+v).rgb; } e=e/6.-mix(A,B,t); float y=dot(e,vec3(.299,.587,.114)); vec3 c=e-y; float k=sqrt(y*y*.8+dot(c,c)*3.); o=vec4(m*(1.-smoothstep(.08,.22,k))); }`,
   ],
 };
 const QUAD = `#version 300 es
@@ -143,7 +143,7 @@ function lay(E, s, st, acc) {
     y0 = Math.min(y0, b);
     y1 = Math.max(y1, b);
   }
-  const pad = st.r * 1.3 + sig * 3 + px * 3;
+  const pad = st.r * 1.1 + sig * 3 + px * 3;
   const box = (W, H) => {
     const a = Math.max(0, Math.floor((x0 - pad / dims[0]) * W)),
       b = Math.max(0, Math.floor((y0 - pad / dims[1]) * H));
@@ -188,6 +188,7 @@ function lay(E, s, st, acc) {
   gl.uniform2fv(P.u('dims'), dims);
   gl.uniform1f(P.u('px'), px);
   gl.uniform1f(P.u('core'), core);
+  gl.uniform1f(P.u('spread'), local ? Math.max(1, core + soft * 1.1) : 1);
   if (local) gl.uniform1f(P.u('soft'), soft * 0.42);
   gl.bindVertexArray(vao);
   gl.bindBuffer(gl.ARRAY_BUFFER, buf);
