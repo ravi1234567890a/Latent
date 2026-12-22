@@ -9,9 +9,20 @@ await ev(async (N) => {
   for (let i = 0; i < N; i++) {
     const s = src[i % src.length];
     const id = 'g' + i;
-    lib.photos.set(id, { ...s, id, name: `IMG_${i}.jpg`, rating: i % 6, flag: [0, 1, -1][i % 3], folder: 'Trip ' + (i % 40), taken: Date.now() - (i + 1) * 36e5, p: complete({}), mod: 1 });
+    lib.photos.set(id, {
+      ...s,
+      id,
+      name: `IMG_${i}.jpg`,
+      rating: i % 6,
+      flag: [0, 1, -1][i % 3],
+      folder: 'Trip ' + (i % 40),
+      taken: Date.now() - (i + 1) * 36e5,
+      p: complete({}),
+      mod: 1,
+    });
   }
-  for (let k = 0; k < 20; k++) lib.albums.push({ id: 'a' + k, name: 'Album ' + k, ids: Array.from({ length: 1000 }, (_, i) => 'g' + (i * 20 + k)) });
+  for (let k = 0; k < 20; k++)
+    lib.albums.push({ id: 'a' + k, name: 'Album ' + k, ids: Array.from({ length: 1000 }, (_, i) => 'g' + (i * 20 + k)) });
   refreshLib();
 }, N);
 const time = (f) =>
@@ -81,7 +92,9 @@ if (!phoneSize) {
   const top = () =>
     ev(() => {
       const g = document.querySelector('.grid').getBoundingClientRect();
-      return Math.min(...[...document.querySelectorAll('.grid .c')].filter((c) => c.getBoundingClientRect().bottom > g.top + 20).map((c) => c._i));
+      return Math.min(
+        ...[...document.querySelectorAll('.grid .c')].filter((c) => c.getBoundingClientRect().bottom > g.top + 20).map((c) => c._i),
+      );
     });
   await ev(() => (document.querySelector('.grid').scrollTop = 200000));
   await w(300);

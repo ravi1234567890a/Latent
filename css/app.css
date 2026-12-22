@@ -550,6 +550,37 @@ input[role='switch']:checked::after {
 .lh .ib:nth-of-type(2) {
   margin-left: auto;
 }
+.fchips {
+  display: flex;
+  gap: 6px;
+  padding: 2px 8px 6px 14px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.fchips button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 16px;
+  background: var(--raise);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.fchips .clr {
+  background: none;
+  color: var(--dim);
+}
+.fgrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 0 12px;
+}
+.fgrid > * {
+  min-width: 0;
+}
 .note {
   display: flex;
   align-items: center;
@@ -2029,6 +2060,10 @@ dialog.dlg.side {
   }
   .lh {
     padding: 4px;
+  }
+  .fchips button {
+    min-height: 44px;
+    border-radius: 22px;
   }
   .srch {
     margin: 0 2px;

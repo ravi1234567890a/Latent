@@ -28,7 +28,7 @@ import {
 export const L = {
   src: { type: 'all' },
   q: '',
-  f: { rating: 0, flag: '', label: '', kind: '', cam: '', edited: '' },
+  f: {},
   sort: 'taken',
   desc: true,
   list: [],
@@ -53,6 +53,9 @@ export const selected = () => {
 };
 
 export function mountLibrary(e) {
+  loadJSON('data/scene-labels.json')
+    .then((l) => l.forEach((x) => x && x.split(' ').forEach((w) => KNOWN.add(w))))
+    .catch(() => {});
   el = e;
   side = h('aside.lside');
   top = h('div.ltop');
@@ -179,67 +182,208 @@ const STOP = new Set(
   'a an the of in on at with and or my me show find all photos photo pictures picture images image taken from by that are is to'.split(' '),
 );
 const NUMS = { one: 1, two: 2, three: 3, four: 4, five: 5 };
+const plain = (t) =>
+  t
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+// Words the app knows the meaning of are matched whole, so "sea" does not find "seat". Other words match from their start.
+const KNOWN = new Set(Object.entries(SYN).flatMap(([k, v]) => [k, ...v.split(' ')]));
+const has = (x, w, whole) => x.includes(' ' + w + ' ') || x.includes(' ' + w + 's ') || (!whole && x.includes(' ' + w));
+const nameMatch = (name, w) => (' ' + plain(name)).includes(' ' + w);
+const day = 864e5,
+  tm = (r) => r.taken || r.added;
+const WARM = ['red', 'orange', 'yellow', 'pink'];
+const cmp = (op, a, b) => (/over|above|>|longer|faster/.test(op) ? a > b : /under|below|<|wider|shorter/.test(op) ? a < b : null);
 export function parseQuery(q) {
+  // "a or b" and "a | b" find either side
+  const alt = q.split(/\s+(?:or|OR)\s+(?!more|less|better)|\s*\|\s*/).filter((x) => x.trim());
+  if (alt.length > 1) {
+    const l = alt.map(parseOne);
+    return (r) => l.some((f) => f(r));
+  }
+  return parseOne(q);
+}
+function parseOne(q) {
   // turns plain words into tests; anything unknown is matched against text and what the AI saw
   const t = [];
-  let s = ' ' + q.toLowerCase().replace(/[,;!?]/g, ' ') + ' ';
+  let s = '  ' + plain(q).replace(/[“”]/g, '"').replace(/\s+/g, '  ') + '  ';
   const take = (re, f) => {
     s = s.replace(re, (...m) => {
-      t.push(f(m));
+      const x = f(m);
+      if (!x) return m[0];
+      t.push(x);
       return ' ';
     });
   };
-  const day = 864e5,
-    now = Date.now(),
-    tm = (r) => r.taken || r.added;
-  take(/ (\d|one|two|three|four|five)(\+| or more| or better)?[- ]stars?( or more| or better)? /g, (m) => {
-    const n = NUMS[m[1]] || +m[1],
-      pl = m[2] || m[3];
-    return (r) => (pl ? (r.rating || 0) >= n : (r.rating || 0) === n);
+  // exact phrases and named fields come first, so nothing inside them is read as something else
+  const field = {
+    camera: (r) => [r.exif?.make, r.exif?.model],
+    lens: (r) => [r.exif?.lens],
+    folder: (r) => [r.folder],
+    keyword: (r) => r.keywords,
+    title: (r) => [r.title],
+    caption: (r) => [r.caption],
+    name: (r) => [r.name],
+    label: (r) => [r.label],
+    by: (r) => [r.artist, r.attr?.author],
+  };
+  const F = {
+    cam: 'camera',
+    kw: 'keyword',
+    tag: 'keyword',
+    keywords: 'keyword',
+    file: 'name',
+    filename: 'name',
+    creator: 'by',
+    person: 'person',
+    album: 'album',
+  };
+  take(/ (-?)([a-z]+):(?:"([^"]*)"|([^\s"]+))/g, (m) => {
+    const k = F[m[2]] || m[2],
+      v = (m[3] ?? m[4]).replace(/\s+/g, ' ').trim(),
+      no = !!m[1];
+    if (k === 'person' || k === 'album') {
+      const f = k === 'person' ? inPeople(v) : inAlbums(v);
+      return (r) => !!f?.(r) !== no;
+    }
+    const g = field[k];
+    return g && ((r) => (g(r) || []).some((x) => x && plain(String(x)).includes(v)) !== no);
   });
-  take(/ (unedited|not edited) /g, () => (r) => !isEdited(r.p));
-  take(/ edited /g, () => (r) => isEdited(r.p));
-  take(/ (picked|picks|flagged) /g, () => (r) => r.flag === 1);
-  take(/ (rejected|rejects) /g, () => (r) => r.flag === -1);
-  take(/ (closed eyes|eyes closed|blinking) /g, () => (r) => r.faces?.some((f) => Math.min(...f.open) < 0.4));
-  take(/ (blurry|out of focus|blurred) /g, () => (r) => r.sharp != null && r.sharp < 0.18);
-  take(/ (raw|raws) /g, () => (r) => r.kind === 'raw');
-  take(/ (vertical|portrait orientation) /g, () => (r) => r.h > r.w);
-  take(/ (horizontal|landscape orientation) /g, () => (r) => r.w > r.h);
-  take(/ (black and white|black & white|monochrome|b&w) /g, () => (r) => r.p.mono || (r.sat != null && r.sat < 0.015));
-  take(/ today /g, () => (r) => tm(r) > new Date().setHours(0, 0, 0, 0));
-  take(/ yesterday /g, () => (r) => {
-    const a = new Date().setHours(0, 0, 0, 0);
-    return tm(r) < a && tm(r) > a - day;
+  take(/ (-?)"([^"]+)"/g, (m) => (r) => text(r).all.includes(m[2].replace(/\s+/g, ' ').trim()) !== !!m[1]);
+  s = s.replace(/[,;!?"]/g, ' ').replace(/\s+/g, '  ');
+  const num = '(\\d|one|two|three|four|five)';
+  const re = (x) => new RegExp(' ' + x.replace(/ (?!\*)/g, ' +') + ' ', 'g');
+  take(re(`(under|below|over|above|at least|at most) ${num} stars?`), (m) => {
+    const n = NUMS[m[2]] || +m[2],
+      f = { u: (v) => v < n, b: (v) => v < n, o: (v) => v > n, a: (v) => v > n }[m[1][0]];
+    return m[1] === 'at least' ? (r) => (r.rating || 0) >= n : m[1] === 'at most' ? (r) => (r.rating || 0) <= n : (r) => f(r.rating || 0);
   });
-  take(/ (last|this|past) (week|month|year) /g, (m) => {
-    const d = { week: 7, month: 31, year: 366 }[m[2]];
-    return (r) => now - tm(r) < d * day;
+  take(
+    re(`${num}(\\+| or more| or better| and up| or less| or fewer)?[- ]*stars?( or more| or better| and up| or less| or fewer)?`),
+    (m) => {
+      const n = NUMS[m[1]] || +m[1],
+        x = (m[2] || m[3] || '').trim();
+      return /less|fewer/.test(x) ? (r) => (r.rating || 0) <= n : x ? (r) => (r.rating || 0) >= n : (r) => (r.rating || 0) === n;
+    },
+  );
+  take(re('(unrated|not rated|no stars|no rating)'), () => (r) => !r.rating);
+  take(re('(unedited|not edited)'), () => (r) => !isEdited(r.p));
+  take(re('edited'), () => (r) => isEdited(r.p));
+  take(re('(picked|picks|flagged)'), () => (r) => r.flag === 1);
+  take(re('(rejected|rejects)'), () => (r) => r.flag === -1);
+  take(re('(unflagged|not flagged)'), () => (r) => !r.flag);
+  take(re('(closed eyes|eyes closed|blinking)'), () => (r) => r.faces?.some((f) => Math.min(...f.open) < 0.4));
+  take(re('(blurry|out of focus|blurred)'), () => (r) => r.sharp != null && r.sharp < 0.18);
+  take(re('(raw|raws)'), () => (r) => r.kind === 'raw');
+  take(re('(vertical|portrait orientation)'), () => (r) => r.h > r.w);
+  take(re('(horizontal|landscape orientation)'), () => (r) => r.w > r.h);
+  take(re('(black and white|black & white|monochrome|b&w)'), () => (r) => r.p.mono || (r.sat != null && r.sat < 0.015));
+  take(re('(no|without|missing) (keywords?|location|gps|album|albums|title|caption|label)'), (m) => {
+    if (/^album/.test(m[2])) {
+      const ids = new Set(lib.albums.flatMap((a) => a.ids || []));
+      return (r) => !ids.has(r.id);
+    }
+    const k = m[2];
+    return /^key/.test(k) ? (r) => !r.keywords?.length : /loc|gps/.test(k) ? (r) => !r.gps : (r) => !r[k];
   });
-  take(/ (no people|without people|nobody) /g, () => (r) => r.faces && !r.faces.length);
-  take(/ (group|groups) /g, () => (r) => (r.faces?.length || 0) > 2);
-  take(/ iso ?(over|above|under|below)? ?(\d+) /g, (m) => (r) => {
+  // dates
+  const start = (d = 0) => new Date().setHours(0, 0, 0, 0) - d * day;
+  const span = (a, b) => (r) => tm(r) >= a && tm(r) < b;
+  take(re('today'), () => span(start(), Infinity));
+  take(re('yesterday'), () => span(start(1), start()));
+  take(re('(?:last|past) (\\d+) (day|week|month|year)s?'), (m) => {
+    const d = new Date();
+    if (m[2] === 'month') d.setMonth(d.getMonth() - m[1]);
+    else if (m[2] === 'year') d.setFullYear(d.getFullYear() - m[1]);
+    else d.setDate(d.getDate() - m[1] * (m[2] === 'week' ? 7 : 1));
+    return span(+d, Infinity);
+  });
+  take(re('(last|this|past) (week|month|year)'), (m) => {
+    const n = new Date();
+    if (m[2] === 'year' && m[1] !== 'past') {
+      const y = n.getFullYear() - (m[1] === 'last');
+      return span(+new Date(y, 0, 1), +new Date(y + 1, 0, 1));
+    }
+    if (m[2] === 'month' && m[1] === 'this') return span(+new Date(n.getFullYear(), n.getMonth(), 1), Infinity);
+    return span(Date.now() - { week: 7, month: 31, year: 366 }[m[2]] * day, Infinity);
+  });
+  take(re('weekends?'), () => (r) => [0, 6].includes(new Date(tm(r)).getDay()));
+  const mon = '(' + MONTHS.map((x) => x + '|' + x.slice(0, 3)).join('|') + ')';
+  const mi = (x) => MONTHS.findIndex((y) => y.startsWith(x));
+  take(re(`(before|after|since|until) (?:${mon} )?((?:19|20)\\d\\d)(?:-(\\d\\d?))?(?:-(\\d\\d?))?`), (m) => {
+    const y = +m[3],
+      mo = m[2] ? mi(m[2]) : m[4] ? m[4] - 1 : null,
+      a = +new Date(y, mo ?? 0, +(m[5] || 1)),
+      b = m[5] ? a + day : mo == null ? +new Date(y + 1, 0, 1) : +new Date(y, mo + 1, 1);
+    return { before: span(-Infinity, a), until: span(-Infinity, b), after: span(b, Infinity), since: span(a, Infinity) }[m[1]];
+  });
+  take(re('((?:19|20)\\d\\d)-(\\d\\d?)(?:-(\\d\\d?))?'), (m) => {
+    const a = new Date(+m[1], m[2] - 1, +(m[3] || 1));
+    return span(+a, m[3] ? +a + day : +new Date(+m[1], +m[2], 1));
+  });
+  take(re('(?:from )?((?:19|20)\\d\\d) (?:to|-) ((?:19|20)\\d\\d)'), (m) => span(+new Date(+m[1], 0, 1), +new Date(+m[2] + 1, 0, 1)));
+  take(re('((?:19|20)\\d\\d)'), (m) => (r) => new Date(tm(r)).getFullYear() === +m[1]);
+  // people
+  take(re('(no people|without people|nobody)'), () => (r) => r.faces && !r.faces.length);
+  take(re('(groups?|crowd)'), () => (r) => (r.faces?.length || 0) > 2);
+  take(re(`${num} (?:people|persons?|faces?)`), (m) => (r) => (r.faces?.length || 0) === (NUMS[m[1]] || +m[1]));
+  // camera settings
+  take(re('iso *(over|above|under|below|<|>)? *(\\d+)'), (m) => (r) => {
     const i = r.exif?.iso;
-    return i && (m[1] ? (/over|above/.test(m[1]) ? i > +m[2] : i < +m[2]) : i === +m[2]);
+    return !!i && (m[1] ? cmp(m[1], i, +m[2]) : i === +m[2]);
   });
-  take(/ (19|20)\d\d(?= )/g, (m) => (r) => new Date(tm(r)).getFullYear() === +m[0]);
+  take(re('(over|above|under|below|longer than|wider than|shorter than|<|>)? *(\\d+(?:\\.\\d+)?) *mm'), (m) => (r) => {
+    const f = r.exif?.fl;
+    return !!f && (m[1] ? cmp(m[1], f, +m[2]) : Math.abs(f - m[2]) < 0.6);
+  });
+  take(re('(over|above|under|below|<|>)? *f/?(\\d+(?:\\.\\d+)?)'), (m) => (r) => {
+    const f = r.exif?.f;
+    return !!f && (m[1] ? cmp(m[1], f, +m[2]) : Math.abs(f - m[2]) < 0.06);
+  });
+  take(re('(red|yellow|green|blue|purple) label'), (m) => (r) => (r.label || '').toLowerCase() === m[1]);
+  take(re('(sunsets?|sunrises?)'), (m) => (r) => {
+    const x = text(r);
+    return has(x.words, m[1].replace(/s$/, '')) || (has(x.words, 'sky', true) && !!r.colors?.some((c) => WARM.includes(c)));
+  });
   for (const w of s.split(/\s+/)) {
-    if (!w || STOP.has(w)) continue;
-    const mi = MONTHS.findIndex((x) => x === w || (w.length === 3 && x.startsWith(w) && w !== 'may'));
-    if (mi >= 0) {
-      t.push((r) => new Date(tm(r)).getMonth() === mi || text(r).includes(w));
+    if (!w || w === '-' || STOP.has(w)) continue;
+    const mo = w.length > 2 && w !== 'may' ? MONTHS.findIndex((x) => x === w || (w.length === 3 && x.startsWith(w))) : w === 'may' ? 4 : -1;
+    if (mo >= 0) {
+      t.push((r) => new Date(tm(r)).getMonth() === mo || has(text(r).words, w, true));
       continue;
     }
-    const neg = w[0] === '-' && w.length > 1,
-      k = neg ? w.slice(1) : w,
-      forms = [k, k.replace(/s$/, ''), ...(SYN[k] || SYN[k.replace(/s$/, '')] || '').split(' ')].filter((x) => x.length > 1);
+    const neg = w[0] === '-',
+      k = (neg ? w.slice(1) : w).replace(/[^\p{L}\p{N}_]+/gu, ' ').trim(),
+      one = k.replace(/s$/, ''),
+      whole = KNOWN.has(k) || KNOWN.has(one) || k.length < 3,
+      also = (SYN[k] || SYN[one] || '').split(' ').filter(Boolean),
+      al = inAlbums(k),
+      pp = inPeople(k);
+    if (!k) continue;
     t.push((r) => {
       const x = text(r),
-        hit = forms.some((f) => x.includes(f));
-      return neg ? !hit : hit;
+        hit =
+          has(x.words, k, whole) ||
+          (one.length > 1 && has(x.words, one, whole)) ||
+          also.some((f) => has(x.seen, f, true)) ||
+          (!whole && x.file.includes(k)) ||
+          al?.(r) ||
+          pp?.(r);
+      return neg ? !hit : !!hit;
     });
   }
   return (r) => t.every((f) => f(r));
+}
+function inAlbums(w) {
+  const l = lib.albums.filter((a) => a.ids && nameMatch(a.name, w));
+  if (!l.length) return null;
+  const ids = new Set(l.flatMap((a) => a.ids));
+  return (r) => ids.has(r.id);
+}
+function inPeople(w) {
+  const l = new Set(lib.people.filter((p) => p.name && nameMatch(p.name, w)).map((p) => p.id));
+  return l.size ? (r) => r.faces?.some((f) => l.has(f.person)) : null;
 }
 const COL = [
   ['red', 25],
@@ -251,33 +395,26 @@ const COL = [
   ['purple', 305],
   ['pink', 350],
 ];
+// What each photo can be found by: written words, what the app saw in it, and its file name.
 const text = (r) => {
   const c = r._tx;
-  if (c && c.m === r.mod) return c.t;
-  const alb = lib.albums.filter((a) => a.ids?.includes(r.id)).map((a) => a.name),
-    ppl = (r.faces || []).map((f) => lib.people.find((p) => p.id === f.person)?.name).filter(Boolean);
-  const t = [
-    r.name,
-    r.title,
-    r.caption,
-    r.keywords,
-    r.tags?.map((x) => x[0]),
-    r.colors,
-    r.exif?.model,
-    r.exif?.lens,
-    r.artist,
-    r.attr?.author,
-    r.label,
-    alb,
-    ppl,
-    r.faces?.length ? 'person people' : '',
-  ]
-    .flat(3)
-    .filter(Boolean)
-    .join(' ')
-    .toLowerCase();
-  Object.defineProperty(r, '_tx', { value: { m: r.mod, t }, configurable: true, enumerable: false, writable: true });
-  return t;
+  if (c && c.m === r.mod && c.k === r.keywords && c.n === r.name) return c;
+  const flat = (l) => plain(l.flat(3).filter(Boolean).join(' '));
+  const words = (t) => ' ' + t.replace(/[^\p{L}\p{N}]+/gu, ' ').trim() + ' ';
+  const seen = words(flat([r.tags?.map((x) => x[0]), r.colors, r.keywords, r.title, r.faces?.length ? 'person people' : ''])),
+    rest = flat([r.caption, r.exif?.make, r.exif?.model, r.exif?.lens, r.artist, r.attr?.author, r.label, r.folder]),
+    file = plain(r.name);
+  const v = {
+    m: r.mod,
+    k: r.keywords,
+    n: r.name,
+    seen,
+    file,
+    words: seen + words(rest) + words(file),
+    all: flat([r.title, r.caption, r.keywords, r.name, rest]),
+  };
+  Object.defineProperty(r, '_tx', { value: v, configurable: true, enumerable: false, writable: true });
+  return v;
 };
 
 const inSrc = (s = L.src) => {
@@ -311,34 +448,40 @@ const ymd = (r) => {
   const d = new Date(r.taken || r.added);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 };
-export const smart = (a) => {
-  const q = parseQuery(a.rules.q || ''),
-    u = a.rules;
-  return (r) =>
-    q(r) &&
-    (!u.rating || r.rating >= u.rating) &&
-    (!u.flag || String(r.flag || 0) === u.flag) &&
-    (!u.label || r.label === u.label) &&
-    (!u.kind || r.kind === u.kind) &&
-    (!u.edited || isEdited(r.p) === (u.edited === 'yes'));
-};
+// One test for the filter panel and for smart albums.
+export function tester(f) {
+  const t = [];
+  const add = (v, g) => v && t.push(g);
+  add(f.q?.trim(), f.q?.trim() && parseQuery(f.q));
+  add(
+    f.rating || f.rop === 'eq',
+    { eq: (r) => (r.rating || 0) === +f.rating, le: (r) => (r.rating || 0) <= f.rating }[f.rop] || ((r) => (r.rating || 0) >= f.rating),
+  );
+  add(f.flag, (r) => String(r.flag || 0) === f.flag);
+  add(f.label, f.label === '-' ? (r) => !r.label : (r) => r.label === f.label);
+  add(f.kind, (r) => r.kind === f.kind);
+  add(f.cam, (r) => r.exif?.model === f.cam);
+  add(f.lens, (r) => r.exif?.lens === f.lens);
+  add(f.kw, f.kw === '-' ? (r) => !r.keywords?.length : (r) => r.keywords?.some((k) => k === f.kw || k.startsWith(f.kw + '/')));
+  add(f.edited, (r) => isEdited(r.p) === (f.edited === 'yes'));
+  add(f.shape, { wide: (r) => r.w > r.h, tall: (r) => r.h > r.w, square: (r) => r.w && r.w === r.h }[f.shape]);
+  add(f.ppl, { none: (r) => r.faces && !r.faces.length, one: (r) => r.faces?.length === 1, many: (r) => r.faces?.length > 1 }[f.ppl]);
+  add(f.gps, (r) => !!r.gps === (f.gps === 'yes'));
+  add(f.from, (r) => tm(r) >= +new Date(f.from + 'T00:00'));
+  add(f.to, (r) => tm(r) < +new Date(f.to + 'T00:00') + day);
+  if (f.album) {
+    const ids = new Set(lib.albums.flatMap((a) => a.ids || []));
+    t.push((r) => ids.has(r.id) === (f.album === 'yes'));
+  }
+  return (r) => t.every((g) => g(r));
+}
+export const smart = (a) => tester(a.rules);
 // IMG_2 comes before IMG_10
 const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' }).compare;
 export function compute() {
-  const f = L.f,
-    q = L.q.trim() ? parseQuery(L.q) : null;
-  const src = inSrc();
-  let l = all().filter(
-    (r) =>
-      src(r) &&
-      (!f.rating || (r.rating || 0) >= f.rating) &&
-      (f.flag === '' || String(r.flag || 0) === f.flag) &&
-      (!f.label || r.label === f.label) &&
-      (!f.kind || r.kind === f.kind) &&
-      (!f.cam || r.exif?.model === f.cam) &&
-      (!f.edited || isEdited(r.p) === (f.edited === 'yes')) &&
-      (!q || q(r)),
-  );
+  const src = inSrc(),
+    ok = tester({ ...L.f, q: L.q });
+  let l = all().filter((r) => src(r) && ok(r));
   const place = L.sort === 'custom' && new Map(lib.albums.find((x) => x.id === L.src.id)?.ids?.map((id, i) => [id, i]));
   const k =
     {
@@ -486,7 +629,8 @@ function rangeTo(id) {
 }
 const clearFilters = () => {
   L.q = '';
-  L.f = { rating: 0, flag: '', label: '', kind: '', cam: '', edited: '' };
+  L.f = {};
+  if (input) input.value = '';
   L.src = { type: 'all' };
   refreshLib();
 };
@@ -572,90 +716,124 @@ function click(e) {
 }
 
 // ---------- header ----------
-export function header() {
-  const sel = [...app.sel].filter((i) => lib.photos.has(i));
-  const n = sel.length,
-    multi = L.selecting || n > 1;
-  const f = L.f;
-  const nf = Object.values(f).filter((v) => v && v !== '').length;
-  const q = h('input', {
+let input, tools, extra, fbtn, sbtn;
+function buildHeader() {
+  // The search box is made once, so typing never loses its place or closes the phone keyboard.
+  input = h('input', {
     type: 'search',
     placeholder: 'Search: sunset 5 stars, dogs last month',
     value: L.q,
     'aria-label': 'Search photos',
     enterKeyHint: 'search',
     oninput: debounce(() => {
-      L.q = q.value;
-      compute();
-      const c = document.activeElement === q;
+      if (L.q === input.value) return;
+      L.q = input.value;
       refreshLib();
-      if (c) {
-        const i = top.querySelector('input[type=search]');
-        i.focus();
-        i.setSelectionRange(i.value.length, i.value.length);
-      }
-    }, 260),
+      grid.scrollTop = 0;
+    }, 200),
+    onkeydown: (e) => {
+      if (e.key === 'Enter') input.blur();
+    },
   });
-  if (document.activeElement?.type === 'search' && top.contains(document.activeElement)) q.value = document.activeElement.value;
-  const un = all().filter((r) => !r.tags).length;
-  top.replaceChildren(
+  fbtn = btn('list-filter', 'Filter', () => filterDlg());
+  sbtn = btn('list-checks', 'Select', () => {
+    L.selecting = !L.selecting;
+    if (!L.selecting) app.sel.clear();
+    repaintSel();
+  });
+  tools = h(
+    'div.lh',
+    btn('panel-left', 'Albums and folders', () => el.classList.toggle('side')),
+    h('label.srch', icon('search', 16), input),
+    fbtn,
+    btn('arrow-up-down', 'Sort', (e) => sortMenu(e.currentTarget)),
+    sbtn,
+  );
+  extra = h('div');
+  top.append(tools, extra);
+}
+const sortMenu = (a) =>
+  menu(a, [
+    ...Object.entries({
+      taken: 'Date taken',
+      added: 'Date added',
+      edited: 'Last edited',
+      name: 'Name',
+      rating: 'Rating',
+      size: 'File size',
+      sharp: 'Sharpness',
+      ...(L.src.type === 'album' ? { custom: 'Album order' } : {}),
+    }).map(([k, l]) => ({
+      label: l,
+      on: L.sort === k,
+      fn: () => {
+        L.sort = k;
+        refreshLib();
+      },
+    })),
+    '-',
+    {
+      label: 'Reverse order',
+      on: !L.desc,
+      fn: () => {
+        L.desc = !L.desc;
+        refreshLib();
+      },
+    },
+    '-',
+    ...[2, 3, 4, 6, 8, 0].map((c) => ({
+      label: c ? c + ' columns' : 'Fit columns',
+      on: (S().cols || 0) === c,
+      fn: () => {
+        S().cols = c;
+        saveKV('settings');
+        refreshLib();
+      },
+    })),
+  ]);
+export function header() {
+  if (!input) buildHeader();
+  const sel = [...app.sel].filter((i) => lib.photos.has(i));
+  const n = sel.length,
+    multi = L.selecting || n > 1;
+  const chips = chipsFor(L.f);
+  fbtn.classList.toggle('on', chips.length > 0);
+  sbtn.classList.toggle('on', L.selecting);
+  let un = 0;
+  if (L.q) for (const r of lib.photos.values()) if (!r.tags) un++;
+  extra.replaceChildren(
     ...[
-      h(
-        'div.lh',
-        btn('panel-left', 'Albums and folders', () => el.classList.toggle('side')),
-        h('label.srch', icon('search', 16), q),
-        btn('list-filter', 'Filter', () => filterDlg(), nf ? '.on' : ''),
-        btn('arrow-up-down', 'Sort', (e) =>
-          menu(e.currentTarget, [
-            ...Object.entries({
-              taken: 'Date taken',
-              added: 'Date added',
-              edited: 'Last edited',
-              name: 'Name',
-              rating: 'Rating',
-              size: 'File size',
-              sharp: 'Sharpness',
-              ...(L.src.type === 'album' ? { custom: 'Album order' } : {}),
-            }).map(([k, l]) => ({
-              label: l,
-              on: L.sort === k,
-              fn: () => {
-                L.sort = k;
-                refreshLib();
+      // Active filters stay in sight, because a forgotten filter looks like missing photos.
+      chips.length > 0 &&
+        h(
+          'div.fchips',
+          chips.map(([k, l]) =>
+            h(
+              'button',
+              {
+                'aria-label': 'Remove filter: ' + l,
+                onclick: () => {
+                  delete L.f[k];
+                  if (k === 'rating') delete L.f.rop;
+                  refreshLib();
+                },
               },
-            })),
-            '-',
-            {
-              label: 'Reverse order',
-              on: !L.desc,
-              fn: () => {
-                L.desc = !L.desc;
-                refreshLib();
+              l,
+              icon('x', 13),
+            ),
+          ),
+          chips.length > 1 &&
+            h(
+              'button.clr',
+              {
+                onclick: () => {
+                  L.f = {};
+                  refreshLib();
+                },
               },
-            },
-            '-',
-            ...[2, 3, 4, 6, 8, 0].map((c) => ({
-              label: c ? c + ' columns' : 'Fit columns',
-              on: (S().cols || 0) === c,
-              fn: () => {
-                S().cols = c;
-                saveKV('settings');
-                refreshLib();
-              },
-            })),
-          ]),
+              'Clear all',
+            ),
         ),
-        btn(
-          'list-checks',
-          'Select',
-          () => {
-            L.selecting = !L.selecting;
-            if (!L.selecting) app.sel.clear();
-            repaintSel();
-          },
-          L.selecting ? '.on' : '',
-        ),
-      ),
       L.q &&
         un > 0 &&
         h(
@@ -666,31 +844,50 @@ export function header() {
           ),
           tbtn('Analyze', () => analyze(all().filter((r) => !r.tags))),
         ),
-      ...(multi
-        ? [
-            h(
-              'div.bar',
-              h('b', n + ' selected'),
-              rateRow(sel),
-              h('span.sp'),
-              btn('square-dashed', n === L.list.length ? 'Select none' : 'Select all', () => {
-                n === L.list.length ? app.sel.clear() : L.list.forEach((r) => app.sel.add(r.id));
-                repaintSel();
-              }),
-              btn('copy-check', 'Sync edits', () => syncDlg()),
-              btn('folder-plus', 'Add to album', (e) => albumMenu(e.currentTarget)),
-              btn('share', 'Export', () => emit('export')),
-              btn('ellipsis', 'More actions', (e) => photoMenu(e.currentTarget)),
-            ),
-          ]
-        : []),
+      multi &&
+        h(
+          'div.bar',
+          h('b', n + ' selected'),
+          rateRow(sel),
+          h('span.sp'),
+          btn('square-dashed', n === L.list.length ? 'Select none' : 'Select all', () => {
+            n === L.list.length ? app.sel.clear() : L.list.forEach((r) => app.sel.add(r.id));
+            repaintSel();
+          }),
+          btn('copy-check', 'Sync edits', () => syncDlg()),
+          btn('folder-plus', 'Add to album', (e) => albumMenu(e.currentTarget)),
+          btn('share', 'Export', () => emit('export')),
+          btn('ellipsis', 'More actions', (e) => photoMenu(e.currentTarget)),
+        ),
     ].filter(Boolean),
   );
-  const c = top.querySelector('.count');
-  if (c) c.textContent = L.list.length;
   const t = $('#ltitle');
   if (t) t.textContent = `${srcName()}, ${L.list.length}`;
 }
+const KINDS = { raw: 'RAW', img: 'JPEG, PNG and similar', heic: 'HEIC', tiff: 'TIFF', hdr: 'HDR' };
+const FLAGS = { 1: 'Picked', 0: 'Unflagged', '-1': 'Rejected' };
+const SHAPES = { wide: 'Horizontal', tall: 'Vertical', square: 'Square' };
+const PPL = { none: 'No people', one: 'One person', many: 'Two or more people' };
+const chipsFor = (f) =>
+  [
+    (f.rating || f.rop === 'eq') && [
+      'rating',
+      `${f.rating || 0} star${+f.rating === 1 ? '' : 's'}${{ eq: '', le: ' or fewer' }[f.rop] ?? ' and up'}`,
+    ],
+    f.flag && ['flag', FLAGS[f.flag]],
+    f.label && ['label', f.label === '-' ? 'No label' : f.label + ' label'],
+    f.kind && ['kind', KINDS[f.kind]],
+    f.cam && ['cam', f.cam],
+    f.lens && ['lens', f.lens],
+    f.kw && ['kw', f.kw === '-' ? 'No keywords' : 'Keyword: ' + f.kw],
+    f.edited && ['edited', f.edited === 'yes' ? 'Edited' : 'Not edited'],
+    f.shape && ['shape', SHAPES[f.shape]],
+    f.ppl && ['ppl', PPL[f.ppl]],
+    f.gps && ['gps', f.gps === 'yes' ? 'Has location' : 'No location'],
+    f.album && ['album', f.album === 'yes' ? 'In an album' : 'Not in an album'],
+    f.from && ['from', 'From ' + f.from],
+    f.to && ['to', 'Until ' + f.to],
+  ].filter(Boolean);
 export const srcName = () =>
   ({
     all: 'All photos',
@@ -746,75 +943,164 @@ export const labelMenu = (a, rs) => {
     b.querySelector('.nic').style.cssText = `background:${S().labels[i][1]};width:12px;height:12px;border-radius:6px`;
   });
 };
-function filterDlg() {
-  const cams = [
-    ...new Set(
-      all()
-        .map((r) => r.exif?.model)
-        .filter(Boolean),
-    ),
-  ];
-  const f = L.f;
+const tally = (f) => {
+  const c = new Map();
+  for (const r of lib.photos.values()) for (const v of [f(r)].flat()) if (v) c.set(v, (c.get(v) || 0) + 1);
+  return [...c].sort((a, b) => byName(a[0], b[0]));
+};
+// Edits the filter in use, or the rules of a smart album.
+function filterDlg(album) {
+  const f = album ? { ...album.rules } : L.f;
+  let count;
+  const upd = () => {
+    if (!album) refreshLib();
+    const ok = tester(album ? f : { ...f, q: L.q }),
+      n = album ? all().filter(ok).length : L.list.length;
+    count.textContent = `${n} photo${n === 1 ? '' : 's'} match`;
+  };
+  const set = (k, v) => {
+    v === '' ? delete f[k] : (f[k] = v);
+    upd();
+  };
   const s = (k, l, o) =>
     h(
       'label.fl',
       l,
       h(
         'select',
-        {
-          onchange: (e) => {
-            f[k] = k === 'rating' ? +e.target.value : e.target.value;
-            refreshLib();
-          },
-        },
-        o.map(([v, t]) => h('option', { value: v, selected: String(f[k]) === String(v) }, t)),
+        { onchange: (e) => set(k, e.target.value) },
+        o.map(([v, t]) => h('option', { value: v, selected: String(f[k] ?? '') === String(v) }, t)),
       ),
     );
-  dialog(
-    'Filter',
-    [
-      s('rating', 'Rating', [[0, 'Any'], ...[1, 2, 3, 4, 5].map((i) => [i, i + ' stars and up'])]),
-      s('flag', 'Flag', [
-        ['', 'Any'],
-        ['1', 'Picked'],
-        ['0', 'Unflagged'],
-        ['-1', 'Rejected'],
-      ]),
-      s('label', 'Color label', [['', 'Any'], ...S().labels.map((l) => [l[0], l[0]])]),
-      s('kind', 'File type', [
-        ['', 'Any'],
-        ['raw', 'RAW'],
-        ['img', 'JPEG, PNG and similar'],
-        ['heic', 'HEIC'],
-        ['tiff', 'TIFF'],
-        ['hdr', 'HDR'],
-      ]),
-      s('cam', 'Camera', [['', 'Any'], ...cams.map((c) => [c, c])]),
-      s('edited', 'Edits', [
-        ['', 'Any'],
-        ['yes', 'Edited'],
-        ['no', 'Not edited'],
-      ]),
-    ],
-    [
-      { label: 'Clear', fn: clearFilters },
+  const any = (o) => [['', 'Any'], ...o];
+  const from = (g) => any(tally(g).map(([v, n]) => [v, `${v} (${n})`]));
+  const stars = h(
+    'label.fl',
+    'Rating',
+    h(
+      'select',
       {
-        label: 'Save as smart album',
-        fn: async (d) => {
-          d.close();
-          const n = await promptDlg('Smart album name', L.q || 'Smart album');
-          if (n) {
-            const a2 = { id: uid(), name: n, rules: { ...L.f, q: L.q } };
-            lib.albums.push(a2);
-            saveKV('albums');
-            go({ type: 'album', id: a2.id });
+        onchange: (e) => {
+          const [op, n] = e.target.value.split(' ');
+          delete f.rating;
+          delete f.rop;
+          if (op) {
+            f.rating = +n;
+            if (op !== 'ge') f.rop = op;
           }
-          return false;
+          upd();
         },
       },
-      { label: 'Done', primary: true },
-    ],
+      [
+        ['', 'Any'],
+        ...[1, 2, 3, 4, 5].map((i) => ['ge ' + i, `${i} star${i > 1 ? 's' : ''} and up`]),
+        ...[0, 1, 2, 3, 4, 5].map((i) => ['eq ' + i, i ? `Exactly ${i}` : 'Not rated']),
+        ...[1, 2, 3, 4].map((i) => ['le ' + i, `${i} or fewer`]),
+      ].map(([v, t]) => h('option', { value: v, selected: v === (f.rating || f.rop ? `${f.rop || 'ge'} ${f.rating || 0}` : '') }, t)),
+    ),
   );
+  const date = (k, l) => h('label.fl', l, h('input', { type: 'date', value: f[k] || '', onchange: (e) => set(k, e.target.value) }));
+  const words =
+    album &&
+    h(
+      'label.fl',
+      'Search words',
+      h('input', { type: 'text', value: f.q || '', placeholder: 'sunset, dogs, f/2.8', oninput: (e) => set('q', e.target.value) }),
+    );
+  const d = dialog(
+    album ? 'Smart album rules' : 'Filter',
+    [
+      (count = h('p.hint', { 'aria-live': 'polite' })),
+      words,
+      h(
+        'div.fgrid',
+        stars,
+        s('flag', 'Flag', any(['1', '0', '-1'].map((k) => [k, FLAGS[k]]))),
+        s('label', 'Color label', any([...S().labels.map((l) => [l[0], l[0]]), ['-', 'No label']])),
+        s(
+          'edited',
+          'Edits',
+          any([
+            ['yes', 'Edited'],
+            ['no', 'Not edited'],
+          ]),
+        ),
+        s('kw', 'Keyword', [['', 'Any'], ['-', 'No keywords'], ...from((r) => r.keywords || []).slice(1)]),
+        s('ppl', 'People', any(Object.entries(PPL))),
+        date('from', 'From'),
+        date('to', 'Until'),
+        s(
+          'cam',
+          'Camera',
+          from((r) => r.exif?.model),
+        ),
+        s(
+          'lens',
+          'Lens',
+          from((r) => r.exif?.lens),
+        ),
+        s('kind', 'File type', any(Object.entries(KINDS))),
+        s('shape', 'Shape', any(Object.entries(SHAPES))),
+        s(
+          'gps',
+          'Location',
+          any([
+            ['yes', 'Has location'],
+            ['no', 'No location'],
+          ]),
+        ),
+        s(
+          'album',
+          'Albums',
+          any([
+            ['yes', 'In an album'],
+            ['no', 'Not in an album'],
+          ]),
+        ),
+      ),
+    ],
+    album
+      ? [
+          { label: 'Cancel' },
+          {
+            label: album.id ? 'Save' : 'Create',
+            primary: true,
+            fn: async (d) => {
+              if (!album.id) {
+                d.close();
+                const n = await promptDlg('Smart album name', f.q || 'Smart album');
+                if (!n) return false;
+                album = { id: uid(), name: n };
+                lib.albums.push(album);
+                L.f = {};
+                L.q = input.value = '';
+              }
+              album.rules = f;
+              saveKV('albums');
+              go({ type: 'album', id: album.id });
+            },
+          },
+        ]
+      : [
+          {
+            label: 'Clear',
+            fn: () => {
+              L.f = {};
+              refreshLib();
+            },
+          },
+          {
+            label: 'Save as smart album',
+            fn: () => {
+              const rules = { ...L.f, q: L.q };
+              filterDlg({ rules });
+            },
+          },
+          { label: 'Done', primary: true },
+        ],
+  );
+  upd();
+  return d;
 }
 
 // ---------- sidebar ----------
@@ -876,6 +1162,7 @@ function sidebar() {
             }
           },
         },
+        a.rules && { label: 'Edit rules', icon: 'list-filter', fn: () => filterDlg(a) },
         !a.rules && { label: 'Share album', icon: 'share', fn: () => emit('sharealbum', a) },
         {
           label: 'Delete album',
@@ -928,7 +1215,7 @@ function sidebar() {
         btn('plus', 'New album', (e) =>
           menu(e.currentTarget, [
             { label: 'New album', fn: () => newAlbum() },
-            { label: 'New smart album', fn: () => filterDlg() },
+            { label: 'New smart album', fn: () => filterDlg({ rules: {} }) },
           ]),
         ),
       ),
