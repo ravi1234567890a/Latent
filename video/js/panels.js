@@ -3876,7 +3876,7 @@ export function buildPanels(A) {
           ['↑ ↓', 'Previous or next cut'],
           ['I O', 'Mark in and out'],
           ['X', 'Mark the clip'],
-          ['M', 'Marker'],
+          ['M', 'Marker. Shift for the next one, Alt for the list'],
         ],
       ],
       [
@@ -3884,12 +3884,15 @@ export function buildPanels(A) {
         [
           ['Ctrl K', 'Split. Shift for all tracks'],
           ['Q W', 'Trim start or end to the playhead and close the gap'],
+          ['Shift T', 'Trim mode at the nearest cut. Shift click a clip edge to add it'],
+          ['[ ]', 'In trim mode, trim one frame. Shift for five'],
+          ['E', 'Move the edit to the playhead'],
           ['Del', 'Delete. Shift closes the gap'],
           ["; '", 'Lift or extract the marked range'],
           ['Alt ← →', 'Move clips one frame'],
           ['Ctrl drag', 'Insert instead of overwrite'],
           ['Alt drag', 'Duplicate'],
-          ['1 to 9', 'Cut to that camera angle'],
+          ['1 to 9', 'Cut to that camera angle. Shift 0 shows all cameras'],
         ],
       ],
       [

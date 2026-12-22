@@ -1400,6 +1400,7 @@ export const A = (window.latentVideo = {
             btn('zoom-in', 'Zoom in (=)', () => this.tl.zoom(1.5)),
             btn('zoom-out', 'Zoom out (-)', () => this.tl.zoom(0.67)),
             btn('unfold-horizontal', 'Fit timeline (\\)', () => this.tl.fit()),
+            ...(this.moreTools?.() || []),
           ]),
     );
   },
@@ -1464,18 +1465,7 @@ export const A = (window.latentVideo = {
           },
           'M',
         ],
-        ...q.markers
-          .filter(m => Math.abs(m.f - f) * this.tl.ppf < 9)
-          .map(m => [
-            'Rename marker',
-            async () => {
-              const n = await ask('Marker name', m.name);
-              if (n != null)
-                this.edit('Rename marker', () => {
-                  m.name = n;
-                });
-            },
-          ]),
+        ...(this.markerItems?.(f) || []),
       ]);
     if (hit.z !== 'clip' || !c)
       return menu(x, y, [
@@ -2118,8 +2108,8 @@ const K = {
 for (let i = 1; i < 10; i++) K[i] = () => A.angle(i - 1);
 function nudge(n) {
   if (!A.S.sel.size) return;
-  const cs = A.sel,
-    q = A.q;
+  const q = A.q,
+    cs = A.sel.filter(c => M.unlocked(q, c));
   if (cs.some(c => c.s + n < 0)) return;
   A.edit('Nudge', () => {
     for (const c of cs) c.s += n;
