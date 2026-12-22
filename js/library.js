@@ -1,8 +1,8 @@
 // Library: grid, search, filters, albums, metadata and batch work.
-import { app, hist, commit, applyTo, virtualCopy, withPhoto, batch, AI, engine, renderCanvas } from './core.js';
+import { app, hist, goStep, commit, applyTo, virtualCopy, withPhoto, batch, AI, engine, renderCanvas } from './core.js';
 import { lib, on, emit, savePhoto, saveKV, thumbURL, removePhotos, addPhoto, shelfPut } from './store.js';
-import { groupPicker, presetRecipe, allPresets } from './panels.js';
-import { pick, merge, isEdited, defaults, complete, changedGroups, effective } from './params.js';
+import { groupPicker, presetRecipe, allPresets, slider } from './panels.js';
+import { pick, merge, isEdited, defaults, complete, changedGroups, effective, SLIDER } from './params.js';
 import { autoWB } from './recipes.js';
 import { autoLight } from './light-auto.js';
 import {
@@ -35,6 +35,7 @@ export const L = {
   anchor: null,
   selecting: false,
   openStacks: new Set(),
+  tree: new Map(),
 };
 let el,
   grid,
@@ -431,7 +432,7 @@ const inSrc = (s = L.src) => {
       return (r) => ids.has(r.id);
     }
     case 'folder':
-      return (r) => (r.folder || '') === s.id;
+      return (r) => (r.folder || '') === s.id || (!!s.id && !!r.folder?.startsWith(s.id + '/'));
     case 'person':
       return (r) => r.faces?.some((f) => f.person === s.id);
     case 'ids': {
@@ -502,17 +503,27 @@ export function compute() {
     if (x !== y) return x < y ? -dir : dir;
     return byName(a.name, b.name) * (L.sort === 'name' ? dir : 1);
   });
-  const heads = new Map();
-  l = l.filter((r) => {
-    if (!r.stack || L.openStacks.has(r.stack)) return true;
-    if (heads.has(r.stack)) {
-      heads.set(r.stack, heads.get(r.stack) + 1);
-      return false;
+  // A closed stack shows its cover and a count. An open one shows its photos side by side.
+  const groups = new Map();
+  for (const r of l) if (r.stack) groups.get(r.stack)?.push(r) || groups.set(r.stack, [r]);
+  L.heads = new Map();
+  if (groups.size) {
+    const out = [];
+    for (const r of l) {
+      const g = r.stack && groups.get(r.stack);
+      if (!g || g.length < 2) {
+        out.push(r);
+        continue;
+      }
+      if (g.done) continue;
+      g.done = true;
+      const top = g.find((x) => x.cover) || g[0];
+      L.heads.set(top.id, g.length);
+      out.push(top);
+      if (L.openStacks.has(r.stack)) out.push(...g.filter((x) => x !== top));
     }
-    heads.set(r.stack, 1);
-    return true;
-  });
-  L.heads = heads;
+    l = out;
+  }
   return (L.list = l);
 }
 export function refreshLib() {
@@ -654,14 +665,16 @@ function paintCell(c, r) {
   c.setAttribute('aria-selected', s);
   c.classList.toggle('rej', r.flag === -1);
   c.style.setProperty('--lc', labelCss(r.label) || 'transparent');
-  const n = r.stack && L.heads?.get(r.stack);
+  const n = L.heads?.get(r.id),
+    open = r.stack && L.openStacks.has(r.stack);
+  c.classList.toggle('st', !!open);
   c.lastChild.replaceChildren(
     ...[
       r.flag === 1 && icon('flag', 13),
       r.flag === -1 && icon('x', 13),
       r.rating > 0 && h('b', '★'.repeat(r.rating)),
       h('span.sp'),
-      n > 1 && h('i.n', n),
+      n > 1 && h('i.n.stk', { title: open ? 'Close stack' : 'Open stack' }, icon('square-stack', 11), n),
       r.copy && icon('copy', 12),
       r.kind === 'raw' && h('i.n', 'RAW'),
       isEdited(r.p) && icon('sliders-horizontal', 12),
@@ -701,10 +714,7 @@ function click(e) {
   }
   const id = c.dataset.id,
     r = lib.photos.get(id);
-  if (e.target.closest('.n') && r.stack) {
-    L.openStacks.add(r.stack);
-    return refreshLib();
-  }
+  if (e.target.closest('.stk')) return toggleStack(r);
   if (L.selecting || e.metaKey || e.ctrlKey) return toggleSel(id);
   if (e.shiftKey && L.anchor) {
     V.focus = id;
@@ -924,11 +934,118 @@ export const rateRow = (ids) => {
     h('button', { 'aria-label': 'Color label', title: 'Color label', onclick: (e) => labelMenu(e.currentTarget, rs) }, icon('tag', 18)),
   );
 };
+// ---------- undo ----------
+// Ratings, flags, keywords, albums, folders, stacks and batch edits can all be taken back, newest first.
+const past = [],
+  future = [];
+const plural = (n) => `${n} photo${n === 1 ? '' : 's'}`;
+function note(e) {
+  past.push(e);
+  if (past.length > 60) past.shift();
+  future.length = 0;
+}
+const grab = (rs, keys) => rs.map((r) => [r.id, Object.fromEntries(keys.map((k) => [k, clone(r[k])]))]);
+// Call before changing anything. keys: the photo fields about to change.
+export const remember = (label, rs, keys) => note({ label, was: grab(rs, keys) });
+const rememberAlbums = (label) => note({ label, albums: clone(lib.albums) });
+async function swap(e, back) {
+  if (e.was) {
+    const now = [];
+    for (const [id, o] of e.was) {
+      const r = lib.photos.get(id);
+      if (!r) continue;
+      now.push(...grab([r], Object.keys(o)));
+      for (const [k, v] of Object.entries(o)) v === undefined ? delete r[k] : (r[k] = v);
+      savePhoto(r);
+    }
+    e.was = now;
+  }
+  if (e.albums) {
+    const now = clone(lib.albums),
+      live = new Map(lib.albums.map((a) => [a.id, a])),
+      old = new Set(e.albums.map((a) => a.id));
+    lib.albums = [
+      ...e.albums.map((a) => {
+        const l = live.get(a.id);
+        if (!l) return a;
+        for (const k of ['name', 'group', 'ids', 'rules']) a[k] === undefined ? delete l[k] : (l[k] = a[k]);
+        return l;
+      }),
+      ...lib.albums.filter((a) => !old.has(a.id)),
+    ];
+    e.albums = now;
+    saveKV('albums');
+  }
+  if (e.folders) {
+    [lib.folders, e.folders] = [e.folders, lib.folders];
+    saveKV('folders');
+  }
+  if (e.step)
+    for (const id of e.ids) {
+      const r = lib.photos.get(id);
+      if (!r) continue;
+      const hs = await hist(r),
+        s = hs.steps[back ? hs.i : hs.i + 1];
+      if (s?.label === e.step && s.t >= e.t) await goStep(r, hs.i + (back ? -1 : 1));
+    }
+}
+// A new message about a change takes the place of the last one, so Undo is always about the newest.
+let told;
+const tell = (...a) => {
+  told?.remove();
+  told = toast(...a);
+};
+let swapping = false;
+async function travel(from, to, back) {
+  if (swapping) return;
+  const e = from.pop();
+  if (!e) return toast(back ? 'Nothing to undo in the library.' : 'Nothing to redo in the library.', 1600);
+  swapping = true;
+  try {
+    await swap(e, back);
+  } finally {
+    swapping = false;
+  }
+  to.push(e);
+  refreshLib();
+  emit('selection');
+  tell(`${back ? 'Undid' : 'Redid'} ${e.label}`, 1600);
+}
+export const undoLast = () => travel(past, future, true);
+export const redoLast = () => travel(future, past, false);
+// Undo offered on a message only takes back the change that message is about.
+const undoFor = (e) => ({
+  label: 'Undo',
+  fn: () => (past.at(-1) === e ? undoLast() : toast('Something else changed since. Undo that first.')),
+});
+const NAMES = {
+  rating: 'rating',
+  flag: 'flag',
+  label: 'color label',
+  folder: 'folder',
+  stack: 'stack',
+  gps: 'location',
+  title: 'title',
+  caption: 'caption',
+  artist: 'creator',
+  copyright: 'copyright',
+};
+const SAID = {
+  rating: (v) => (v ? `Rated ${v} star${v > 1 ? 's' : ''}` : 'Rating removed'),
+  flag: (v) => ({ 1: 'Picked', '-1': 'Rejected' })[v] || 'Flag removed',
+  label: (v) => (v ? `Labeled ${v}` : 'Label removed'),
+  folder: (v) => (v ? `Moved to ${v}` : 'Taken out of the folder'),
+};
 export function setAll(rs, o) {
+  rs = rs.filter(Boolean);
+  if (!rs.length) return;
+  const k = Object.keys(o)[0];
+  remember(`${NAMES[k] || k} on ${plural(rs.length)}`, rs, Object.keys(o));
   for (const r of rs) {
     Object.assign(r, o);
     savePhoto(r);
   }
+  if (rs.length > 1 && SAID[k]) tell(`${SAID[k](o[k])}, ${plural(rs.length)}.`, 5000, undoFor(past.at(-1)));
   header();
   emit('meta', rs);
 }
@@ -1113,9 +1230,14 @@ export const go = (s) => {
   grid.scrollTop = 0;
 };
 function sidebar() {
-  const I = (ic, l, s, n, extra) => {
+  const I = (ic, l, s, n, extra, depth) => {
     const act = JSON.stringify(L.src) === JSON.stringify(s);
-    const b = h('div.si' + (act ? '.on' : ''), h('button', { onclick: () => go(s) }, icon(ic, 16), h('span', l), h('small', n)), extra);
+    const b = h(
+      'div.si' + (act ? '.on' : ''),
+      { style: depth ? { paddingLeft: depth * 14 + 'px' } : null },
+      h('button', { onclick: () => go(s) }, icon(ic, 16), h('span', l), h('small', n)),
+      extra,
+    );
     if (s.type === 'album' || s.type === 'folder') {
       b.addEventListener('dragover', (e) => e.preventDefault());
       b.addEventListener('drop', (e) => {
@@ -1134,9 +1256,40 @@ function sidebar() {
     }
     return b;
   };
+  // One pass over the library for every count in the sidebar.
   const A = all(),
-    folders = [...new Set([...lib.folders, ...A.map((r) => r.folder).filter(Boolean)])].sort();
-  const cnt = (a) => (a.rules ? A.filter(smart(a)).length : a.ids.filter((i) => lib.photos.has(i)).length);
+    F = new Map(),
+    dates = new Map(),
+    who = new Map(),
+    kws = new Set(),
+    week = Date.now() - 7 * day;
+  let recent = 0,
+    gps = 0;
+  const up = (m, k) => m.set(k, (m.get(k) || 0) + 1);
+  for (const f of lib.folders) for (let x = f; x; x = x.includes('/') ? x.slice(0, x.lastIndexOf('/')) : '') F.has(x) || F.set(x, 0);
+  for (const r of A) {
+    if (r.added > week) recent++;
+    if (r.gps) gps++;
+    for (let x = r.folder || ''; x; x = x.includes('/') ? x.slice(0, x.lastIndexOf('/')) : '') up(F, x);
+    up(dates, ymd(r));
+    if (r.faces?.length) for (const x of new Set(r.faces.map((f) => f.person))) up(who, x);
+    r.keywords?.forEach((k) => kws.add(k));
+  }
+  const folders = [...F.keys()].sort(byName),
+    parents = new Set(folders.filter((f) => f.includes('/')).map((f) => f.slice(0, f.lastIndexOf('/'))));
+  const shown = (f) => {
+    for (let x = f; x.includes('/'); ) {
+      x = x.slice(0, x.lastIndexOf('/'));
+      if (!isOpen(x)) return false;
+    }
+    return true;
+  };
+  const isOpen = (f) => L.tree.get(f) ?? folders.length <= 40;
+  const cnt = (a) => {
+    if (!a.rules) return a.ids.reduce((n, i) => n + lib.photos.has(i), 0);
+    const ok = smart(a);
+    return A.reduce((n, r) => n + !!ok(r), 0);
+  };
   const more = (a) =>
     btn('ellipsis', 'Album options', (e) =>
       menu(e.currentTarget, [
@@ -1169,9 +1322,11 @@ function sidebar() {
           icon: 'trash-2',
           fn: async () => {
             if (await confirmDlg('Delete album?', `"${a.name}" will be removed. The photos stay in your library.`)) {
+              rememberAlbums(`deleting ${a.name}`);
               lib.albums.splice(lib.albums.indexOf(a), 1);
               saveKV('albums');
               go({ type: 'all' });
+              tell(`Deleted ${a.name}.`, 5000, undoFor(past.at(-1)));
             }
           },
         },
@@ -1183,7 +1338,7 @@ function sidebar() {
     groups.has(g) ? groups.get(g).push(a) : groups.set(g, [a]);
   }
   const ppl = lib.people
-    .map((p) => [p, A.filter((r) => r.faces?.some((f) => f.person === p.id)).length])
+    .map((p) => [p, who.get(p.id) || 0])
     .filter((x) => x[1])
     .sort((a, b) => b[1] - a[1]);
   side.replaceChildren(
@@ -1194,21 +1349,13 @@ function sidebar() {
         btn('x', 'Close', () => el.classList.remove('side'), '.ponly'),
       ),
       I('images', 'All photos', { type: 'all' }, A.length),
-      I('clock', 'Recently added', { type: 'recent' }, A.filter((r) => r.added > Date.now() - 7 * 864e5).length),
+      I('clock', 'Recently added', { type: 'recent' }, recent),
       h(
         'div.si',
         h('button', { onclick: () => emit('view', 'people') }, icon('users', 16), h('span', 'People'), h('small', ppl.length || '')),
       ),
-      h(
-        'div.si',
-        h(
-          'button',
-          { onclick: () => emit('view', 'map') },
-          icon('map', 16),
-          h('span', 'Map'),
-          h('small', A.filter((r) => r.gps).length || ''),
-        ),
-      ),
+      h('div.si', h('button', { onclick: () => emit('view', 'map') }, icon('map', 16), h('span', 'Map'), h('small', gps || ''))),
+      h('div.si', h('button', { onclick: () => keywordDlg() }, icon('tag', 16), h('span', 'Keywords'), h('small', kws.size || ''))),
       h(
         'div.sh',
         h('b', 'Albums'),
@@ -1231,7 +1378,7 @@ function sidebar() {
         'div.sh',
         h('b', 'Folders'),
         btn('plus', 'New folder', async () => {
-          const v = await promptDlg('Folder name', '');
+          const v = tidy(await promptDlg('Folder name. Use / for a folder inside another.', ''));
           if (v) {
             lib.folders.push(v);
             saveKV('folders');
@@ -1239,7 +1386,23 @@ function sidebar() {
           }
         }),
       ),
-      folders.map((f) => I('folder', f, { type: 'folder', id: f }, A.filter((r) => r.folder === f).length)),
+      folders.filter(shown).map((f) =>
+        I(
+          parents.has(f) && isOpen(f) ? 'folder-open' : 'folder',
+          f.slice(f.lastIndexOf('/') + 1),
+          { type: 'folder', id: f },
+          F.get(f),
+          [
+            parents.has(f) &&
+              btn(isOpen(f) ? 'chevron-down' : 'chevron-right', isOpen(f) ? 'Hide subfolders' : 'Show subfolders', () => {
+                L.tree.set(f, !isOpen(f));
+                sidebar();
+              }),
+            btn('ellipsis', 'Folder options', (e) => folderMenu(e.currentTarget, f)),
+          ],
+          f.split('/').length - 1,
+        ),
+      ),
       ppl.length
         ? [
             h('div.sh', h('b', 'People')),
@@ -1247,7 +1410,7 @@ function sidebar() {
           ].flat()
         : [],
       h('div.sh', h('b', 'Dates')),
-      [...new Set(A.map(ymd))]
+      [...dates.keys()]
         .sort()
         .reverse()
         .slice(0, 24)
@@ -1256,13 +1419,151 @@ function sidebar() {
             'calendar',
             new Date(d + '-15').toLocaleDateString(undefined, { month: 'long', year: 'numeric' }),
             { type: 'date', id: d },
-            A.filter((r) => ymd(r) === d).length,
+            dates.get(d),
           ),
         ),
     ]
       .flat(9)
       .filter(Boolean),
   );
+}
+const tidy = (v) =>
+  v &&
+  v
+    .split('/')
+    .map((x) => x.trim())
+    .filter(Boolean)
+    .join('/');
+const folderMenu = (a, f) => {
+  const inside = (x) => x === f || x?.startsWith(f + '/');
+  const move = (to, label) => {
+    const rs = all().filter((r) => inside(r.folder)),
+      name = (x) => (to == null ? '' : to + x.slice(f.length));
+    note({ label, was: grab(rs, ['folder']), folders: lib.folders });
+    for (const r of rs) {
+      r.folder = name(r.folder);
+      savePhoto(r, true);
+    }
+    lib.folders = [...new Set(lib.folders.map((x) => (inside(x) ? name(x) : x)).filter(Boolean))];
+    if (to && !rs.length) lib.folders = [...new Set([...lib.folders, to])];
+    saveKV('folders');
+    if (L.src.type === 'folder' && inside(L.src.id)) L.src = to ? { type: 'folder', id: name(L.src.id) } : { type: 'all' };
+    refreshLib();
+    tell(to ? `Now called ${to}.` : `Removed ${f}. Its photos are still in your library.`, 5000, undoFor(past.at(-1)));
+  };
+  menu(a, [
+    {
+      label: 'New folder inside',
+      icon: 'folder-plus',
+      fn: async () => {
+        const v = tidy(await promptDlg('Folder name', ''));
+        if (!v) return;
+        lib.folders.push(f + '/' + v);
+        L.tree.set(f, true);
+        saveKV('folders');
+        sidebar();
+      },
+    },
+    {
+      label: 'Rename or move',
+      icon: 'pencil',
+      fn: async () => {
+        const v = tidy(await promptDlg('Folder name', f));
+        if (!v || v === f) return;
+        if (v.startsWith(f + '/')) return toast('A folder cannot go inside itself.');
+        move(v, 'renaming ' + f);
+      },
+    },
+    {
+      label: 'Remove folder',
+      icon: 'trash-2',
+      fn: async () => {
+        if (await confirmDlg('Remove folder?', `"${f}" and the folders in it go away. The photos stay in your library.`, 'Remove'))
+          move(null, 'removing ' + f);
+      },
+    },
+  ]);
+};
+// Every keyword in use: find, rename, merge, delete.
+export function keywordDlg() {
+  const list = h('div.kwm');
+  let q = '';
+  const change = (from, to) => {
+    const rs = all().filter((r) => r.keywords?.includes(from));
+    remember(to ? `renaming ${from}` : `deleting ${from}`, rs, ['keywords']);
+    for (const r of rs) {
+      r.keywords = [...new Set(r.keywords.map((k) => (k === from ? to : k)).filter(Boolean))];
+      savePhoto(r, true);
+    }
+    if (L.f.kw === from) to ? (L.f.kw = to) : delete L.f.kw;
+    refreshLib();
+    paint();
+    tell(to ? `${from} is now ${to} on ${plural(rs.length)}.` : `Deleted ${from} from ${plural(rs.length)}.`, 5000, undoFor(past.at(-1)));
+  };
+  const paint = () => {
+    const l = tally((r) => r.keywords || []),
+      m = l.filter(([k]) => plain(k).includes(plain(q)));
+    list.replaceChildren(
+      ...(m.length
+        ? m.slice(0, 500).map(([k, n]) =>
+            h(
+              'div.si',
+              h(
+                'button',
+                {
+                  onclick: () => {
+                    d.close();
+                    L.f.kw = k;
+                    go({ type: 'all' });
+                  },
+                },
+                icon('tag', 16),
+                h('span', k),
+                h('small', n),
+              ),
+              btn('pencil', 'Rename ' + k, async () => {
+                const v = await promptDlg('Rename keyword. An existing name merges the two.', k);
+                if (v && v !== k) change(k, v);
+              }),
+              btn('trash-2', 'Delete ' + k, () => change(k, null)),
+            ),
+          )
+        : [h('p.hint', l.length ? 'No keyword matches.' : 'No keywords yet. Add them in Info and keywords on any photo.')]),
+    );
+  };
+  const d = dialog('Keywords', [
+    h('input', {
+      type: 'search',
+      placeholder: 'Find a keyword',
+      'aria-label': 'Find a keyword',
+      oninput: (e) => {
+        q = e.target.value;
+        paint();
+      },
+    }),
+    list,
+  ]);
+  paint();
+}
+// Turn what the app saw into real keywords, which travel with exported files.
+export async function autoKeywords(rs = selected()) {
+  const need = rs.filter((r) => !r.tags);
+  if (need.length) await analyze(need);
+  const add = new Map();
+  for (const r of rs) {
+    const l = (r.tags || [])
+      .filter(([t, v]) => v > 0.06 && !/^(wall|floor|ceiling|base|box|case|pole)$/.test(t))
+      .map(([t]) => t)
+      .filter((t) => !r.keywords?.includes(t));
+    if (l.length) add.set(r, l);
+  }
+  if (!add.size) return toast('No new keywords to add.');
+  remember(`keywords on ${plural(add.size)}`, [...add.keys()], ['keywords']);
+  for (const [r, l] of add) {
+    r.keywords = [...(r.keywords || []), ...l];
+    savePhoto(r);
+  }
+  tell(`Added keywords to ${plural(add.size)}.`, 5000, undoFor(past.at(-1)));
 }
 export async function newAlbum(ids) {
   const v = await promptDlg('Album name', '');
@@ -1277,10 +1578,13 @@ export async function newAlbum(ids) {
 export function addToAlbum(id, ids) {
   const a = lib.albums.find((x) => x.id === id);
   if (!a?.ids) return;
-  const n = ids.filter((i) => !a.ids.includes(i));
-  a.ids.push(...n);
+  const had = new Set(a.ids),
+    n = ids.filter((i) => !had.has(i));
+  if (!n.length) return toast(`Already in ${a.name}.`);
+  rememberAlbums('adding to ' + a.name);
+  a.ids = a.ids.concat(n);
   saveKV('albums');
-  toast(`Added ${n.length} to ${a.name}.`);
+  tell(`Added ${n.length} to ${a.name}.`, 5000, undoFor(past.at(-1)));
   sidebar();
 }
 export const albumMenu = (a) => {
@@ -1313,16 +1617,24 @@ export async function pasteEdits() {
   if (!clip) return toast('Copy edits from a photo first.');
   const rs = selected();
   if (!rs.length) return toast('Select the photos to paste on.');
-  await many('Pasting', rs, (p) => merge(p, clip.p), 'Paste edits');
-  toast(`Pasted on ${rs.length} photo${rs.length > 1 ? 's' : ''}.`);
+  const u = await many('Pasting', rs, (p) => merge(p, clip.p), 'Paste edits');
+  tell(`Pasted on ${plural(rs.length)}.`, 5000, u);
 }
 async function many(label, rs, fn, step) {
-  if (rs.length < 30) return applyTo(rs, fn, step);
-  return batch(label, rs, async (r) => {
-    await hist(r);
-    r.p = complete(fn(clone(r.p), r));
-    await commit(r, step, { quiet: r.id !== app.cur?.id });
-  });
+  const t = Date.now();
+  if (rs.length < 30) await applyTo(rs, fn, step);
+  else
+    await batch(label, rs, async (r) => {
+      await hist(r);
+      r.p = complete(fn(clone(r.p), r));
+      await commit(r, step, { quiet: r.id !== app.cur?.id });
+    });
+  return edited(step, rs, t);
+}
+// Batch edits are taken back through each photo's own history.
+function edited(step, rs, t) {
+  note({ label: `${step.toLowerCase()} on ${plural(rs.length)}`, step, ids: rs.map((r) => r.id), t });
+  return undoFor(past.at(-1));
 }
 export function syncDlg() {
   const rs = selected();
@@ -1346,8 +1658,8 @@ export function syncDlg() {
         primary: true,
         fn: async () => {
           const part = pick(from.p, [...st]);
-          await many('Syncing', to, (p) => merge(p, part), 'Sync edits');
-          toast(`Synced to ${to.length}.`);
+          const u = await many('Syncing', to, (p) => merge(p, part), 'Sync edits');
+          tell(`Synced to ${to.length}.`, 5000, u);
         },
       },
     ],
@@ -1368,8 +1680,8 @@ export function presetDlg() {
           {
             onclick: async () => {
               d.close();
-              await many(p.name, rs, (q) => presetRecipe(q, p), 'Preset: ' + p.name);
-              toast(`${p.name} applied to ${rs.length}.`);
+              const u = await many(p.name, rs, (q) => presetRecipe(q, p), 'Preset: ' + p.name);
+              tell(`${p.name} applied to ${rs.length}.`, 5000, u);
             },
           },
           p.name,
@@ -1379,7 +1691,8 @@ export function presetDlg() {
   const d = dialog(`Apply a preset to ${rs.length}`, l);
 }
 export async function autoAll() {
-  const rs = selected();
+  const rs = selected(),
+    t = Date.now();
   await batch('Auto edit', rs, (r) =>
     withPhoto(r, async (s) => {
       Object.assign(r.p, autoWB(s));
@@ -1387,6 +1700,8 @@ export async function autoAll() {
       await commit(r, 'Auto', { quiet: r.id !== app.cur?.id });
     }),
   );
+  const u = edited('Auto', rs, t);
+  if (rs.length > 1) tell(`Auto edit done on ${rs.length}.`, 5000, u);
 }
 export function matchExposure() {
   const rs = selected();
@@ -1403,7 +1718,8 @@ export function matchExposure() {
       return m / (d.length / 4);
     });
   (async () => {
-    const t = await mean(rs[0]);
+    const t0 = Date.now(),
+      t = await mean(rs[0]);
     await batch('Matching brightness', rs.slice(1), async (r) => {
       for (let i = 0; i < 3; i++) {
         const e = t - (await mean(r));
@@ -1412,17 +1728,66 @@ export function matchExposure() {
       }
       await commit(r, 'Match brightness', { quiet: r.id !== app.cur?.id });
     });
+    tell(`Matched ${plural(rs.length - 1)}.`, 5000, edited('Match brightness', rs.slice(1), t0));
   })();
 }
 export async function resetEdits() {
   const rs = selected();
-  await many(
+  const u = await many(
     'Resetting',
     rs,
     (p, r) => ({ ...defaults(), curves: { ...defaults().curves, ...(r.matched ? { l: r.matched } : {}) } }),
     'Reset all edits',
   );
-  toast(`Reset ${rs.length}. Undo from History.`);
+  tell(`Reset ${plural(rs.length)}.`, 5000, u);
+}
+// Move sliders on many photos by the same amount, each from where it is now.
+export function adjustDlg() {
+  const rs = selected();
+  if (!rs.length) return toast('Select some photos first.');
+  const by = {};
+  const keys = [
+    'exposure',
+    'contrast',
+    'highlights',
+    'shadows',
+    'whites',
+    'blacks',
+    'temp',
+    'tint',
+    'vibrance',
+    'saturation',
+    'clarity',
+    'dehaze',
+  ];
+  dialog(
+    `Adjust ${plural(rs.length)}`,
+    [
+      h('p.hint', 'Each photo keeps its own settings. These amounts are added on top.'),
+      keys.map((k) => slider({ ...SLIDER[k], def: 0 }, () => by, { live: false, done: () => {} })),
+    ],
+    [
+      { label: 'Cancel' },
+      {
+        label: 'Apply',
+        primary: true,
+        fn: async () => {
+          const l = Object.entries(by).filter(([, v]) => v);
+          if (!l.length) return;
+          const u = await many(
+            'Adjusting',
+            rs,
+            (p) => {
+              for (const [k, v] of l) p[k] = +Math.min(SLIDER[k].max, Math.max(SLIDER[k].min, (p[k] || 0) + v)).toFixed(2);
+              return p;
+            },
+            'Adjust together',
+          );
+          tell(`Adjusted ${plural(rs.length)}.`, 5000, u);
+        },
+      },
+    ],
+  );
 }
 export function renameDlg() {
   const rs = selected();
@@ -1444,6 +1809,7 @@ export function renameDlg() {
           label: 'Rename',
           primary: true,
           fn: () => {
+            remember('rename', rs, ['name']);
             rs.forEach((r, k) => {
               r.name = nameFor(r, i.value, k) + (r.name.match(/\.\w+$/)?.[0] || '');
               savePhoto(r);
@@ -1471,38 +1837,111 @@ export async function del() {
   if (app.view === 'develop') next && lib.photos.has(next.id) ? emit('goto', next) : emit('view', 'library');
   refreshLib();
 }
+export function toggleStack(r) {
+  L.openStacks.has(r.stack) ? L.openStacks.delete(r.stack) : L.openStacks.add(r.stack);
+  refreshLib();
+}
+const inStack = (r) => all().filter((x) => x.stack === r.stack);
 export function stackSel() {
   const rs = selected();
   if (rs.length < 2) return toast('Select the photos to stack.');
-  const id = uid();
-  setAll(rs, { stack: id });
+  setAll(rs, { stack: uid(), cover: undefined });
   app.sel.clear();
   L.selecting = false;
   refreshLib();
+  tell(`Stacked ${rs.length} photos.`, 5000, undoFor(past.at(-1)));
 }
 export function unstack() {
-  setAll(selected(), { stack: undefined });
+  const ids = new Set(
+    selected()
+      .map((r) => r.stack)
+      .filter(Boolean),
+  );
+  setAll(
+    all().filter((r) => ids.has(r.stack)),
+    { stack: undefined, cover: undefined },
+  );
   refreshLib();
 }
-export function autoStack() {
-  const l = all()
-    .filter((r) => r.taken)
-    .sort((a, b) => a.taken - b.taken);
-  let n = 0;
-  for (let i = 0; i < l.length; i++) {
-    const g = [l[i]];
-    while (l[i + 1] && l[i + 1].taken - l[i].taken < 2500 && l[i + 1].exif?.model === l[i].exif?.model) g.push(l[++i]);
-    if (g.length > 1) {
-      const id = uid();
-      g.forEach((r) => {
-        r.stack = id;
-        savePhoto(r, true);
-      });
-      n++;
-    }
+function setCover(r) {
+  const rs = inStack(r);
+  remember('stack cover', rs, ['cover']);
+  for (const x of rs) {
+    x === r ? (x.cover = true) : delete x.cover;
+    savePhoto(x);
   }
   refreshLib();
-  toast(n ? `Made ${n} stack${n > 1 ? 's' : ''} from photos taken within seconds of each other.` : 'No bursts found.');
+}
+function findBursts(gap) {
+  const l = all()
+      .filter((r) => r.taken && !r.stack)
+      .sort((a, b) => a.taken - b.taken),
+    out = [];
+  for (let i = 0; i < l.length; i++) {
+    const g = [l[i]];
+    while (l[i + 1] && l[i + 1].taken - l[i].taken <= gap * 1000 && l[i + 1].exif?.model === l[i].exif?.model) g.push(l[++i]);
+    if (g.length > 1) out.push(g);
+  }
+  return out;
+}
+export function autoStack() {
+  let gap = 2,
+    found;
+  const msg = h('p.hint', { 'aria-live': 'polite' });
+  const upd = () => {
+    found = findBursts(gap);
+    const n = found.reduce((a, g) => a + g.length, 0);
+    msg.textContent = found.length ? `${found.length} stack${found.length > 1 ? 's' : ''} from ${n} photos.` : 'No bursts with this gap.';
+  };
+  dialog(
+    'Stack bursts',
+    [
+      h('p', 'Groups photos taken close together with the same camera. Photos already in a stack stay as they are.'),
+      h(
+        'label.fl',
+        'Longest gap between shots',
+        h(
+          'select',
+          {
+            onchange: (e) => {
+              gap = +e.target.value;
+              upd();
+            },
+          },
+          [
+            [1, '1 second'],
+            [2, '2 seconds'],
+            [5, '5 seconds'],
+            [15, '15 seconds'],
+            [60, '1 minute'],
+            [300, '5 minutes'],
+          ].map(([v, t]) => h('option', { value: v, selected: v === gap }, t)),
+        ),
+      ),
+      msg,
+    ],
+    [
+      { label: 'Cancel' },
+      {
+        label: 'Stack',
+        primary: true,
+        fn: () => {
+          if (!found.length) return;
+          remember('automatic stacks', found.flat(), ['stack', 'cover']);
+          for (const g of found) {
+            const id = uid();
+            for (const r of g) {
+              r.stack = id;
+              savePhoto(r, true);
+            }
+          }
+          refreshLib();
+          tell(`Made ${found.length} stack${found.length > 1 ? 's' : ''}.`, 5000, undoFor(past.at(-1)));
+        },
+      },
+    ],
+  );
+  upd();
 }
 export async function toVideo(rs = selected()) {
   let n = 0;
@@ -1524,23 +1963,49 @@ export async function toVideo(rs = selected()) {
     });
     n++;
   });
-  if (n) toast(`${n} sent to the Video workspace.`, 5000, { label: 'Open Video', fn: () => emit('view', 'video') });
+  if (n) tell(`${n} sent to the Video workspace.`, 5000, { label: 'Open Video', fn: () => emit('view', 'video') });
 }
 export function photoMenu(a) {
   const n = selected().length;
   menu(a, [
+    past.length > 0 && { label: 'Undo ' + past.at(-1).label, icon: 'undo-2', fn: undoLast },
     n === 1 && { label: 'Edit', icon: 'sliders-horizontal', fn: () => emit('goto', selected()[0]) },
     { label: 'Copy edits', icon: 'copy', fn: () => copyEdits() },
     { label: 'Paste edits', icon: 'clipboard-paste', disabled: !clip, fn: pasteEdits },
     n > 1 && { label: 'Sync edits', icon: 'copy-check', fn: syncDlg },
     { label: 'Apply preset', icon: 'swatch-book', fn: presetDlg },
     { label: 'Auto edit', icon: 'wand-sparkles', fn: autoAll },
+    n > 1 && { label: 'Adjust together', icon: 'sliders-horizontal', fn: adjustDlg },
     n > 1 && { label: 'Match brightness', icon: 'sun', fn: matchExposure },
     { label: 'Reset edits', icon: 'rotate-ccw', fn: resetEdits },
     '-',
     n > 1 && { label: 'Compare', icon: 'columns-2', fn: () => emit('compare') },
     n > 1 && { label: 'Merge: HDR, panorama, focus', icon: 'layers', fn: () => emit('merge') },
     n > 1 && { label: 'Stack', icon: 'square-stack', fn: stackSel },
+    n === 1 &&
+      selected()[0].stack && {
+        label: L.openStacks.has(selected()[0].stack) ? 'Close stack' : 'Open stack',
+        fn: () => toggleStack(selected()[0]),
+      },
+    n === 1 && selected()[0].stack && !selected()[0].cover && { label: 'Make stack cover', fn: () => setCover(selected()[0]) },
+    selected().some((r) => r.stack) && {
+      label: 'Select whole stack',
+      fn: () => {
+        const st = new Set(
+          selected()
+            .map((r) => r.stack)
+            .filter(Boolean),
+        );
+        st.forEach((x) => L.openStacks.add(x));
+        refreshLib();
+        select([
+          ...app.sel,
+          ...all()
+            .filter((r) => st.has(r.stack))
+            .map((r) => r.id),
+        ]);
+      },
+    },
     selected().some((r) => r.stack) && { label: 'Unstack', fn: unstack },
     {
       label: 'Virtual copy',
@@ -1551,17 +2016,17 @@ export function photoMenu(a) {
     },
     '-',
     { label: 'Add to album', icon: 'folder-plus', fn: () => albumMenu(a) },
-    L.src.type === 'album' && {
+    lib.albums.find((x) => x.id === L.src.id)?.ids && {
       label: 'Remove from album',
       fn: () => {
         const al = lib.albums.find((x) => x.id === L.src.id);
-        if (al.ids) {
-          const s = selected().map((r) => r.id);
-          al.ids = al.ids.filter((i) => !s.includes(i));
-          saveKV('albums');
-          app.sel.clear();
-          refreshLib();
-        }
+        const s = new Set(selected().map((r) => r.id));
+        rememberAlbums('removing from ' + al.name);
+        al.ids = al.ids.filter((i) => !s.has(i));
+        saveKV('albums');
+        app.sel.clear();
+        refreshLib();
+        tell(`Removed ${s.size} from ${al.name}.`, 5000, undoFor(past.at(-1)));
       },
     },
     {
@@ -1569,7 +2034,7 @@ export function photoMenu(a) {
       icon: 'folder',
       fn: async () => {
         const rs = selected(),
-          v = await promptDlg('Folder', rs[0].folder || '');
+          v = tidy(await promptDlg('Folder', rs[0].folder || ''));
         if (v != null) {
           setAll(rs, { folder: v });
           refreshLib();
@@ -1577,6 +2042,7 @@ export function photoMenu(a) {
       },
     },
     { label: 'Info and keywords', icon: 'info', fn: () => dialog(n > 1 ? n + ' photos' : selected()[0].name, infoPanel(selected())) },
+    { label: 'Keywords from what is in the photo', icon: 'tag', fn: () => autoKeywords() },
     { label: 'Rename', icon: 'pencil', fn: renameDlg },
     '-',
     { label: 'Export', icon: 'share', fn: () => emit('export') },
@@ -1716,6 +2182,7 @@ export function infoPanel(rs) {
             {
               'aria-label': 'Remove ' + k,
               onclick: () => {
+                remember('keyword ' + k, rs, ['keywords']);
                 rs.forEach((x) => {
                   x.keywords = (x.keywords || []).filter((z) => z !== k);
                   savePhoto(x);
@@ -1735,6 +2202,7 @@ export function infoPanel(rs) {
       .map((x) => x.trim())
       .filter(Boolean);
     if (!l.length) return;
+    remember(`keywords on ${plural(rs.length)}`, rs, ['keywords']);
     rs.forEach((x) => {
       x.keywords = [...new Set([...(x.keywords || []), ...l])];
       savePhoto(x);
@@ -1796,6 +2264,7 @@ export function infoPanel(rs) {
           const t = +new Date(e.target.value);
           if (!t) return;
           const d = t - (r.taken || t);
+          remember('date taken', rs, ['taken']);
           rs.forEach((x) => {
             x.taken = many2 && x.taken ? x.taken + d : t;
             savePhoto(x);
