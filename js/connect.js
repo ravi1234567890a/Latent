@@ -57,6 +57,7 @@ const KEEP = [
   'gps',
   'folder',
   'stack',
+  'cover',
   'copy',
   'tags',
   'colors',

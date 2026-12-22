@@ -31,7 +31,7 @@ import {
   rotate90,
   overlay,
 } from './stage.js';
-import { mountPanels, setTool, TOOLS, build, scopeBox } from './panels.js';
+import { mountPanels, setTool, TOOLS, build, scopeBox, addComp } from './panels.js';
 import * as Lib from './library.js';
 import {
   pickFiles,
@@ -331,11 +331,14 @@ const fio = new IntersectionObserver(
 );
 function filmstrip() {
   if (phone()) return film.replaceChildren();
-  const want = L.list.map((r) => r.id).join();
+  // Very long lists show the few hundred photos around the open one.
+  const at = Math.floor(L.list.indexOf(app.cur) / 200),
+    part = L.list.length > 800 ? L.list.slice(Math.max(0, (at - 1) * 200), Math.max(1, at + 2) * 200) : L.list;
+  const want = part.map((r) => r.id).join();
   if (film.dataset.k !== want) {
     film.dataset.k = want;
     film.replaceChildren(
-      ...L.list.map((r) => {
+      ...part.map((r) => {
         const b = h(
           'button',
           {
@@ -380,8 +383,8 @@ const CMD = {
   develop: ['Edit photo', 'e', () => edit(selected()[0] || L.list[0])],
   next: ['Next photo', 'arrowright', dev(() => near(1))],
   prev: ['Previous photo', 'arrowleft', dev(() => near(-1))],
-  undo: ['Undo', 'mod+z', dev(() => undo(D.rec))],
-  redo: ['Redo', 'mod+shift+z', dev(() => redo(D.rec))],
+  undo: ['Undo', 'mod+z', () => (app.view === 'library' ? Lib.undoLast() : app.view === 'develop' && D.rec && undo(D.rec))],
+  redo: ['Redo', 'mod+shift+z', () => (app.view === 'library' ? Lib.redoLast() : app.view === 'develop' && D.rec && redo(D.rec))],
   zoom: ['Zoom in and out', 'z', dev(() => setZoom(D.zoom ? 0 : 1))],
   before: [
     'Before and after',
@@ -450,6 +453,19 @@ const CMD = {
   tcrop: ['Crop', 'r', dev(() => setTool('crop'))],
   tret: ['Retouch', 'q', dev(() => setTool('retouch'))],
   tmask: ['Masks', 'w', dev(() => setTool('masks'))],
+  mbrush: ['New brush mask', 'k', dev(() => addComp('brush', 'Brush'))],
+  mlinear: ['New linear gradient mask', 'm', dev(() => addComp('linear', 'Linear gradient'))],
+  mradial: ['New radial gradient mask', 'shift+m', dev(() => addComp('radial', 'Radial gradient'))],
+  mover: [
+    'Show or hide the mask overlay',
+    'o',
+    dev(() => {
+      if (D.tool !== 'masks') return;
+      D.showMask = D.showMask === 1 ? 0 : 1;
+      draw();
+      build();
+    }),
+  ],
   thist: ['History', 'h', dev(() => setTool('history'))],
   bigger: ['Bigger brush', ']', dev(() => bumpBrush(1.15))],
   smaller: ['Smaller brush', '[', dev(() => bumpBrush(1 / 1.15))],
@@ -603,16 +619,8 @@ addEventListener('keydown', (e) => {
   if (typing) return;
   const k = norm(e);
   if (t.type === 'range' && /^(arrow|shift\+arrow)/.test(k)) return;
-  if (app.view === 'library' && /^arrow/.test(k)) {
-    const g = V.library.querySelector('.grid'),
-      n = Math.max(1, getComputedStyle(g).gridTemplateColumns.split(' ').length),
-      i = L.list.findIndex((r) => app.sel.has(r.id)),
-      j = clamp(i < 0 ? 0 : i + { arrowright: 1, arrowleft: -1, arrowdown: n, arrowup: -n }[k], 0, L.list.length - 1);
-    if (L.list[j]) {
-      Lib.select([L.list[j].id]);
-      L.anchor = L.list[j].id;
-      g.children[j]?.scrollIntoView({ block: 'nearest' });
-    }
+  if (app.view === 'library' && /^(shift\+)?arrow/.test(k)) {
+    Lib.moveSel(k.replace('shift+', ''), k.startsWith('shift'));
     return e.preventDefault();
   }
   if (k === 'enter' && app.view === 'library' && !t.closest('button')) return run('develop');

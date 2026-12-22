@@ -5,7 +5,7 @@ import { h, tbtn, confirmDlg, toast, uid } from './util.js';
 import { engine } from './core.js';
 import { faces } from './ai.js';
 import { WAYS } from './erase.js';
-import { isNew, removeSpot, removeFound } from './retouch-stage.js';
+import { isNew, removeSpot, removeFound, searchPeople } from './retouch-stage.js';
 
 // Set by panels.js, which owns the shared controls.
 let ui;
@@ -299,7 +299,7 @@ export function retouchTool({ spots, redEyes }) {
     ],
     sub('Automatic'),
     row(
-      // searchPeople (background people) is built but has no button yet: it finds false people and misses heads
+      tbtn('Background people', searchPeople, '', 'users'),
       tbtn('Dust spots', () => spots('dust'), '', 'scan-search'),
       tbtn('Blemishes', () => spots('blemish'), '', 'smile'),
       tbtn('Red eyes', redEyes, '', 'eye'),
