@@ -252,6 +252,125 @@ const T = {
     ok('the clip stays selected after picking', (await p.evaluate(() => latentVideo.vclip?.id)) === r);
     await p.screenshot({ path: '/tmp/key.png' });
   },
+  async engine({ p }) {
+    const r = await p.evaluate(async () => {
+      const { Compositor, BLENDS, BLEND_MENU } = await import('/video/js/gl.js'),
+        out = {},
+        solid = (r, g, b) => {
+          const c = document.createElement('canvas');
+          c.width = 64;
+          c.height = 36;
+          const x = c.getContext('2d');
+          x.fillStyle = `rgb(${r},${g},${b})`;
+          x.fillRect(0, 0, 64, 36);
+          return c;
+        },
+        track = (id, clips) => ({
+          t: { id, kind: 'video' },
+          clips: clips.map(c => ({ tr: id, s: 0, d: 90, type: 'av', in: 0, p: {}, ...c })),
+        }),
+        seq = (...T) => ({
+          w: 640,
+          h: 360,
+          fps: 30,
+          tracks: T.map(t => t.t),
+          clips: T.flatMap(t => t.clips),
+          caps: { items: [] },
+        }),
+        C = new Compositor(document.createElement('canvas'));
+      C.deep = true;
+      out.half = C.half;
+      const pics = { a: C.upload(null, solid(100, 150, 200)), b: C.upload(null, solid(200, 90, 60)) },
+        env = { frame: c => ({ tex: pics[c.id], w: 640, h: 360 }) },
+        px = (q, f, x = 32, y = 18) => {
+          C.render(q, f, env, 640, 360);
+          const d = C.read(64, 36).px,
+            i = (y * 64 + x) * 4;
+          return [d[i], d[i + 1], d[i + 2]];
+        };
+      out.menu = BLEND_MENU.length === BLENDS.length && new Set(BLEND_MENU).size === BLENDS.length;
+      out.exact = px(seq(track('v', [{ id: 'a' }])), 0);
+      const mode = i => px(seq(track('v', [{ id: 'a' }]), track('w', [{ id: 'b', p: { blend: i } }])), 0);
+      out.modes = Object.fromEntries(BLENDS.map((n, i) => [n, mode(i)]));
+      // motion blur
+      const move = mb =>
+        seq(
+          track('v', [
+            {
+              id: 'a',
+              p: { scale: 20, mb },
+              k: {
+                x: [
+                  { t: 0, v: -300, e: 'linear' },
+                  { t: 1, v: 300, e: 'linear' },
+                ],
+              },
+            },
+          ]),
+        );
+      const row = q => {
+        C.render(q, 15, env, 640, 360);
+        const d = C.read(640, 360).px;
+        return Array.from({ length: 640 }, (_, x) => d[(180 * 640 + x) * 4 + 2]);
+      };
+      const edge = a => a.filter(v => v > 8 && v < 190).length,
+        sum = a => a.reduce((x, y) => x + y, 0);
+      const s = row(move(0)),
+        m = row(move(100));
+      out.blur = [edge(s), edge(m), sum(m) / sum(s), Math.max(...m)];
+      // a still clip with motion blur on is untouched
+      out.still = px(seq(track('v', [{ id: 'a', p: { mb: 100 } }])), 5);
+      // banding: a dark ramp pushed through strong effects keeps more distinct levels than 8 bit steps would
+      const ramp = document.createElement('canvas');
+      ramp.width = 640;
+      ramp.height = 360;
+      const x = ramp.getContext('2d'),
+        g = x.createLinearGradient(0, 0, 640, 0);
+      g.addColorStop(0, '#000');
+      g.addColorStop(1, '#fff');
+      x.fillStyle = g;
+      x.fillRect(0, 0, 640, 360);
+      pics.a = C.upload(null, ramp);
+      const levels = deep => {
+        C.deep = deep;
+        const q = seq(track('v', [{ id: 'a', p: { exp: -4 } }]), {
+          t: { id: 'z', kind: 'video' },
+          clips: [{ id: 'z', tr: 'z', s: 0, d: 90, type: 'adjust', p: { exp: 4 } }],
+        });
+        return new Set(row(q)).size;
+      };
+      out.levels = [levels(false), levels(true)];
+      return out;
+    });
+    ok('16 bit working color is available', r.half);
+    ok('plain pictures stay exact', String(r.exact) === '100,150,200', r.exact);
+    ok('every blend mode is in the menu', r.menu);
+    const near = (n, w) =>
+      ok(
+        'blend ' + n,
+        r.modes[n].every((v, i) => Math.abs(v - w[i]) <= 2),
+        r.modes[n],
+      );
+    near('Multiply', [78, 53, 47]);
+    near('Linear burn', [45, 0, 5]);
+    near('Exclusion', [143, 134, 166]);
+    near('Linear light', [245, 75, 65]);
+    near('Pin light', [145, 150, 120]);
+    near('Darker color', [200, 90, 60]);
+    near('Dissolve', [200, 90, 60]);
+    ok(
+      'hue keeps the brightness below',
+      Math.abs(0.2126 * r.modes.Hue[0] + 0.7152 * r.modes.Hue[1] + 0.0722 * r.modes.Hue[2] - 143) < 3,
+      r.modes.Hue,
+    );
+    ok(
+      'motion blur softens a moving edge and keeps its light',
+      r.blur[0] < 6 && r.blur[1] > 25 && Math.abs(r.blur[2] - 1) < 0.02,
+      r.blur.join(', '),
+    );
+    ok('motion blur leaves a still clip alone', String(r.still) === '100,150,200', r.still);
+    ok('stacked color keeps smooth gradients', r.levels[1] > r.levels[0] * 1.5, r.levels.join(' to '));
+  },
 };
 await Promise.all(
   Object.entries(T)
