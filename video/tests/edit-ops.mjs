@@ -32,9 +32,18 @@ const base = () => {
   E.trim(q, v2, 'start', 10, 'trim', media);
   M.rippleDelete(q, new Set([v2.id, a2.id]));
   M.remove(q, new Set([a2.id]));
-  M.place(q, [{ id: 'n', kind: 'audio', s: 20, d: 30, type: 'av', m: 'a', in: 0, p: {} }], q.tracks[0].id, q.tracks[3].id, 'overwrite');
+  M.place(
+    q,
+    [{ id: 'n', kind: 'audio', s: 20, d: 30, type: 'av', m: 'a', in: 0, p: {} }],
+    q.tracks[0].id,
+    q.tracks[3].id,
+    'overwrite',
+  );
   ok('a locked track is never changed', JSON.stringify(M.clipsOn(q, q.tracks[3].id)) === was);
-  ok('a clip aimed at a locked track goes to a free one', q.clips.some(c => c.id === 'n' && c.tr === q.tracks[4].id));
+  ok(
+    'a clip aimed at a locked track goes to a free one',
+    q.clips.some(c => c.id === 'n' && c.tr === q.tracks[4].id),
+  );
 }
 {
   const { q, v1, a1, v2, a2 } = base();
@@ -73,16 +82,25 @@ const base = () => {
 {
   const { q, v1 } = base();
   q.markers.push({ id: 'k', f: 50 });
-  q.caps.items = [{ id: 'c', s: 0.1, e: 0.4, text: 'gone' }, { id: 'd', s: 1.5, e: 2, text: 'stays' }];
+  q.caps.items = [
+    { id: 'c', s: 0.1, e: 0.4, text: 'gone' },
+    { id: 'd', s: 1.5, e: 2, text: 'stays' },
+  ];
   E.trim(q, v1, 'start', 15, 'ripple', media);
-  ok('captions and markers follow a start trim', q.markers[0].f === 35 && Math.abs(q.caps.items.find(i => i.text === 'stays').s - 1) < 1e-6);
+  ok(
+    'captions and markers follow a start trim',
+    q.markers[0].f === 35 && Math.abs(q.caps.items.find(i => i.text === 'stays').s - 1) < 1e-6,
+  );
 }
 {
   const { q, v1, v2, a2 } = base();
   v2.s = 130;
   a2.s = 130;
   ok('slide stops at the clip before', E.slide(q, v2, -60, media) === -30 && v2.s === 100 && a2.s === 100 && !clash(q));
-  ok('slip stops at the end of the media', Math.abs(E.slip(q, v1, -1e6, media)) === M.headroom(q, { ...v1, in: 5 }, med.a).right);
+  ok(
+    'slip stops at the end of the media',
+    Math.abs(E.slip(q, v1, -1e6, media)) === M.headroom(q, { ...v1, in: 5 }, med.a).right,
+  );
   const i = v1.in;
   E.slip(q, v1, 30, media);
   ok('slip right shows earlier media', Math.abs(i - v1.in - 1) < 1e-6);
@@ -94,6 +112,19 @@ const base = () => {
   ok('moves back', E.resync(q, a2, false, media) && a2.s === 100 && E.syncOffset(q, a2) === 0);
   a2.s += 7;
   ok('slips back', E.resync(q, a2, true, media) && a2.s === 107 && E.syncOffset(q, a2) === 0);
+}
+{
+  const { q, v1 } = base();
+  const b = av(q, 1, 0, 200);
+  M.cutToAngle(q, 60, 1);
+  M.switchAngle(q, 30, 1);
+  const on = f =>
+    q.tracks.slice(0, 3).findIndex(t => q.clips.some(c => c.tr === t.id && !c.off && c.s <= f && end(c) > f));
+  ok('changing one shot leaves the others', on(30) === 1 && on(70) === 1 && on(150) === 1);
+  M.switchAngle(q, 70, 0);
+  ok('and back', on(30) === 1 && on(70) === 0 && on(150) === 1 && !clash(q) && b.d <= 200);
+  v1.marks = [{ id: 'k', t: 5.5 }];
+  ok('clip markers follow the source', M.clipMarks(v1, 30)[0]?.[0] === v1.s + 15);
 }
 // random edits
 let seed = 7;

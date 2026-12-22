@@ -882,51 +882,6 @@ export const A = (window.latentVideo = {
       this.tl.draw();
     } else this.edit('Cut to angle ' + (n + 1), () => M.cutToAngle(this.q, this.S.f, n));
   },
-  async syncClips() {
-    const q = this.q,
-      cs = this.sel.filter(c => M.track(q, c.tr).kind === 'audio' && c.type === 'av');
-    if (cs.length < 2) return toast('Select two or more clips with sound to line them up.');
-    const p = progress('Lining up clips by sound');
-    try {
-      const pk = [];
-      for (const c of cs) {
-        const m = this.media(c.m);
-        await MD.makePeaks(m, () => {});
-        const P = MD.getPeaks(m);
-        await P?.p;
-        const a = Math.floor(c.in * MD.PPS);
-        pk.push(P.d.slice(a, a + Math.ceil(M.srcSpan(c, q.fps) * MD.PPS)));
-      }
-      const off = [0];
-      for (let i = 1; i < cs.length; i++) {
-        const r = await dsp('xcorr', { a: pk[0], b: pk[i] });
-        off.push(r.offset / MD.PPS);
-      }
-      this.edit('Synchronize', () => {
-        const s0 = cs[0].s;
-        const mv = cs.map((c, i) => Math.round(s0 + off[i] * q.fps) - c.s),
-          low = Math.min(0, ...cs.map((c, i) => c.s + mv[i]));
-        cs.forEach((c, i) => {
-          const n = M.audioTracks(q);
-          for (const o of [...M.linked(q, new Set([c.id]))].map(id => q.clips.find(x => x.id === id))) {
-            o.s += mv[i] - low;
-            if (i) {
-              const k = M.track(q, o.tr).kind,
-                l = k === 'audio' ? n : M.videoTracks(q);
-              while ((k === 'audio' ? M.audioTracks(q) : M.videoTracks(q)).length <= i) M.addTrack(q, k);
-              o.tr = (k === 'audio' ? M.audioTracks(q) : M.videoTracks(q))[i].id;
-              void l;
-            }
-          }
-        });
-      });
-      toast('Clips lined up. Press 1 to 9 during playback to cut between angles.');
-    } catch (e) {
-      toast(e.message);
-    }
-    p.close();
-  },
-
   // ---- files
   async importFiles(list, at) {
     const added = [];
@@ -1454,6 +1409,7 @@ export const A = (window.latentVideo = {
             btn('zoom-in', 'Zoom in (=)', () => this.tl.zoom(1.5)),
             btn('zoom-out', 'Zoom out (-)', () => this.tl.zoom(0.67)),
             btn('unfold-horizontal', 'Fit timeline (\\)', () => this.tl.fit()),
+            ...(this.moreTools?.() || []),
           ]),
     );
   },
@@ -1518,18 +1474,7 @@ export const A = (window.latentVideo = {
           },
           'M',
         ],
-        ...q.markers
-          .filter(m => Math.abs(m.f - f) * this.tl.ppf < 9)
-          .map(m => [
-            'Rename marker',
-            async () => {
-              const n = await ask('Marker name', m.name);
-              if (n != null)
-                this.edit('Rename marker', () => {
-                  m.name = n;
-                });
-            },
-          ]),
+        ...(this.markerItems?.(f) || []),
       ]);
     if (hit.z !== 'clip' || !c)
       return menu(x, y, [
@@ -2172,8 +2117,8 @@ const K = {
 for (let i = 1; i < 10; i++) K[i] = () => A.angle(i - 1);
 function nudge(n) {
   if (!A.S.sel.size) return;
-  const cs = A.sel,
-    q = A.q;
+  const q = A.q,
+    cs = A.sel.filter(c => M.unlocked(q, c));
   if (cs.some(c => c.s + n < 0)) return;
   A.edit('Nudge', () => {
     for (const c of cs) c.s += n;
@@ -2289,6 +2234,7 @@ A.demo = async function () {
 async function boot() {
   try {
     A.C = new Compositor($('#view'));
+    A.C.deep = !touch();
   } catch (e) {
     $('#boot').textContent = e.message;
     return;

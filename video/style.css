@@ -1800,3 +1800,198 @@ body.big #stage {
 #app.src #transport .only-d:has(> select) {
   display: none;
 }
+
+
+.rechud {
+  position: fixed;
+  z-index: 60;
+  left: 50%;
+  top: calc(12px + env(safe-area-inset-top, 0px));
+  transform: translateX(-50%);
+  width: min(560px, calc(100% - 24px));
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  background: var(--panel);
+  border: 1px solid var(--accent);
+  border-radius: 10px;
+}
+.rechud > b {
+  min-width: 48px;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+}
+.rechud .lv {
+  flex: 1 1 90px;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--bg);
+}
+.rechud .lv i {
+  display: block;
+  height: 100%;
+  transform: scaleX(0);
+  transform-origin: left;
+}
+.rechud label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.duckrow {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 12px;
+  margin: 14px 0;
+}
+.duckrow input {
+  grid-column: 1 / -1;
+  width: 100%;
+}
+.duckrow output {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Trim mode, camera angles and marker list (js/timeline-tools.js) */
+#twoup,
+#angles {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  background: var(--bg);
+}
+#twoup[hidden] {
+  display: none;
+}
+#twoup .pics {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: minmax(0, 1fr);
+  gap: 4px;
+}
+#twoup figure {
+  margin: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+#twoup .pics canvas {
+  flex: 0 1 auto;
+}
+#twoup canvas,
+#angles canvas {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  object-fit: contain;
+}
+#twoup figcaption {
+  text-align: center;
+  color: var(--dim);
+}
+#twoup .ctl,
+#angles .ctl {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 36px;
+}
+#twoup .ctl button {
+  min-height: 32px;
+  min-width: 36px;
+}
+#twoup input {
+  width: 56px;
+  text-align: center;
+}
+#twoup output {
+  min-width: 44px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  color: var(--dim);
+}
+#twoup .seg {
+  display: inline-flex;
+  margin: 0 6px;
+  background: var(--panel);
+  border-radius: var(--r);
+}
+#twoup .seg button[aria-pressed='true'] {
+  background: var(--line);
+}
+#angles .cams {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(var(--n, 2), minmax(0, 1fr));
+  grid-auto-rows: minmax(0, 1fr);
+  gap: 6px;
+}
+#angles .cams button {
+  position: relative;
+  padding: 0;
+  min-height: 0;
+  background: #000;
+  overflow: hidden;
+  border: 2px solid transparent;
+}
+#angles .cams canvas {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+}
+#angles .cams button[aria-pressed='true'] {
+  border-color: var(--accent);
+}
+#angles .cams span {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: #000a;
+}
+#angles .ctl {
+  color: var(--dim);
+}
+.mklist {
+  margin-top: 10px;
+  max-height: 50vh;
+  overflow: auto;
+}
+.mk {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid var(--line);
+}
+.mk i {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  flex: none;
+}
+.mk .go-to {
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0;
+  min-height: 44px;
+  text-align: left;
+}
+.mk .go-to span {
+  color: var(--dim);
+}
