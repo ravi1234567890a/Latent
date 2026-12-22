@@ -577,8 +577,11 @@ export class Engine {
       px: [rect[2] / w, rect[3] / h],
       ca: [(lens?.ca?.[0] || 1) + (p?.caR || 0) * 0.00003, (lens?.ca?.[1] || 1) + (p?.caB || 0) * 0.00003],
       vg: lens?.vig || [0, 0, 0],
+      vgA: (p?.lpVig ?? 100) / 100,
       vgm: ((p?.lvig || 0) / 100) * (1.4 - (p?.lvigMid ?? 50) / 125),
-      df: [(p?.dfP || 0) / 100, (p?.dfG || 0) / 100],
+      df: [(p?.dfP || 0) / 100, (p?.dfG || 0) / 100, (p?.dfC || 0) / 100],
+      dfh: hueDir(p?.dfH ?? 300),
+      dfr: Math.max(1, (3 * w) / (rect[2] * s.w)), // three photo pixels, however far the view is zoomed
     };
   }
   colorU(p, s, mask, evBase, hdrW = p.hdr ? 2 ** p.hdrMax : 1) {
@@ -1012,7 +1015,8 @@ export class Engine {
         ang: (cr.a * Math.PI) / 180,
         proj: m.proj,
         pl: l ? [l.a, l.b, l.c, l.n] : [0, 0, 0, 1],
-        ls: l?.s || 1,
+        ls: [l?.s || 1, m.amt],
+        hq: !fast && !!(l || p.crop.a || m.man || m.proj || m.hm.some((v, i) => Math.abs(v - (i % 4 ? 0 : 1)) > 1e-6)),
         lm: l ? l.m : 0,
         man: m.man,
         ori: m.A,

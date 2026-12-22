@@ -144,6 +144,8 @@ export const SECTIONS = {
     label: 'Optics',
     icon: 'focus',
     sliders: [
+      S('lpDist', 'Profile distortion', 0, 200, 100),
+      S('lpVig', 'Profile vignetting', 0, 200, 100),
       S('dist', 'Distortion', -100, 100),
       S('lvig', 'Lens vignetting', -100, 100),
       S('lvigMid', 'Midpoint', 0, 100, 50),
@@ -151,6 +153,8 @@ export const SECTIONS = {
       S('caB', 'Blue / yellow fringe', -100, 100),
       S('dfP', 'Defringe purple', 0, 100),
       S('dfG', 'Defringe green', 0, 100),
+      S('dfC', 'Defringe picked color', 0, 100),
+      S('dfH', 'Picked color hue', 0, 360, 300),
     ],
   },
   geometry: {

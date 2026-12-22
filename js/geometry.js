@@ -49,7 +49,8 @@ export function mapping(p, w, h, lens) {
     sa = Math.sin(ang),
     man = (p.dist / 100) * -0.28,
     proj = p.gProj / 100;
-  const l = p.lensOn && lens?.dist ? lens.dist : null;
+  const l = p.lensOn && lens?.dist ? lens.dist : null,
+    amt = (p.lpDist ?? 100) / 100;
   const lensF = (x, y) => {
     let r = Math.hypot(x, y);
     if (proj > 0) {
@@ -64,7 +65,7 @@ export function mapping(p, w, h, lens) {
     let k = 1;
     if (l) {
       const q = r * l.n;
-      k = distortion(l, q) * (l.s || 1);
+      k = 1 + (distortion(l, q) * (l.s || 1) - 1) * amt;
     }
     k *= 1 + man * (r * r - 0.35);
     return [x * k, y * k];
@@ -120,7 +121,7 @@ export function mapping(p, w, h, lens) {
     }
     return [u, v];
   };
-  return { ow, oh, L, hm, A, man, proj, lens: l, toSrc, toOut, planeToSrc, srcToPlane, outW: p.crop.w * ow, outH: p.crop.h * oh };
+  return { ow, oh, L, hm, A, man, proj, lens: l, toSrc, toOut, planeToSrc, srcToPlane, amt, outW: p.crop.w * ow, outH: p.crop.h * oh };
 }
 // Does a crop hold only picture? Returns a test that is quick to repeat for many crops of one photo.
 function cropTester(p, w, h, lens) {
