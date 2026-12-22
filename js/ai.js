@@ -384,7 +384,7 @@ const IDX = {
   browR: [70, 63, 105, 66, 107, 55, 65, 52, 53, 46],
   browL: [300, 293, 334, 296, 336, 285, 295, 282, 283, 276],
 };
-export { IDX };
+export { IDX, run as runModel };
 async function facePart(E, s, pl, part) {
   const fs = await faces(E, s),
     k = Math.min(3, 2048 / pl.W),

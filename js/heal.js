@@ -3,6 +3,7 @@ import { canvas, clamp, hash } from './util.js';
 import { encS, decS, toHalf } from './engine.js';
 import { dbGet } from './store.js';
 import { blurMask } from './blur.js';
+import { areaBox, areaMask } from './area.js';
 import { erase, WAYS } from './erase.js';
 let w,
   n = 0;
@@ -93,22 +94,19 @@ function base(s) {
     reset: () => (over.length = 0),
   });
 }
-function strokeMask(s, hl, wide) {
+function strokeMask(s, hl) {
   const L = Math.max(s.tw, s.th),
     r = hl.r * L,
     xs = hl.pts.map((p) => p[0] * s.tw),
     ys = hl.pts.map((p) => p[1] * s.th),
     pad = Math.ceil(
       r +
-        (wide
-          ? // the model looks at a square about twice as wide as the hole
-            Math.max(360, r * 3, Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) * 1.1 + r)
-          : hl.mode === 'remove'
-            ? Math.min(
-                L * 0.35,
-                Math.max(24, r * 3 + 40, 0.55 * Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) + r),
-              )
-            : r * 0.7 + 6),
+        (hl.mode === 'remove'
+          ? Math.min(
+              L * 0.35,
+              Math.max(24, r * 3 + 40, 0.55 * Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) + r),
+            )
+          : r * 0.7 + 6),
     );
   const x0 = clamp(Math.floor(Math.min(...xs) - pad), 0, s.tw - 2),
     y0 = clamp(Math.floor(Math.min(...ys) - pad), 0, s.th - 2),
@@ -152,6 +150,7 @@ export async function applyHeals(E, s, heals) {
       E.resetSource(s);
       let chain = '';
       for (const hl of list) {
+        const place = hash(chain + JSON.stringify([hl.pts, hl.r, hl.area, hl.more])); // same place, whatever the answer or opacity
         chain = hash(chain + JSON.stringify({ ...hl, sel: 0 }));
         let p = s.healCache.get(chain),
           hr = 1;
@@ -160,7 +159,10 @@ export async function applyHeals(E, s, heals) {
           if (!p) continue;
           s.healCache.set(chain, p);
         }
-        if (!p && hl.mode === 'remove' && hl.ai) p = await removal(s, b, hl, chain);
+        if (!p && hl.mode === 'remove' && hl.ai) {
+          p = await removal(s, b, hl, place);
+          if (!p) continue;
+        }
         if (!p) {
           const k = strokeMask(s, hl),
             peak = (x, y) => (b.lin ? b.peak(x, y, k.W, k.H) : 1);
@@ -215,16 +217,27 @@ export async function applyHeals(E, s, heals) {
   })());
 }
 // The newer Remove. hl.ai is the version of the method, hl.v which of its answers to use.
-async function removal(s, b, hl, chain) {
+async function removal(s, b, hl, place) {
   const L = Math.max(s.tw, s.th),
-    k = strokeMask(s, { ...hl, feather: 0 }, true),
-    hr = b.lin ? b.peak(k.x0, k.y0, k.W, k.H) : 1,
-    { data } = b.get(k.x0, k.y0, k.W, k.H, hr),
-    { hole, soft } = await work('eraseMask', { mask: k.m, w: k.W, h: k.H, grow: Math.max(2, Math.round(L * 0.0016)) }),
-    fill = await erase(work, { data, w: k.W, h: k.H, hole, way: WAYS[(hl.v || 0) % WAYS.length], key: `${s.file}:erase:${chain}` }),
+    q = areaBox(hl, s.tw, s.th),
+    bw = (q[2] - q[0]) * s.tw,
+    bh = (q[3] - q[1]) * s.th;
+  if (bw < 1 || bh < 1) return null;
+  const pad = Math.max(360, Math.max(bw, bh) * 1.1), // the model looks at a square about three times as wide as the hole
+    x0 = Math.floor(clamp(q[0] * s.tw - pad, 0, s.tw - 2)),
+    y0 = Math.floor(clamp(q[1] * s.th - pad, 0, s.th - 2)),
+    W = Math.ceil(clamp(q[2] * s.tw + pad, x0 + 2, s.tw)) - x0,
+    H = Math.ceil(clamp(q[3] * s.th + pad, y0 + 2, s.th)) - y0,
+    hr = b.lin ? b.peak(x0, y0, W, H) : 1,
+    { data } = b.get(x0, y0, W, H, hr),
+    grow = Math.max(2, Math.round(L * (hl.area ? 0.0028 : 0.0016))),
+    { hole, soft } = await work('eraseMask', { mask: areaMask(hl, s.tw, s.th, x0, y0, W, H), w: W, h: H, grow }),
+    fill = await erase(work, { data, w: W, h: H, hole, way: WAYS[(hl.v || 0) % WAYS.length], key: `${s.file}:erase:${place}` }),
     d = await work('mixIn', { data, fill, soft, opacity: (hl.opacity ?? 100) / 100 });
-  return { d: new ImageData(d, k.W, k.H), x: k.x0, y: k.y0, hr };
+  return { d: new ImageData(d, W, H), x: x0, y: y0, hr };
 }
+// Pixels of the photo with its repairs so far, for tools that look for things in it.
+export const healedPixels = (s, x, y, w, h) => base(s).get(x, y, w, h);
 export async function findSpots(pl, kind, allow, limit = 60) {
   return work('spots', { data: pl.id.data, w: pl.W, h: pl.H, limit, kind, allow });
 }
