@@ -3,8 +3,9 @@ import { app, engine, load, prepare, commit, constrainCrop, AI, bmpKey, ensureCo
 import { effective, defaults, HUE_DEG } from './params.js';
 import { mapping, cropInside } from './geometry.js';
 import { h, $, clamp, canvas, toast, uid, icon, debounce } from './util.js';
-import { rgb2lab, decS, spline } from './engine.js';
+import { rgb2lab, spline } from './engine.js';
 import { wbFrom } from './recipes.js';
+import { sampleColor } from './color-sample.js';
 import { curveInput } from './light-curve.js';
 import { beforeCurve } from './light-tone.js';
 import { emit, lib } from './store.js';
@@ -83,6 +84,7 @@ export async function openPhoto(rec) {
   D.rec = app.cur = rec;
   D.mask = D.comp = D.heal = null;
   D.pick = null;
+  D.viz = null;
   D.zoom = 0;
   D.cx = D.cy = 0.5;
   svg.replaceChildren();
@@ -174,6 +176,8 @@ export function draw(fast) {
   } else wantFast = false;
   go();
 }
+// Range previews leave out looks, glow, grain and vignette, which would tint the dark areas.
+const plain = (p) => ({ ...p, look: null, vig: 0, grain: 0, bloom: 0, halation: 0, diffusion: 0, lbAmount: 0 });
 const go = () => {
   if (!raf) raf = requestAnimationFrame(paint);
 };
@@ -226,8 +230,10 @@ function paint() {
       bcv.style.clipPath = `inset(0 ${clamp(100 - ((sx - x0) / w) * 100, 0, 100)}% 0 0)`;
       splitBar.style.left = clamp(sx, 0, g.SW) + 'px';
     }
-    const mk = D.tool === 'masks' && D.mask && D.showMask && !D.hideOv && !D.before;
-    E.render(D.s, D.before ? { ...bp, crop: g.p.crop } : g.p, {
+    const vz = !D.before && D.viz,
+      mk = D.tool === 'masks' && D.mask && D.showMask && !D.hideOv && !D.before && !vz;
+    E.render(D.s, D.before ? { ...bp, crop: g.p.crop } : vz ? plain(g.p) : g.p, {
+      viz: vz || null,
       view,
       W,
       H,
@@ -678,6 +684,9 @@ export const shownAt = (X, Y, p = G.p) => {
   }
   return [r, g, b];
 };
+// The color under the pointer as a color tool sees it. See color-sample.js.
+const colourFor = (X, Y, at) =>
+  sampleColor(engine(), D.s, G.p, fromScr(X, Y), [6 / G.dw, 6 / G.dh], at, D.tool === 'masks' ? D.mask : null);
 const label = (t) => {
   info.hidden = !t;
   info.textContent = t || '';
@@ -1247,7 +1256,12 @@ function pickAct(x, y, S) {
   const k = D.pick,
     target = D.mask && D.tool === 'masks' ? D.mask.p : D.rec.p;
   if (k.type === 'wb') {
-    const q = colourAt(...S);
+    const q = colourFor(x, y, 'input'),
+      m = Math.max(...q);
+    if (m < 0.004 || m > 0.98) {
+      toast(m > 0.5 ? 'That spot is too bright to judge. Tap a darker gray.' : 'That spot is too dark to judge. Tap a lighter gray.');
+      return {};
+    }
     Object.assign(target, wbFrom(...q));
     endPick();
     draw();
@@ -1256,7 +1270,7 @@ function pickAct(x, y, S) {
     return {};
   }
   if (k.type === 'point') {
-    const lab = rgb2lab(...colourAt(...S));
+    const lab = rgb2lab(...colourFor(x, y, 'point'));
     if (target.points.length >= 8) {
       toast('A photo can hold 8 point colors.');
       endPick();
@@ -1266,7 +1280,7 @@ function pickAct(x, y, S) {
     endPick();
     draw();
     done('Point color');
-    emit('sections');
+    emit('sections', 'point');
     return {};
   }
   if (k.type === 'color') {
@@ -1301,8 +1315,11 @@ function pickAct(x, y, S) {
     return {};
   }
   if (k.type === 'mixer') {
-    const c = shownAt(x, y).map((v) => decS(v / 255)),
-      l = rgb2lab(...c);
+    const l = rgb2lab(...colourFor(x, y, 'mixer'));
+    if (Math.hypot(l[1], l[2]) < 0.012) {
+      toast('That spot has almost no color.');
+      return {};
+    }
     const deg = ((Math.atan2(l[2], l[1]) * 180) / Math.PI + 360) % 360,
       d = HUE_DEG.map((v) => Math.abs(((v - deg + 540) % 360) - 180)),
       o = d.map((v, i) => [v, i]).sort((a, b) => a[0] - b[0]),

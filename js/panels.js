@@ -22,8 +22,6 @@ import {
   KEY_SECTION,
   MASK_SECTIONS,
   MASK_KEYS_SKIP,
-  HUES,
-  HUE_CSS,
   GROUPS,
   defaults,
   maskDefaults,
@@ -35,8 +33,8 @@ import {
   lin,
   mixRecipe,
 } from './params.js';
-import { autoWB, matchLook, BUILTIN, ADAPTIVE, parsePreset, parseCube, toXMP, wheelHue } from './recipes.js';
-import { hueDir } from './engine.js';
+import { autoWB, matchLook, BUILTIN, ADAPTIVE, parsePreset, parseCube, toXMP } from './recipes.js';
+import { connectColor, mixerUI, gradeUI, clearViz } from './color-panels.js';
 import { stampPreset, isOldLight, updateLight } from './light-tone.js';
 import { autoLight, AUTO_KEYS } from './light-auto.js';
 import { curveEditor } from './light-curve.js';
@@ -252,6 +250,7 @@ const BODY = {
           P().mono ? 'B&W on' : 'B&W',
           () => {
             P().mono = !P().mono;
+            clearViz();
             draw();
             changed('Black and white', ['look']);
             build();
@@ -512,218 +511,8 @@ export const looks = async () => (lib.looks ||= await loadJSON('data/luts.json')
 
 // --- curve
 const curveUI = () => curveEditor({ P, changed, chips, row, bind: (f) => binds.push(f) });
-// --- mixer + point colour
-let mxTab = 'hue',
-  mxBand = 0;
-function mixerUI() {
-  const p = P();
-  if (p.mono) mxTab = 'bw';
-  else if (mxTab === 'bw') mxTab = 'hue';
-  const byColor = lib.settings.mixBy === 'color';
-  const list =
-    byColor && !p.mono
-      ? [
-          h(
-            'div.sw',
-            HUES.map((n, i) =>
-              h('button', {
-                style: { background: HUE_CSS[i] },
-                title: n,
-                'aria-label': n,
-                'aria-pressed': i === mxBand,
-                onclick: () => {
-                  mxBand = i;
-                  build();
-                },
-              }),
-            ),
-          ),
-          ['hue', 'sat', 'lum'].map((k) =>
-            slider({ ...SLIDER[k + mxBand], label: { hue: 'Hue', sat: 'Saturation', lum: 'Luminance' }[k] }, P),
-          ),
-        ]
-      : HUES.map((n, i) => slider({ ...SLIDER[mxTab + i], label: n }, P));
-  const pts = p.points.map((q, i) =>
-    h(
-      'details.pt',
-      { open: i === p.points.length - 1 },
-      h(
-        'summary',
-        h('i', { style: { background: labCss(q.lab) } }),
-        `Point ${i + 1}`,
-        btn('trash-2', 'Delete point', (e) => {
-          e.preventDefault();
-          p.points.splice(i, 1);
-          draw();
-          changed('Delete point color', ['mixer']);
-          build();
-        }),
-      ),
-      [
-        ['h', 'Hue shift', -100],
-        ['s', 'Saturation shift', -100],
-        ['l', 'Luminance shift', -100],
-        ['v', 'Variance', -100],
-        ['r', 'Range', 0],
-      ].map(([k, l, mn]) =>
-        slider({ key: k, label: l, min: mn, max: 100, step: 1, def: k === 'r' ? 35 : 0 }, () => p.points[i] || q, {
-          done: () => changed('Point color', ['mixer']),
-        }),
-      ),
-    ),
-  );
-  return [
-    !p.mono &&
-      chips(
-        byColor
-          ? [
-              ['color', 'By color'],
-              ['type', 'By type'],
-            ]
-          : [
-              ['hue', 'Hue'],
-              ['sat', 'Saturation'],
-              ['lum', 'Luminance'],
-              ['color', 'By color'],
-            ],
-        () => (byColor ? 'color' : mxTab),
-        (v) => {
-          if (v === 'color') lib.settings.mixBy = 'color';
-          else {
-            if (v !== 'type') mxTab = v;
-            lib.settings.mixBy = 'type';
-          }
-          saveKV('settings');
-          endPick();
-          build();
-        },
-      ),
-    list,
-    row(
-      tbtn(
-        'Drag on photo',
-        () => startPick({ type: 'mixer', pre: byColor && !p.mono ? 'sat' : mxTab }, 'Drag on a color to change it'),
-        D.pick?.type === 'mixer' ? '.pri' : '',
-        'move-vertical',
-      ),
-    ),
-    sub('Point color'),
-    pts,
-    row(
-      tbtn(
-        'Pick a color',
-        () => startPick({ type: 'point' }, 'Tap the color you want to change'),
-        D.pick?.type === 'point' ? '.pri' : '',
-        'pipette',
-      ),
-    ),
-  ];
-}
-const labCss = ([L, a, b]) => `oklab(${L} ${a} ${b})`;
-// --- grading
-let gTab = 'all';
-function wheel(k, label) {
-  const c = h('canvas.wheel', { width: 220, height: 220, tabIndex: 0, 'aria-label': label + ' color' }),
-    p = P,
-    R = 104;
-  const paint = () => {
-    const x = c.getContext('2d');
-    x.clearRect(0, 0, 220, 220);
-    if (!wheel.im) {
-      const t = canvas(220, 220),
-        y = t.getContext('2d'),
-        o = y.createImageData(220, 220);
-      for (let j = 0; j < 220; j++)
-        for (let i = 0; i < 220; i++) {
-          const u = i - 110,
-            v = 110 - j,
-            r = Math.hypot(u, v);
-          if (r > R + 1) continue;
-          const a = (u / R) * 0.13,
-            b = (v / R) * 0.13,
-            q = [0.62, a, b],
-            l = (q[0] + 0.3963377774 * a + 0.2158037573 * b) ** 3,
-            m = (q[0] - 0.1055613458 * a - 0.0638541728 * b) ** 3,
-            s = (q[0] - 0.0894841775 * a - 1.291485548 * b) ** 3,
-            e = (v2) => 255 * (v2 <= 0.0031308 ? 12.92 * v2 : 1.055 * v2 ** (1 / 2.4) - 0.055),
-            z = (j * 220 + i) * 4;
-          o.data[z] = e(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s);
-          o.data[z + 1] = e(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s);
-          o.data[z + 2] = e(-0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s);
-          o.data[z + 3] = 255 * clamp(R + 1 - r);
-        }
-      y.putImageData(o, 0, 0);
-      wheel.im = t;
-    }
-    x.drawImage(wheel.im, 0, 0);
-    const [a, b] = hueDir(p()[k + 'H']),
-      s = (p()[k + 'S'] / 100) * R;
-    x.strokeStyle = '#fff';
-    x.fillStyle = '#0006';
-    x.lineWidth = 3;
-    x.beginPath();
-    x.arc(110 + a * s, 110 - b * s, 9, 0, 7);
-    x.fill();
-    x.stroke();
-  };
-  const set = (e) => {
-    const r = c.getBoundingClientRect(),
-      u = ((e.clientX - r.left) / r.width) * 220 - 110,
-      v = 110 - ((e.clientY - r.top) / r.height) * 220;
-    p()[k + 'H'] = wheelHue(u, v);
-    p()[k + 'S'] = Math.round(clamp(Math.hypot(u, v) / R) * 100);
-    paint();
-    sync();
-    draw(true);
-  };
-  c.onpointerdown = (e) => {
-    e.preventDefault();
-    c.setPointerCapture(e.pointerId);
-    c.onpointermove = set;
-    set(e);
-  };
-  c.onpointerup = () => {
-    c.onpointermove = null;
-    draw();
-    changed(label + ' tint', ['grade']);
-  };
-  c.ondblclick = () => {
-    p()[k + 'S'] = p()[k + 'L'] = 0;
-    paint();
-    sync();
-    draw();
-    changed('Reset ' + label, ['grade']);
-  };
-  binds.push(paint);
-  paint();
-  return h('div.wh', h('b', label), c);
-}
-function gradeUI() {
-  const W = { gs: 'Shadows', gm: 'Midtones', gh: 'Highlights', gg: 'Global' };
-  return [
-    chips(
-      [['all', 'All'], ...Object.entries(W)],
-      () => gTab,
-      (v) => {
-        gTab = v;
-        build();
-      },
-    ),
-    gTab === 'all'
-      ? h(
-          'div.whs',
-          Object.entries(W).map(([k, l]) => h('div', wheel(k, l), slider({ ...SLIDER[k + 'L'], label: 'Lum' }, P))),
-        )
-      : [
-          h('div.wh1', wheel(gTab, W[gTab])),
-          ['H', 'S', 'L'].map((x) =>
-            slider({ ...SLIDER[gTab + x], label: { H: 'Hue', S: 'Saturation', L: 'Luminance' }[x], grad: x === 'H' ? RAIN : null }, P),
-          ),
-        ],
-    sl('gBlend'),
-    sl('gBal'),
-  ];
-}
+// Color mixer, point color and grading live in color-panels.js.
+connectColor({ slider, chips, row, sub, P, inMask, changed, build: () => build(), sync, bind: (f) => (binds.push(f), f()) });
 
 // ---------- geometry, optics, blur ----------
 async function fitCrop() {
@@ -879,6 +668,10 @@ function section(k) {
           onclick: () => {
             openSecs.has(k) ? openSecs.delete(k) : openSecs.add(k);
             D.sec = openSecs.has(k) ? k : D.sec === k ? null : D.sec;
+            if (D.viz) {
+              clearViz();
+              draw();
+            }
             build();
             overlay();
           },
@@ -918,6 +711,7 @@ export function setTool(t) {
     return;
   }
   D.tool = t;
+  clearViz();
   endPick();
   if (t !== 'masks') D.comp = null;
   if (t === 'crop') D.zoom = 0;
@@ -998,6 +792,8 @@ const editTool = () => {
               'aria-pressed': D.sec === k,
               onclick: () => {
                 D.sec = k;
+                clearViz();
+                draw();
                 body.scrollTop = 0;
                 build();
                 overlay();
