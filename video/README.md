@@ -22,7 +22,9 @@ Chrome, Edge, or Safari 26 and later. Format with `prettier --print-width 120 --
 | `js/text.js` | Titles and captions |
 | `js/ai.js`, `js/asr.worker.js` | On-device speech, people, faces, stabilizer, tracking |
 | `js/base64.js` | Reads model files stored as base64 JSON (the hosted page refuses .bin, .tflite and .binarypb) |
-| `js/export.js` | Encoding |
+| `js/export.js` | Encoding, presets, fitting the picture to another shape |
+| `js/export-panel.js` | Export dialog and queue (`P.exportDialog`, `P.exportQueue`, `A.exports`) |
+| `js/interchange.js` | Timelines for other editors: XML, OTIO, EDL. No DOM |
 
 ## Adding a feature
 
