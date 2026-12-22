@@ -68,7 +68,7 @@ export const FS = {
   uniform mat3 wb; uniform float ev,evBase,W; uniform float contrast,hi,sh,wh,bk,vib,satu,texa,cla,deh,sharp,sharpD,sharpM; uniform vec3 air;
   uniform float hue[8],sa[8],lu[8],bw[8]; uniform bool mono,mixOn,curveOn; uniform float hd[8];
   uniform vec4 gS,gM,gH,gG; uniform float gBlend,gBal; uniform int nP; uniform vec4 pc[8],pa[8]; uniform vec4 tint; uniform float moire,shTint; uniform int lightV; uniform float cSat;
-  uniform vec4 pr[8]; uniform int viz; // pr: per point range for hue, chroma, lightness. viz: 0 off, 1-8 point, 11-13 grading zone, 21-28 mixer band
+  uniform vec4 pr[8]; uniform sampler2D smo; uniform bool smoOn; uniform int viz; // pr: per point range for hue, chroma, lightness. viz: 0 off, 1-8 point, 11-13 grading zone, 21-28 mixer band
   ${LIGHT_GLSL}
   float cv(float x,int k){ float u=(clamp(x,0.,1.)*1023.+.5)/1024.; vec4 a=texture(crv,vec2(u,.25)); return k==0?a.r:k==1?a.g:k==2?a.b:k==3?a.a:texture(crv,vec2(u,.75)).r; }
   float hdist(float a,float b){ float d=abs(a-b); return min(d,360.-d); }
@@ -103,11 +103,16 @@ export const FS = {
    if(curveOn){ vec3 z=clamp(v,0.,1.),ex=v-z; vec3 z0=z; z=vec3(cv(z.r,3),cv(z.g,3),cv(z.b,3)); if(cSat<1.) z=mix(clamp(setY(z0,dot(z0,LW),dot(z,LW)),0.,1.),z,cSat); z=vec3(cv(z.r,0),cv(z.g,1),cv(z.b,2)); float y=dot(z,LW); z*=cv(y,4)/max(y,1e-4); v=z+ex; }
    if(shTint!=0.) v.g-=shTint*.06*pow(sat(1.-dot(v,LW)),3.);
    c=dec(v);
-   vec3 L=toLab(c); float C=length(L.yz); float hdeg=degrees(atan(L.z,L.y)); if(hdeg<0.)hdeg+=360.; vec3 Lc=L; if(viz>20) vz=band(viz-21,hdeg)*smoothstep(.01,.07,C);
-   if(mixOn||mono){ float dh=0.,ds=0.,dv=0.,db=0.,wt=0.; for(int i=0;i<8;i++){ float w=band(i,hdeg); if(w>0.){dh+=hue[i]*w;ds+=sa[i]*w;dv+=lu[i]*w;db+=bw[i]*w;wt+=w;} } wt=max(wt,1e-4); dh/=wt;ds/=wt;dv/=wt;db/=wt; float cw=smoothstep(.008,.07,C);
-     if(mono){ L.x*=1.+db*.75*smoothstep(.01,.16,C); L.yz=vec2(0.); C=0.; }
-     else { hdeg+=dh*34.*cw; C*=ds>0.?1.+ds*1.1*cw:1.+ds*mix(1.,cw,.3); L.x*=1.+dv*.42*smoothstep(.01,.13,C); float a=radians(hdeg); L.yz=C*vec2(cos(a),sin(a)); } }
-   for(int i=0;i<nP;i++){ vec4 p=pc[i],a=pa[i]; vec2 pd=vec2(length(p.yz),degrees(atan(p.z,p.y))); float cc=length(L.yz), hh=degrees(atan(L.z,L.y)); float dh=mod(hh-pd.y+540.,360.)-180.; float r=p.w; vec3 d=vec3((L.x-p.x)/(.16+.5*r),(cc-pd.x)/(.05+.16*r),dh/(8.+40.*r))/vec3(pr[i].z,pr[i].y,pr[i].x); float w=exp(-dot(d,d)*1.1); if(viz==i+1) vz=w; 
+   vec3 L=toLab(c); float C=length(L.yz); float hdeg=degrees(atan(L.z,L.y)); if(hdeg<0.)hdeg+=360.; vec3 Lc=L;
+   // Colors are chosen from a copy with smoothed color, so noise and JPEG blocks do not decide what gets changed.
+   vec2 dc=vec2(0.); if(smoOn){ vec3 a=toLab(max(wb*og.rgb,0.)), z=toLab(max(wb*texture(smo,uv).rgb,0.)); dc=(z.yz-a.yz)*min(C/max(length(a.yz),.01),2.); }
+   vec2 cs=L.yz+dc; float Cs=length(cs); if(smoOn){ hdeg=degrees(atan(cs.y,cs.x)); if(hdeg<0.)hdeg+=360.; }
+   if(viz>20) vz=band(viz-21,hdeg)*smoothstep(.01,.07,Cs);
+   if(mixOn||mono){ float dh=0.,ds=0.,dv=0.,db=0.,wt=0.; for(int i=0;i<8;i++){ float w=band(i,hdeg); if(w>0.){dh+=hue[i]*w;ds+=sa[i]*w;dv+=lu[i]*w;db+=bw[i]*w;wt+=w;} } wt=max(wt,1e-4); dh/=wt;ds/=wt;dv/=wt;db/=wt; float cw=smoothstep(.008,.07,Cs);
+     if(mono){ L.x*=1.+db*.75*smoothstep(.01,.16,Cs); L.yz=vec2(0.); C=0.; }
+     else { if(smoOn){ L.yz+=dc*sat(abs(dh)+max(ds,0.)+abs(dv)); C=length(L.yz); hdeg=degrees(atan(L.z,L.y)); } hdeg+=dh*34.*cw; C*=ds>0.?1.+ds*1.1*cw:1.+ds*mix(1.,cw,.3); L.x*=1.+dv*.42*smoothstep(.01,.13,Cs); float a=radians(hdeg); L.yz=C*vec2(cos(a),sin(a)); } }
+   for(int i=0;i<nP;i++){ vec4 p=pc[i],a=pa[i]; vec2 pd=vec2(length(p.yz),degrees(atan(p.z,p.y))); float cc=length(L.yz), hh=degrees(atan(L.z,L.y)); float dh=mod(hh-pd.y+540.,360.)-180.; float r=p.w; vec2 qs=L.yz+(mixOn?dc*.5:dc); float cq=smoOn?length(qs):cc, dq=smoOn?mod(degrees(atan(qs.y,qs.x))-pd.y+540.,360.)-180.:dh; vec3 d=vec3((L.x-p.x)/(.16+.5*r),(cq-pd.x)/(.05+.16*r),dq/(8.+40.*r))/vec3(pr[i].z,pr[i].y,pr[i].x); float w=exp(-dot(d,d)*1.1); if(viz==i+1) vz=w; 
+     if(smoOn){ float k=w*sat(abs(a.x)+max(a.y,0.)+abs(a.z)+abs(a.w)); L.yz+=(qs-L.yz)*k; dc*=1.-k; cc=length(L.yz); hh=degrees(atan(L.z,L.y)); dh=mod(hh-pd.y+540.,360.)-180.; }
      hh+=(a.x*50.-dh*a.w*.9)*w; cc=max(0.,cc*(1.+a.y*w)-(cc-pd.x)*a.w*.7*w); L.x=L.x+(a.z*.28-(L.x-p.x)*a.w*.5)*w; float q=radians(hh); L.yz=cc*vec2(cos(q),sin(q)); }
    if(vib!=0.||satu!=0.){ C=length(L.yz); float skin=exp(-pow(hdist(degrees(atan(L.z,L.y))+(L.z<0.?360.:0.),52.)/24.,2.)); float k=1.+vib*(vib>0.?(1.-smoothstep(0.,.26,C))*1.1*(1.-.55*skin):.7)+satu*(satu>0.?1.1:1.); L.yz*=max(k,0.); }
    { float l=sat(L.x); float bal=gBal*.3, ov=mix(.08,.45,gBlend); float ws=1.-smoothstep(.5+bal-ov,.5+bal+ov*.4,l), wh2=smoothstep(.5+bal-ov*.4,.5+bal+ov,l), wm=exp(-pow((l-.5-bal*.5)/(.16+ov*.5),2.));

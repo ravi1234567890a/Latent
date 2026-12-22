@@ -184,3 +184,31 @@ await mask('sky');
 await pick('point');
 await tap(0.3, 0.08);
 check('point color works in a mask', (await run(async () => (await import('./js/stage.js')).D.mask.p.points.length)) === 1);
+
+// ---- pushing a JPEG sky keeps it smooth, and older edits keep their old look
+const rough = (v) =>
+  run(async (v) => {
+    const { engine } = await import('./js/core.js');
+    const { D } = await import('./js/stage.js');
+    const { defaults } = await import('./js/params.js');
+    const { encS } = await import('./js/engine.js');
+    const W = 200,
+      f = engine().floats(D.s, { ...defaults(), lum5: -100, sat5: 60, mixV: v }, W, W, { view: [0.7, 0.08, W / 3200, W / 2134], out: 2 });
+    const y = Array.from({ length: W * W }, (_, i) => encS(0.2126 * f[i * 4] + 0.7152 * f[i * 4 + 1] + 0.0722 * f[i * 4 + 2]));
+    let e = 0;
+    for (let j = 5; j < W - 5; j += 2)
+      for (let i = 5; i < W - 5; i += 2) {
+        let m = 0;
+        for (let b = -4; b <= 4; b++) for (let a = -4; a <= 4; a++) m += y[(j + b) * W + i + a] / 81;
+        e += (y[j * W + i] - m) ** 2;
+      }
+    return Math.sqrt(e);
+  }, v);
+const [r1, r2] = [await rough(1), await rough(2)];
+log('sky roughness, old and new mixer', r1, r2);
+check('a pushed sky stays smooth', r2 < r1 * 0.6);
+const versions = await run(async () => {
+  const { complete } = await import('./js/params.js');
+  return [complete({ sat5: 40 }).mixV, complete({ exposure: 1 }).mixV, complete({ points: [{ lab: [0.5, 0, 0], s: 9 }] }).mixV];
+});
+check('older mixer edits keep the old math', versions.join() === '1,2,1');
