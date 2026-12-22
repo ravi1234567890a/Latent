@@ -155,6 +155,7 @@ export const FS = {
    if(gr>0.){ vec2 gp=u*crop.zw*odims/gScale; float sz=mix(.7,3.4,gSize); vec2 g1=gp/(256.*sz); float n=texture(grainT,g1).r*(1.-gRough*.5)+texture(grainT,g1*.43+.31).g*gRough*.9+texture(grainT,g1*2.3+.7).b*.25; float y=sat(dot(v,LW)); n=(n-(.5*(1.-gRough*.5)+.45*gRough+.125)); v+=n*gr*.62*(.35+1.3*y*(1.-y)*2.)*(1.-smoothstep(.85,1.,y)*.6); }
    if(show==1){ float mk=texture(maskT,s).r; v=mix(v,ovc,mk*.55); } else if(show==2){ float mk=texture(maskT,s).r; v=vec3(mk); } else if(show==5){ float mk=texture(maskT,s).r; v=mix(vec3(dot(v,LW)),v,mk); }
    else if(show==3){ if(max(max(v.r,v.g),v.b)>=.997) v=vec3(1.,.12,.12); else if(min(min(v.r,v.g),v.b)<=.003) v=vec3(.15,.35,1.); }
+   else if(show==6) v=step(.997,v); else if(show==7) v=step(.003,v);
    else if(show==4){ vec3 l=toLab(dec(clamp(v,0.,1.))); float ch=length(l.yz); float lim=.045+.20*sin(3.14159*sat(l.x))*(.75+.25*cos(atan(l.z,l.y)-1.1)); if(ch>lim) v=vec3(.55); }
    if(out_==1){ // Display P3
      vec3 l=dec(v); l=vec3(dot(l,vec3(.8224621,.1775380,0.)),dot(l,vec3(.0331941,.9668058,0.)),dot(l,vec3(.0170827,.0723974,.9105199))); v=enc(l); }

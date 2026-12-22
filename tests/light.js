@@ -107,7 +107,7 @@ await ev(async () => (await import('./js/panels.js')).setTool('edit'));
 await w(300);
 const upd = pg.getByRole('button', { name: 'Update light controls' });
 check('older edits offer an update', await upd.isVisible());
-await shot('light-old');
+await shot('light-old-' + pg.viewportSize().width);
 await upd.click();
 await w(500);
 check('update moves the photo to the new controls', !(await upd.isVisible()));
@@ -129,3 +129,120 @@ const splitCurve = await ev(async () => {
   });
 });
 check('curve split points that meet or cross still give a valid curve', splitCurve);
+
+// Auto looks at the result and fixes a badly exposed photo in either direction.
+const auto = await ev(async () => {
+  const { engine } = await import('./js/core.js');
+  const { defaults, effective } = await import('./js/params.js');
+  const { autoLight, AUTO_KEYS } = await import('./js/light-auto.js');
+  const E = engine(),
+    b = await createImageBitmap(await (await fetch('photos/canazei-ridges.jpg')).blob(), { resizeWidth: 600 }),
+    res = {};
+  const mean = (s, p) => {
+    const d = E.pixels(s, effective(p), 60, 40).data;
+    let t = 0;
+    for (let i = 0; i < d.length; i += 4) t += d[i + 1];
+    return t / (d.length / 4);
+  };
+  for (const [n, k] of [
+    ['dark', 0.3],
+    ['fine', 1],
+    ['light', 1.5],
+  ]) {
+    const c = document.createElement('canvas');
+    c.width = b.width;
+    c.height = b.height;
+    const x = c.getContext('2d');
+    x.drawImage(b, 0, 0);
+    const im = x.getImageData(0, 0, c.width, c.height);
+    for (let i = 0; i < im.data.length; i++) if (i % 4 < 3) im.data[i] *= k;
+    x.putImageData(im, 0, 0);
+    const s = E.addSource('auto-' + n, c, c.width, c.height),
+      p = { ...defaults(), shadows: 33 };
+    const one = autoLight(s, p, 'exposure');
+    res[n] = [mean(s, defaults()), mean(s, { ...p, ...autoLight(s, p) }), Object.keys(one).join(), one.exposure];
+    E.dropSource('auto-' + n);
+  }
+  return { res, n: AUTO_KEYS.length };
+});
+log('auto', auto.res);
+check('auto brightens a dark photo', auto.res.dark[1] > auto.res.dark[0] + 35);
+check('auto darkens a bright photo', auto.res.light[1] < auto.res.light[0] - 8);
+check('auto leaves a good photo close', Math.abs(auto.res.fine[1] - auto.res.fine[0]) < 25);
+check('auto can set one slider alone', auto.res.dark[2] === 'exposure' && auto.res.dark[3] > 0.5);
+
+// The curve editor
+const rec = () => ev(async () => structuredClone((await import('./js/stage.js')).D.rec.p));
+await ev(async () => {
+  const { D } = await import('./js/stage.js');
+  const { setTool } = await import('./js/panels.js');
+  D.sec = 'curve';
+  setTool('edit');
+});
+await w(300);
+const canvas = pg.locator('canvas.curve');
+if (!(await canvas.isVisible())) await pg.getByText('Curve', { exact: true }).first().click();
+await canvas.scrollIntoViewIfNeeded();
+await w(300);
+let box = await canvas.boundingBox();
+const tap = async (x, y) => pg.mouse.click(box.x + box.width * x, box.y + box.height * (1 - y));
+await tap(0.5, 0.52);
+await w(300);
+let c = (await rec()).curves.l;
+check('a tap near the line adds a point on the line ' + JSON.stringify(c), c.length === 3 && Math.abs(c[1][0] - c[1][1]) < 0.01);
+await canvas.press('Shift+ArrowUp');
+const nudged = (await rec()).curves.l[1];
+check('arrow keys nudge the point', Math.abs(nudged[1] - c[1][1] - 10 / 255) < 0.002);
+await pg.getByLabel('Output', { exact: true }).fill('200');
+await pg.getByLabel('Output', { exact: true }).press('Enter');
+await w(200);
+check('typing an output value moves the point', Math.abs((await rec()).curves.l[1][1] - 200 / 255) < 0.002);
+await shot('light-curve-' + pg.viewportSize().width);
+await pg.getByRole('button', { name: 'Delete point' }).click();
+check('delete point works', (await rec()).curves.l.length === 2);
+const handle = pg.getByRole('slider', { name: 'Shadows to darks' });
+await handle.scrollIntoViewIfNeeded();
+const hb = await handle.boundingBox();
+await pg.mouse.move(hb.x + 22, hb.y + 22);
+await pg.mouse.down();
+await pg.mouse.move(hb.x + 22 + box.width, hb.y + 22, { steps: 4 });
+await pg.mouse.up();
+const sp = await rec();
+check('split handles stop at their neighbor ' + [sp.pS1, sp.pS2], sp.pS1 === sp.pS2 - 5);
+
+// Dragging on the photo starts from the line and edits the chosen channel.
+await ev(async () => (await import('./js/stage.js')).startPick({ type: 'curve', chan: 'g' }));
+const st = await pg.locator('.stage').boundingBox();
+await pg.mouse.move(st.x + st.width / 2, st.y + st.height / 2);
+await pg.mouse.down();
+const start = (await rec()).curves.g;
+await pg.mouse.move(st.x + st.width / 2, st.y + st.height / 2 - 40, { steps: 3 });
+await pg.mouse.up();
+const end = (await rec()).curves.g;
+check(
+  'drag on photo starts on the line',
+  start.length === 3 && Math.abs(start[1][0] - start[1][1]) < 0.01 && end[1][1] > start[1][1] + 0.1,
+);
+await ev(async () => (await import('./js/stage.js')).endPick());
+
+// Alt shows clipping only while the slider moves.
+await ev(async () => {
+  const { D } = await import('./js/stage.js');
+  D.sec = 'light';
+  (await import('./js/panels.js')).setTool('edit');
+});
+await w(200);
+const peek = await ev(async () => {
+  const { D } = await import('./js/stage.js');
+  const r = document.querySelector('[data-k=whites] input[type=range]'),
+    o = [];
+  dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt' }));
+  r.value = 60;
+  r.dispatchEvent(new Event('input'));
+  o.push(D.peek);
+  dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt' }));
+  o.push(D.peek);
+  return o;
+});
+check('alt shows highlight clipping while dragging ' + peek, peek[0] === 6 && peek[1] === 0);
+await shot('light-panel-' + pg.viewportSize().width);
