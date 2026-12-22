@@ -383,8 +383,8 @@ const CMD = {
   develop: ['Edit photo', 'e', () => edit(selected()[0] || L.list[0])],
   next: ['Next photo', 'arrowright', dev(() => near(1))],
   prev: ['Previous photo', 'arrowleft', dev(() => near(-1))],
-  undo: ['Undo', 'mod+z', dev(() => undo(D.rec))],
-  redo: ['Redo', 'mod+shift+z', dev(() => redo(D.rec))],
+  undo: ['Undo', 'mod+z', () => (app.view === 'library' ? Lib.undoLast() : app.view === 'develop' && D.rec && undo(D.rec))],
+  redo: ['Redo', 'mod+shift+z', () => (app.view === 'library' ? Lib.redoLast() : app.view === 'develop' && D.rec && redo(D.rec))],
   zoom: ['Zoom in and out', 'z', dev(() => setZoom(D.zoom ? 0 : 1))],
   before: [
     'Before and after',

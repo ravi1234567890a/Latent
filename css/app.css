@@ -671,6 +671,27 @@ input[role='switch']:checked::after {
   font-size: 10px;
   line-height: 15px;
 }
+.c .stk {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+.c .stk svg {
+  color: inherit;
+}
+.c .stk::after {
+  content: '';
+  position: absolute;
+  inset: -14px -10px -6px;
+}
+.c.st {
+  background: #2b3036;
+}
+.kwm {
+  margin-top: 8px;
+  min-height: 40vh;
+}
 .c.s {
   background: #4a4a4e;
 }
