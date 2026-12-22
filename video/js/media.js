@@ -269,6 +269,19 @@ const later = f => {
   q = p.catch(() => {});
   return p;
 };
+// waveforms have their own line, so they do not wait for film strips; the newest request goes first
+const waves = [];
+let waving = false;
+const laterWave = f =>
+  new Promise((ok, no) => {
+    waves.push(() => f().then(ok, no));
+    if (waving) return;
+    waving = true;
+    (async () => {
+      while (waves.length) await waves.pop()();
+      waving = false;
+    })();
+  });
 export const strip = m => strips.get(m.id);
 // Drops everything worked out from an item's old file.
 export const forget = m => {
@@ -318,7 +331,7 @@ export function makePeaks(m, done) {
   if (peaks.has(m.id) || !m.hasAudio) return peaks.get(m.id)?.p;
   const P = { d: new Uint8Array(Math.ceil((m.duration || 1) * PPS) + 2) };
   peaks.set(m.id, P);
-  return (P.p = later(async () => {
+  return (P.p = laterWave(async () => {
     const o = await openMedia(m);
     let n = 0;
     if (!o.as) return;

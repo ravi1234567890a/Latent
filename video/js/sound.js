@@ -5,7 +5,8 @@ import * as AI from './ai.js';
 import { dsp } from './audio.js';
 import { h, btn, icon, toast, dialog, progress, clock } from './ui.js';
 const { end, clamp } = M,
-  RATE = MD.RATE;
+  RATE = MD.RATE,
+  BEEP = 0.02;
 
 // first unlocked track of a kind with nothing between frames a and b, or a new one
 export function freeTrack(q, kind, a, b, own = new Set(), from = 0) {
@@ -26,6 +27,7 @@ export function mount(A, P) {
   async function begin() {
     const t = (take = { stop: () => finish(t) });
     let mic, ctx, tick;
+    const nodes = [];
     const bar = h('i'),
       time = h('b', null, '3'),
       hear = h('input', {
@@ -49,7 +51,7 @@ export function mount(A, P) {
       t.done = true;
       clearInterval(tick);
       mic?.getTracks().forEach(x => x.stop());
-      ctx?.close();
+      for (const n of nodes) n.disconnect();
       hud.remove();
       A.au.quiet(false);
       S.recording = false;
@@ -80,10 +82,22 @@ export function mount(A, P) {
     t.loop = S.loop;
     S.loop = false;
     S.recording = true;
-    ctx = new AudioContext();
+    // the same audio clock that playback runs on
+    ctx = A.au.ctx ??= new AudioContext({ sampleRate: RATE, latencyHint: 'interactive' });
+    if (ctx.state !== 'running') ctx.resume();
     const an = ctx.createAnalyser(),
       d = new Float32Array(1024);
-    ctx.createMediaStreamSource(mic).connect(an);
+    const src = ctx.createMediaStreamSource(mic),
+      gate = ctx.createGain(),
+      dest = ctx.createMediaStreamDestination();
+    gate.gain.value = 0;
+    src.connect(an);
+    src.connect(gate).connect(dest);
+    // the beep takes the same road as the microphone, a stream into the graph, so it is held up just as long
+    const loop = ctx.createMediaStreamDestination(),
+      back = ctx.createMediaStreamSource(loop.stream);
+    back.connect(dest);
+    nodes.push(src, gate, back);
     document.body.append(hud);
     P.layout();
     const n0 = performance.now();
@@ -97,7 +111,7 @@ export function mount(A, P) {
     }, 60);
     await new Promise(r => setTimeout(r, 3000));
     if (t.done) return;
-    const rec = (t.rec = new MediaRecorder(mic, { audioBitsPerSecond: 192000 })),
+    const rec = (t.rec = new MediaRecorder(dest.stream, { audioBitsPerSecond: 192000 })),
       parts = (t.parts = []);
     rec.ondataavailable = e => e.data.size && parts.push(e.data);
     await new Promise((r, no) => {
@@ -114,16 +128,42 @@ export function mount(A, P) {
       toast('The microphone is not sending any sound. Check that it is connected and try again.');
     });
     if (t.done) return;
+    // A short beep goes into the file only, before the microphone opens. Its place in the file ties the
+    // recording to the audio clock exactly, however late the recorder started. It is trimmed off the clip.
+    const mark = ctx.createBuffer(1, RATE * BEEP, RATE),
+      m = mark.getChannelData(0),
+      beep = ctx.createBufferSource();
+    for (let i = 0; i < m.length; i++)
+      m[i] = Math.sin((2 * Math.PI * 1000 * i) / RATE) * (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / m.length)) * 0.8;
+    beep.buffer = mark;
+    beep.connect(loop);
+    t.beep = ctx.currentTime + 0.1;
+    beep.start(t.beep);
+    gate.gain.setValueAtTime(1, t.beep + BEEP + 0.15);
+    t.go = t.beep + BEEP + 0.15;
     t.lat = mic.getAudioTracks()[0]?.getSettings().latency || 0.01;
     A.au.quiet(!hear.checked);
-    if (t.at < E - 1) {
+    await new Promise(r => setTimeout(r, 300));
+    if (!t.done && t.at < E - 1) {
       await A.play();
-      // how far into the recording the playhead started to move
-      if (S.playing && A.clk) {
-        const now = performance.now();
-        t.skip = (now - t.t0) / 1000 - ((A.clk.sound ? A.au.time : t.at / q.fps) - t.at / q.fps);
+      if (S.playing && A.au.running) {
+        t.go = A.au.zero + t.at / q.fps;
+        t.lat += Math.min(0.2, ctx.outputLatency || ctx.baseLatency || 0); // what was heard came out this much later
       }
     }
+  }
+  // seconds into the file of the beep's start, or null
+  async function findBeep(m) {
+    const [x] = await MD.pcm(m, 0, Math.min(3, m.duration)),
+      i = x.findIndex(v => Math.abs(v) > 0.15);
+    if (i < 0) return null;
+    let s = 0,
+      e = 0;
+    for (let k = Math.max(0, i - 480), z = Math.min(x.length, i + RATE * BEEP); k < z; k++) {
+      e += x[k] ** 2;
+      s += k * x[k] ** 2;
+    }
+    return s / e / RATE - BEEP / 2;
   }
   async function finish(t, drop) {
     if (t.done) return;
@@ -144,7 +184,8 @@ export function mount(A, P) {
     if (!m) return;
     m.role = 'dialogue';
     m.kind = 'audio';
-    const from = clamp((t.skip || 0) + t.lat, 0, Math.max(0, m.duration - 0.1));
+    const beep = await findBeep(m).catch(() => null),
+      from = clamp((beep ?? 0) + t.go - t.beep + t.lat, 0, Math.max(0, m.duration - 0.1));
     A.edit('Voiceover', () => {
       const cs = M.makeClips(A.p, q, m, t.at, { in: from });
       for (const c of cs) {
@@ -279,6 +320,33 @@ export function mount(A, P) {
       },
     );
     apply();
+  };
+
+  // ---- mix loudness. The limiter bends the result, so it measures again until it lands.
+  P.mixTo = async (goal, now) => {
+    const q = A.q,
+      pr = progress('Setting the loudness'),
+      m = { ...q.master };
+    try {
+      for (let i = 0; i < 4 && Math.abs(goal - now) > 0.2; i++) {
+        const vol = clamp((m.vol || 0) + goal - now, -60, 24);
+        if (vol === m.vol) break;
+        m.vol = vol;
+        now = (await AI.loudness(A.p, { ...q, master: m }, 0, M.seqEnd(q) / q.fps)).lufs;
+      }
+    } catch (e) {
+      pr.close();
+      return toast(e.message);
+    }
+    pr.close();
+    A.edit('Mix loudness', () => {
+      (q.master ??= {}).vol = Math.round(m.vol * 10) / 10;
+    });
+    toast(
+      Math.abs(goal - now) > 1
+        ? `The mix now measures ${now.toFixed(1)} LUFS. It cannot get closer to ${goal} without distortion.`
+        : `The mix now measures ${now.toFixed(1)} LUFS`,
+    );
   };
 
   // ---- line up clips by sound: a coarse match on loudness, then an exact one on the waveform

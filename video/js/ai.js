@@ -61,7 +61,22 @@ export async function transcribeSeq(p, q, onp) {
   q = structuredClone(q);
   for (const c of q.clips)
     if (track(q, c.tr).kind === 'audio') {
-      for (const n of ['comp', 'dn', 'hp', 'lp', 'eqL', 'eqM', 'eqH', 'rev', 'fadeIn', 'fadeOut', 'vol']) {
+      for (const n of [
+        'comp',
+        'dn',
+        'vi',
+        'es',
+        'hum',
+        'hp',
+        'lp',
+        'eqL',
+        'eqM',
+        'eqH',
+        'rev',
+        'fadeIn',
+        'fadeOut',
+        'vol',
+      ]) {
         delete c.p?.[n];
         delete c.k?.[n];
       }
@@ -854,3 +869,20 @@ export function duck(q, E, { amt = -14, sens = 50, fade = 0.35 } = {}) {
 export const duckable = q =>
   q.clips.filter(c => (c.role === 'music' || c.role === 'ambience') && track(q, c.tr).kind === 'audio');
 export const loudness = async (p, q, a, b, only) => dsp('loud', { ch: await mixdown(p, q, a, b, only) });
+// Loudness of one clip by itself: no track, master, ducking or fades, and 12 dB down so the limiter never touches it
+export async function clipLoudness(p, q, c) {
+  const x = structuredClone(c),
+    t = { ...track(q, c.tr), vol: 0, pan: 0, mute: false, solo: false, comp: 0, eqL: 0, eqM: 0, eqH: 0 };
+  delete x.off;
+  delete x.tin;
+  delete x.tout;
+  if (x.k) delete x.k.dk;
+  Object.assign((x.p ??= {}), { fadeIn: 0, fadeOut: 0 });
+  shiftVol(x, -12);
+  const r = await loudness(p, { ...q, tracks: [t], clips: [x], master: { vol: 0 } }, x.s / q.fps, end(x) / q.fps);
+  return r === -Infinity ? r : r.lufs + 12 + 0.9;
+}
+export function shiftVol(c, by) {
+  if (c.k?.vol?.length) for (const k of c.k.vol) k.v += by;
+  else (c.p ??= {}).vol = (c.p.vol || 0) + by;
+}
