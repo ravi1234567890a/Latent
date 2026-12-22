@@ -207,6 +207,38 @@ const hint = (t) => h('p.hint', t);
 const row = (...k) => h('div.row', k);
 const sub = (t) => h('h4', t);
 
+// Paint over what the depth got wrong.
+const lensBrush = () => {
+  const set = async (v) => {
+    D.lbBrush = D.lbBrush === v ? null : v;
+    endPick();
+    if (D.lbBrush) {
+      P().lbV = 2;
+      if (!P().lbAmount) P().lbAmount = 50;
+      await refresh();
+    }
+    draw();
+    build();
+  };
+  return [
+    sub('Touch up'),
+    row(
+      tbtn('Paint sharp', () => set('sharp'), D.lbBrush === 'sharp' ? '.pri' : '', 'brush'),
+      tbtn('Paint blur', () => set('blur'), D.lbBrush === 'blur' ? '.pri' : '', 'aperture'),
+    ),
+    D.lbBrush && brushSliders(),
+    P().lbPaint?.length > 0 &&
+      row(
+        tbtn('Remove touch-ups', () => {
+          P().lbPaint = [];
+          draw();
+          changed('Remove touch-ups', ['blur']);
+          build();
+        }),
+      ),
+  ];
+};
+
 // ---------- section bodies ----------
 const openSecs = new Set(['light', 'color']);
 const reset = (s) => {
@@ -379,6 +411,40 @@ const BODY = {
       tbtn('Focus on subject', focusSubject, '', 'user'),
     ),
     ['lbFocus', 'lbRange', 'lbBoost', 'lbCat'].map((k) => sl(k)),
+    toggle(
+      'Show depth',
+      () => D.lbMap,
+      async (v) => {
+        D.lbMap = v;
+        if (v && !D.s.bmpTex.depth) {
+          setBusy('Measuring depth');
+          try {
+            await AI.depth(engine(), D.s);
+          } catch (e) {
+            D.lbMap = false;
+            toast(e.message);
+          }
+          setBusy('');
+          sync();
+        }
+        draw();
+        build();
+      },
+    ),
+    D.lbMap && h('p.hint', 'Orange is blurred in front of the focus, blue is blurred behind it. The rest stays sharp.'),
+    lensBrush(),
+    P().lbAmount > 0 &&
+      P().lbV < 2 && [
+        h('p.hint', 'This photo uses the first version of lens blur. The new one is smoother and cleaner around edges.'),
+        row(
+          tbtn('Update lens blur', () => {
+            P().lbV = 2;
+            draw();
+            changed('Update lens blur', ['blur']);
+            build();
+          }),
+        ),
+      ],
   ],
   detail: () =>
     inMask()
@@ -748,7 +814,9 @@ function section(k) {
           onclick: () => {
             openSecs.has(k) ? openSecs.delete(k) : openSecs.add(k);
             D.sec = openSecs.has(k) ? k : D.sec === k ? null : D.sec;
-            if (D.viz) {
+            if (D.viz || D.lbMap || D.lbBrush) {
+              D.lbMap = false;
+              D.lbBrush = null;
               clearViz();
               draw();
             }
@@ -792,6 +860,8 @@ export function setTool(t) {
     return;
   }
   D.tool = t;
+  D.lbMap = false;
+  D.lbBrush = null;
   clearViz();
   endPick();
   if (t !== 'masks') D.comp = null;
@@ -1636,8 +1706,22 @@ const phoneMaskSec = () => {
   D.sec = s;
   return e;
 };
-const brushUI = () => {
+const brushSliders = () => {
   const B = () => D.brush;
+  return [
+    slider({ key: 'size', label: 'Size', min: 0.3, max: 40, step: 0.1, def: 6 }, B, { live: false, done() {} }),
+    slider({ key: 'soft', label: 'Softness', min: 0, max: 100, step: 1, def: 60 }, B, { live: false, done() {} }),
+    slider({ key: 'flow', label: 'Strength', min: 1, max: 100, step: 1, def: 100 }, B, { live: false, done() {} }),
+    toggle(
+      'Stay inside edges',
+      () => D.brush.auto,
+      (v) => {
+        D.brush.auto = v;
+      },
+    ),
+  ];
+};
+const brushUI = () => {
   return h(
     'div.card',
     chips(
@@ -1650,16 +1734,7 @@ const brushUI = () => {
         D.brush.erase = v === '1';
       },
     ),
-    slider({ key: 'size', label: 'Size', min: 0.3, max: 40, step: 0.1, def: 6 }, B, { live: false, done() {} }),
-    slider({ key: 'soft', label: 'Softness', min: 0, max: 100, step: 1, def: 60 }, B, { live: false, done() {} }),
-    slider({ key: 'flow', label: 'Strength', min: 1, max: 100, step: 1, def: 100 }, B, { live: false, done() {} }),
-    toggle(
-      'Stay inside edges',
-      () => D.brush.auto,
-      (v) => {
-        D.brush.auto = v;
-      },
-    ),
+    brushSliders(),
   );
 };
 const maskMenu = (a, q) =>
