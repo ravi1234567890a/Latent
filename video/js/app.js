@@ -732,7 +732,7 @@ export const A = (window.latentVideo = {
                   if (!au && s.has('motion')) take(MOTION);
                   if (!au && s.has('color')) {
                     take(COLOR);
-                    for (const n of ['curves', 'hsl', 'lut', 'colorOff'])
+                    for (const n of ['curves', 'hsl', 'huec', 'ranges', 'lut', 'colorOff'])
                       src[n] !== undefined ? (c[n] = structuredClone(src[n])) : delete c[n];
                   }
                   if (!au && s.has('fx')) {

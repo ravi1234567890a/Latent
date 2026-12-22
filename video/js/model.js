@@ -161,7 +161,8 @@ export function setKey(o, name, t, v, e = 'ease') {
 }
 const keyed = c => {
   const r = [];
-  for (const o of [c, ...(c.fx || []), ...(c.masks || [])]) if (o.k) for (const n in o.k) r.push([o, n]);
+  for (const o of [c, ...(c.fx || []), ...(c.masks || []), ...(c.ranges || [])])
+    if (o.k) for (const n in o.k) r.push([o, n]);
   return r;
 };
 function shiftKeys(c, dt) {
@@ -276,7 +277,7 @@ export function splitClip(q, c, f) {
   if (f <= c.s || f >= end(c)) return null;
   const r = copy(c);
   r.id = uid();
-  for (const o of [...(r.fx || []), ...(r.masks || [])]) o.id = uid();
+  for (const o of [...(r.fx || []), ...(r.masks || []), ...(r.ranges || [])]) o.id = uid();
   trimStart(q, r, f);
   trimEnd(q, c, f);
   delete r.tin;

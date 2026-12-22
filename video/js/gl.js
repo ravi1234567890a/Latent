@@ -1,6 +1,7 @@
 // WebGL2 compositor. Preview, scopes, thumbnails and export all go through render(), so they always match.
 import { val, srcTime, end, videoTracks, clipsOn, prevClip, nextClip, seqEnd, clamp } from './model.js';
-import { LOGS, LOGN, logTable } from './color.js';
+import { LOGS, LOGN, logTable, curveFn, isId, hueTable, bent, RANGE } from './color.js';
+export { curveFn };
 
 const VS = `#version 300 es
 in vec2 p; out vec2 uv; void main(){ uv=p; gl_Position=vec4(p*2.-1.,0.,1.); }`;
@@ -23,7 +24,7 @@ void main(){ vec2 q=(vec2(uv.x,1.-uv.y)-.5)*seq-pos; float c=cos(-rot),s=sin(-ro
  if(flipY)w.y=1.-w.y; vec4 x=texture(t,clamp(w,0.,1.)); o=x*a; }`;
 const COLOR =
   HEAD +
-  `uniform sampler2D t,curve,logT; uniform sampler3D lut; uniform bool hasLut,hasCurve,hasHsl,hasLog; uniform vec3 logM[3],lutLo,lutHi; uniform vec2 px; uniform float seed;
+  `uniform sampler2D t,curve,logT,hue; uniform sampler3D lut; uniform bool hasLut,hasCurve,hasHsl,hasLog,hasHue; uniform vec3 logM[3],lutLo,lutHi; uniform vec2 px; uniform float seed;
 uniform float temp,tint,ex,con,hi,sh,wh,bl,sat,vib,fade,sharp,clar,lutAmt,lutN,vig,vigMid,vigF,grain; uniform vec3 lift,gam,gain; uniform vec3 hsl[8];
 float lg(float v){return texture(logT,vec2(v*(1.-1./LOGN)+.5/LOGN,.5)).r;}
 // Camera log goes to scene light, takes the exposure there, then the Rec.709 colors, and rolls bright light off toward white.
@@ -41,11 +42,26 @@ void main(){ vec4 s=texture(t,uv); if(s.a<=0.){o=s;return;} vec3 c=un(s);
  L=luma(c); float mx=max(c.r,max(c.g,c.b)), mn=min(c.r,min(c.g,c.b)); float S=mx>0.?(mx-mn)/mx:0.; c=mix(vec3(L),c,sat*(1.+vib*(1.-S)*(vib>0.?1.:.8)));
  if(hasHsl){ vec3 h=rgb2hsv(clamp(c,0.,1.)); float w=0.; vec3 a=vec3(0.); float H=h.x*360.; float ce[8]=float[8](0.,30.,60.,120.,180.,220.,275.,320.); float wd[8]=float[8](28.,28.,38.,52.,42.,42.,42.,36.);
   for(int i=0;i<8;i++){ float d=abs(H-ce[i]); d=min(d,360.-d); float k=max(0.,1.-d/wd[i]); w+=k; a+=hsl[i]*k; } if(w>0.)a/=max(w,1.); float g=smoothstep(.04,.2,h.y); h.x=fract(h.x+a.x*g/12.); h.y=clamp(h.y*(1.+a.y*g),0.,1.); c=hsv2rgb(h); c*=1.+a.z*g*.6; }
+ if(hasHue){ vec3 h=rgb2hsv(clamp(c,0.,1.)); float g=smoothstep(.03,.15,h.y); vec3 a=texture(hue,vec2(h.x*.998+.001,.25)).rgb; float ls=texture(hue,vec2(clamp(luma(c),0.,1.)*.998+.001,.75)).r, ss=texture(hue,vec2(h.y*.998+.001,.75)).g;
+  h.x=fract(h.x+a.r*g*.25+1.); c=hsv2rgb(h); float Y=luma(c); c=max(Y+(c-Y)*(1.+a.g)*(1.+ls)*(1.+ss),0.)*(1.+a.b*g*.7); }
  if(hasLut){ vec3 q=clamp((c-lutLo)/(lutHi-lutLo),0.,1.)*(lutN-1.)/lutN+.5/lutN; c=mix(c,texture(lut,q).rgb,lutAmt); }
  c=mix(c,c*(1.-.18*fade)+.14*fade,step(.001,fade));
  if(vig!=0.){ vec2 d=(uv-.5)*vec2(px.y/px.x,1.); d.x*=mix(px.x/px.y,1.,.35); float r=length(d)*1.35; float v=smoothstep(vigMid*.9,vigMid*.9+.15+vigF*.9,r); c=vig<0.?c*(1.+vig*v):mix(c,vec3(1.),vig*v); }
  if(grain>0.){ float n=noise(uv/px*.7+seed*37.)+noise(uv/px*1.3-seed*91.)-1.; c+=n*grain*.22*(1.-.6*luma(clamp(c,0.,1.))); }
  c=clamp(c,0.,1.); o=vec4(c*s.a,s.a); }`.replaceAll('LOGN', LOGN + '.');
+// Color ranges: KEY finds the wanted colors, FIX changes them through that matte.
+const KEY =
+  HEAD +
+  `uniform sampler2D t; uniform vec3 H,S,V; uniform bool inv; void main(){ vec4 x=texture(t,uv); vec3 c=x.a>0.?clamp(x.rgb/x.a,0.,1.):vec3(0.), h=rgb2hsv(c); float d=abs(h.x*360.-H.x); d=min(d,360.-d);
+ float k=H.y>=180.?1.:(1.-smoothstep(H.y,H.y+H.z+.01,d))*smoothstep(.01,.05,h.y); float y=luma(c);
+ k*=smoothstep(S.x-S.z-1e-3,S.x,h.y)*(1.-smoothstep(S.y,S.y+S.z+1e-3,h.y))*smoothstep(V.x-V.z-1e-3,V.x,y)*(1.-smoothstep(V.y,V.y+V.z+1e-3,y)); if(inv)k=1.-k; o=vec4(k,k,k,1.); }`;
+const FIX =
+  HEAD +
+  `uniform sampler2D t,m; uniform float temp,tint,ex,con,sat,hue,amt; uniform bool show; void main(){ vec4 s=texture(t,uv); if(s.a<=0.){o=s;return;} vec3 b=s.rgb/s.a,c=b; float k=texture(m,uv).r;
+ c*=vec3(1.+temp*.28+tint*.1,1.-tint*.16,1.-temp*.28+tint*.1); if(ex!=0.) c=pow(pow(max(c,0.),vec3(2.2))*exp2(ex),vec3(1./2.2));
+ c=con>=0.?mix(c,smoothstep(vec3(0.),vec3(1.),c),con*.9):mix(c,vec3(.45)+(c-.45)*.35,-con);
+ if(hue!=0.){ vec3 h=rgb2hsv(clamp(c,0.,1.)); float Y=luma(c); h.x=fract(h.x+hue+1.); c=hsv2rgb(h); c*=Y/max(luma(c),1e-3); }
+ float Y=luma(c); c=Y+(c-Y)*sat; c=clamp(mix(b,c,k*amt),0.,1.); if(show) c=mix(vec3(.12+luma(b)*.35),c,k); o=vec4(c*s.a,s.a); }`;
 const BLUR =
   HEAD +
   `uniform sampler2D t; uniform vec2 dir; uniform float r; void main(){ vec4 s=vec4(0.); float w=0.; float n=min(r,24.); float st=max(1.,r/24.); for(float i=-n;i<=n;i++){ float k=exp(-4.5*(i*i)/(n*n+.01)); s+=texture(t,uv+dir*i*st)*k; w+=k; } o=s/w; }`;
@@ -457,6 +473,7 @@ export class Compositor {
     this.luts = {};
     this.curves = new Map();
     this.logs = {};
+    this.hues = new Map();
     this.trCache = {};
     this.gen = (this.gen || 0) + 1;
     const b = gl.createBuffer();
@@ -604,6 +621,19 @@ export class Compositor {
     gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     if (this.luts[id]) gl.deleteTexture(this.luts[id].t);
     this.luts[id] = { t, n, lo, hi };
+  }
+  hueTex(hc) {
+    const key = JSON.stringify(hc);
+    let t = this.hues.get(key);
+    if (t) return t;
+    if (this.hues.size > 40) {
+      const [k, o] = this.hues.entries().next().value;
+      this.gl.deleteTexture(o);
+      this.hues.delete(k);
+    }
+    t = this.floatTex(512, 2, hueTable(hc));
+    this.hues.set(key, t);
+    return t;
   }
   // a table of plain numbers, four to a pixel, read smoothly
   floatTex(w, h, d) {
@@ -997,7 +1027,9 @@ export class Compositor {
       };
     const lut = c.lut && this.luts[c.lut],
       cv = c.curves && !flat(c.curves),
-      hs = c.hsl && c.hsl.some(h => h && h.some(Boolean));
+      hs = c.hsl && c.hsl.some(h => h && h.some(Boolean)),
+      hc = bent(c.huec),
+      rs = c.colorOff ? [] : (c.ranges || []).filter(r => !r.off);
     const nm = [
       'temp',
       'tint',
@@ -1023,13 +1055,14 @@ export class Compositor {
       'gy',
       'gl',
     ];
-    if (c.colorOff || (!cam && !lut && !cv && !hs && v('sat') === 100 && nm.every(n => !v(n)))) return s;
+    if (c.colorOff) return s;
+    if (!cam && !lut && !cv && !hs && !hc && v('sat') === 100 && nm.every(n => !v(n))) return this.ranges(rs, s, lt);
     const o = this.fbo(),
       z = n => v(n) / 100,
       lift = wheel('l').map(x => x * 0.35),
       gam = wheel('m').map(x => x * 0.8),
       gain = wheel('g').map(x => x * 0.7);
-    this.draw(this.prog('color', COLOR), o, {
+    const un = {
       t: s.t,
       curve: cv ? this.curveTex(c.curves) : null,
       lut: lut ? lut.t : this.anyLut(),
@@ -1041,6 +1074,8 @@ export class Compositor {
       logM: cam?.m || new Array(9).fill(0),
       hasCurve: cv ? 1 : 0,
       hasHsl: hs ? 1 : 0,
+      hasHue: hc ? 1 : 0,
+      hue: hc ? this.hueTex(c.huec) : null,
       px: [1 / this.w, 1 / this.h],
       seed: (f % 97) / 97,
       temp: z('temp'),
@@ -1066,8 +1101,61 @@ export class Compositor {
       gam,
       gain,
       hsl: hs ? c.hsl.flatMap(h => (h || [0, 0, 0]).map(x => x / 100)) : new Array(24).fill(0),
-    });
-    return o;
+    };
+    const P = this.prog('color', COLOR),
+      late = rs.length && (un.vig || un.grain); // vignette and grain go on last, so they do not disturb the ranges
+    this.draw(P, o, late ? { ...un, vig: 0, grain: 0 } : un);
+    if (!rs.length) return o;
+    const r = this.ranges(rs, o, lt);
+    if (r !== o) this.rel(o);
+    if (!late) return r;
+    const n = this.fbo(),
+      { vig, vigMid, vigF, grain, seed, px, lut: l3, logM, hsl, lutHi } = un;
+    this.draw(P, n, { t: r.t, vig, vigMid, vigF, grain, seed, px, lut: l3, logM, hsl, lutHi, lutN: 2, sat: 1 });
+    this.rel(r);
+    return n;
+  }
+  // `matte` is set by the panel to show what a range selects
+  ranges(rs, s, lt) {
+    const show = this.matte?.();
+    let L = s;
+    for (const r of rs) {
+      const v = n => val(r, n, lt, RANGE[n]),
+        z = n => v(n) / 100,
+        a = this.fbo(),
+        b = this.fbo(),
+        o = this.fbo(),
+        d = (v('blur') / 1080) * Math.min(this.w, this.h),
+        B = this.prog('blur', BLUR);
+      this.draw(this.prog('key', KEY), a, {
+        t: L.t,
+        H: [((v('h') % 360) + 360) % 360, v('hw'), v('hs')],
+        S: [z('s0'), z('s1'), z('ss')],
+        V: [z('l0'), z('l1'), z('ls')],
+        inv: r.inv ? 1 : 0,
+      });
+      if (d > 0.3) {
+        this.draw(B, b, { t: a.t, dir: [1 / this.w, 0], r: d });
+        this.draw(B, a, { t: b.t, dir: [0, 1 / this.h], r: d });
+      }
+      this.draw(this.prog('fix', FIX), o, {
+        t: L.t,
+        m: a.t,
+        temp: z('temp'),
+        tint: z('tint'),
+        ex: v('exp'),
+        con: z('con'),
+        sat: z('sat'),
+        hue: v('hue') / 360,
+        amt: z('amt'),
+        show: show === r.id ? 1 : 0,
+      });
+      this.rel(a);
+      this.rel(b);
+      if (L !== s) this.rel(L);
+      L = o;
+    }
+    return L;
   }
   anyLut() {
     if (!this.luts._ || this._lg !== this.gen) {
@@ -1214,6 +1302,7 @@ export class Compositor {
       H = this.h;
     if (!this.last) return null;
     if (!this.rd || this.rd.w !== w || this.rd.h !== h) {
+      if (this.rd) (gl.deleteTexture(this.rd.t), gl.deleteFramebuffer(this.rd.fb));
       this.rd = { w, h, t: this.tex(w, h), fb: gl.createFramebuffer(), px: new Uint8Array(w * h * 4) };
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.rd.fb);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.rd.t, 0);
@@ -1282,46 +1371,4 @@ export function stabAt(s, t) {
 }
 const hex = h =>
   [1, 3, 5].map(i => parseInt(h.length === 4 ? h[(i + 1) / 2] + h[(i + 1) / 2] : h.slice(i, i + 2), 16) / 255);
-const isId = c => !c || (c.length === 2 && c[0][0] === 0 && c[0][1] === 0 && c[1][0] === 1 && c[1][1] === 1);
 export const flat = c => ['m', 'r', 'g', 'b'].every(k => isId(c[k]));
-export function curveFn(pts) {
-  // monotone cubic through the points
-  if (isId(pts)) return x => x;
-  const n = pts.length,
-    X = pts.map(p => p[0]),
-    Y = pts.map(p => p[1]),
-    D = [],
-    M = [];
-  for (let i = 0; i < n - 1; i++) D.push((Y[i + 1] - Y[i]) / Math.max(1e-6, X[i + 1] - X[i]));
-  M.push(D[0]);
-  for (let i = 1; i < n - 1; i++) M.push(D[i - 1] * D[i] <= 0 ? 0 : (D[i - 1] + D[i]) / 2);
-  M.push(D[n - 2]);
-  for (let i = 0; i < n - 1; i++)
-    if (D[i] === 0) M[i] = M[i + 1] = 0;
-    else {
-      const a = M[i] / D[i],
-        b = M[i + 1] / D[i],
-        s = a * a + b * b;
-      if (s > 9) {
-        const t = 3 / Math.sqrt(s);
-        M[i] = t * a * D[i];
-        M[i + 1] = t * b * D[i];
-      }
-    }
-  return x => {
-    if (x <= X[0]) return Y[0];
-    if (x >= X[n - 1]) return Y[n - 1];
-    let i = 0;
-    while (x > X[i + 1]) i++;
-    const h = X[i + 1] - X[i],
-      t = (x - X[i]) / h,
-      t2 = t * t,
-      t3 = t2 * t;
-    return (
-      Y[i] * (2 * t3 - 3 * t2 + 1) +
-      h * M[i] * (t3 - 2 * t2 + t) +
-      Y[i + 1] * (3 * t2 - 2 * t3) +
-      h * M[i + 1] * (t3 - t2)
-    );
-  };
-}

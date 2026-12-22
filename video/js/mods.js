@@ -10,6 +10,7 @@ import * as titles from './titles.js';
 import * as captions from './captions.js';
 import * as sound from './sound.js';
 import * as timelineTools from './timeline-tools.js';
+import * as color from './color.js';
 
 // prettier-ignore
 export const MODS = [
@@ -22,4 +23,5 @@ export const MODS = [
   sound.mount,
   timelineTools.mount,
   exporting.mount,
+  color.mount,
 ];

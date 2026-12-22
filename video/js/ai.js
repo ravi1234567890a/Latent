@@ -768,18 +768,6 @@ export function autoColor(px) {
     vib: Math.round(clamp((0.35 - s.sat) * 90, 0, 25)),
   };
 }
-export function matchColor(px, ref) {
-  const a = stats(px),
-    b = stats(ref),
-    w = wb(a, b);
-  return {
-    temp: Math.round(w.temp),
-    tint: Math.round(w.tint),
-    exp: +clamp(Math.log2((Math.max(0.02, b.mid) / Math.max(0.02, a.mid)) ** 2.2), -2.5, 2.5).toFixed(2),
-    con: Math.round(clamp((b.sd / Math.max(0.02, a.sd) - 1) * 70, -60, 60)),
-    sat: Math.round(clamp((b.sat / Math.max(0.02, a.sat)) * 100, 30, 180)),
-  };
-}
 
 export async function silences(ch, th = -38, min = 0.45, pad = 0.12) {
   const h = 480,

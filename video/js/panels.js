@@ -212,12 +212,8 @@ export function buildPanels(A) {
         tabIndex: 0,
         'aria-label': m.name,
         title: m.credit || m.name,
-        onclick: () => 
-          MD.missing.has(m.id)
-            ? A.relink()
-            : mobile()
-              ? get().then(x => P.take(x))
-              : get().then(x => A.openSource(x)),
+        onclick: () =>
+          MD.missing.has(m.id) ? A.relink() : mobile() ? get().then(x => P.take(x)) : get().then(x => A.openSource(x)),
         onkeydown: e => {
           if (e.key === 'Enter' && e.target === e.currentTarget) act();
         },
@@ -305,7 +301,10 @@ export function buildPanels(A) {
             try {
               const n = await MD.probe(x, { kind: MD.kindOf(x) }),
                 w = A.unlike(m, n);
-              if (w && !(await confirmBox('Use this file?', `“${x.name}” is not like the one it replaces: ${w}.`, 'Use it')))
+              if (
+                w &&
+                !(await confirmBox('Use this file?', `“${x.name}” is not like the one it replaces: ${w}.`, 'Use it'))
+              )
                 return;
               await A.setMediaFile(m, x, n, true);
               A.commit('Replace file', A.view());
@@ -609,7 +608,12 @@ export function buildPanels(A) {
                 'https://github.com/YahiaAngelo/Film-Luts',
               ],
               ['Transitions', 'GL Transitions, by many authors', 'MIT', 'https://gl-transitions.com'],
-              ['Title motion', 'animate.css 3.7.2, by Daniel Eden', 'MIT', 'https://github.com/animate-css/animate.css'],
+              [
+                'Title motion',
+                'animate.css 3.7.2, by Daniel Eden',
+                'MIT',
+                'https://github.com/animate-css/animate.css',
+              ],
               ['Caption styles', 'pycaps, by Franco Zanardi', 'MIT', 'https://github.com/francozanardi/pycaps'],
               [
                 'Title templates',
@@ -1680,7 +1684,8 @@ export function buildPanels(A) {
                     for (const x of kindSel(false)) {
                       for (const e of p.fx) (x.fx ??= []).push({ ...structuredClone(e), id: uid() });
                       Object.assign((x.p ??= {}), p.p);
-                      for (const k of ['curves', 'hsl', 'lut']) if (p[k]) x[k] = structuredClone(p[k]);
+                      for (const k of ['curves', 'hsl', 'huec', 'ranges', 'lut'])
+                        if (p[k]) x[k] = structuredClone(p[k]);
                     }
                   });
               }),
@@ -1697,7 +1702,7 @@ export function buildPanels(A) {
       fx: structuredClone(c.fx || []),
       p: Object.fromEntries(COLOR.filter(k => c.p?.[k] !== undefined).map(k => [k, c.p[k]])),
     };
-    for (const k of ['curves', 'hsl', 'lut']) if (c[k]) p[k] = structuredClone(c[k]);
+    for (const k of ['curves', 'hsl', 'huec', 'ranges', 'lut']) if (c[k]) p[k] = structuredClone(c[k]);
     V.presets.push(p);
     try {
       localStorage.setItem('latent-video-presets', JSON.stringify(V.presets));
@@ -2084,6 +2089,7 @@ export function buildPanels(A) {
         { class: 'chips', style: { marginTop: '8px' } },
         [
           ['wave', 'Waveform'],
+          ['rgb', 'RGB waveform'],
           ['parade', 'Parade'],
           ['vector', 'Vectorscope'],
           ['hist', 'Histogram'],
@@ -2122,24 +2128,7 @@ export function buildPanels(A) {
           icon('wand-sparkles'),
           'Auto',
         ),
-        h(
-          'button',
-          {
-            class: 'b' + (V.ref ? ' on' : ''),
-            onclick: () => {
-              if (!V.ref) {
-                V.ref = A.C.read(192, 108).px.slice();
-                toast('Reference stored. Go to another clip and press Match.');
-                right();
-              } else {
-                const o = AI.matchColor(clipPixels(c) || A.C.read(192, 108).px, V.ref);
-                V.ref = null;
-                setAll('Match color', x => Object.assign((x.p ??= {}), o));
-              }
-            },
-          },
-          V.ref ? 'Match to reference' : 'Use as reference',
-        ),
+        P.matchButton?.(c),
         btn(
           c.colorOff ? 'eye-off' : 'eye',
           'Compare with and without color',
@@ -2158,7 +2147,7 @@ export function buildPanels(A) {
                 if (x.p) delete x.p[n];
                 if (x.k) delete x.k[n];
               }
-              for (const k of ['curves', 'hsl', 'lut', 'colorOff', 'log']) delete x[k];
+              for (const k of ['curves', 'hsl', 'huec', 'ranges', 'lut', 'colorOff', 'log']) delete x[k];
             }),
           { class: 'b' },
         ),
@@ -2725,104 +2714,7 @@ export function buildPanels(A) {
     draw();
     return box;
   };
-  P.scopes = force => {
-    const cv = $('#scope');
-    if (!cv || !cv.offsetParent || (S.playing && !force && mobile())) return;
-    const r = A.C.read(192, 108);
-    if (!r) return;
-    const x = cv.getContext('2d'),
-      W = 560,
-      H = 295,
-      d = r.px,
-      m = V.sm || 'wave',
-      im = x.createImageData(W, H),
-      D = im.data,
-      add = (X, Y, R, G, B) => {
-        const o = ((Y | 0) * W + (X | 0)) * 4;
-        if (o < 0 || o >= D.length) return;
-        D[o] = Math.min(255, D[o] + R);
-        D[o + 1] = Math.min(255, D[o + 1] + G);
-        D[o + 2] = Math.min(255, D[o + 2] + B);
-        D[o + 3] = 255;
-      };
-    const y = v => 8 + (H - 17) * (1 - v / 255);
-    if (m === 'hist') {
-      const h4 = [0, 1, 2].map(() => new Float32Array(256));
-      for (let i = 0; i < d.length; i += 4) for (let k = 0; k < 3; k++) h4[k][d[i + k]]++;
-      const mx = Math.max(...h4.map(a => [...a].sort((p, q) => q - p)[3])) || 1;
-      x.fillStyle = '#121213';
-      x.fillRect(0, 0, W, H);
-      x.globalCompositeOperation = 'lighter';
-      ['#b8433a', '#4c9444', '#3f6dba'].forEach((c, k) => {
-        x.fillStyle = c;
-        x.beginPath();
-        x.moveTo(0, H);
-        for (let i = 0; i < 256; i++) x.lineTo((i / 255) * W, H - Math.min(1, h4[k][i] / mx) * (H - 12));
-        x.lineTo(W, H);
-        x.fill();
-      });
-      x.globalCompositeOperation = 'source-over';
-      return;
-    }
-    for (let j = 0; j < 108; j++)
-      for (let i = 0; i < 192; i++) {
-        const o = (j * 192 + i) * 4,
-          R = d[o],
-          G = d[o + 1],
-          B = d[o + 2];
-        if (m === 'wave') {
-          const X = (i / 192) * W;
-          for (let k = 0; k < 2; k++) add(X + k, y(0.2126 * R + 0.7152 * G + 0.0722 * B), 34, 38, 34);
-        } else if (m === 'parade') {
-          const X = (i / 192) * (W / 3 - 8);
-          add(X + 4, y(R), 80, 22, 18);
-          add(X + W / 3 + 4, y(G), 20, 74, 20);
-          add(X + (W * 2) / 3 + 4, y(B), 26, 38, 92);
-        } else {
-          const cb = -0.1146 * R - 0.3854 * G + 0.5 * B,
-            cr = 0.5 * R - 0.4542 * G - 0.0458 * B;
-          add(W / 2 + cb * 1.1, H / 2 - cr * 1.1, 20 + R / 6, 20 + G / 6, 20 + B / 6);
-        }
-      }
-    x.putImageData(im, 0, 0);
-    x.globalCompositeOperation = 'destination-over';
-    x.fillStyle = '#121213';
-    x.fillRect(0, 0, W, H);
-    x.globalCompositeOperation = 'source-over';
-    x.strokeStyle = '#ffffff24';
-    x.fillStyle = '#8a8a8e';
-    x.font = '18px sans-serif';
-    if (m === 'vector') {
-      x.beginPath();
-      x.arc(W / 2, H / 2, 136, 0, 7);
-      x.stroke();
-      for (const [l, R, G, B] of [
-        ['R', 191, 0, 0],
-        ['Y', 191, 191, 0],
-        ['G', 0, 191, 0],
-        ['C', 0, 191, 191],
-        ['B', 0, 0, 191],
-        ['M', 191, 0, 191],
-      ]) {
-        const cb = -0.1146 * R - 0.3854 * G + 0.5 * B,
-          cr = 0.5 * R - 0.4542 * G - 0.0458 * B;
-        x.strokeRect(W / 2 + cb * 1.1 - 6, H / 2 - cr * 1.1 - 6, 12, 12);
-        x.fillText(l, W / 2 + cb * 1.3 - 6, H / 2 - cr * 1.25 + 6);
-      }
-      x.beginPath();
-      x.moveTo(W / 2, H / 2);
-      x.lineTo(W / 2 - 74, H / 2 - 104);
-      x.stroke();
-    } else
-      for (const v of [0, 25, 50, 75, 100]) {
-        const Y = y(v * 2.55);
-        x.beginPath();
-        x.moveTo(0, Y);
-        x.lineTo(W, Y);
-        x.stroke();
-        x.fillText(v, 4, clamp(Y - 3, 16, H));
-      }
-  };
+  P.scopes = () => {}; // drawn by color.js
 
   // ----- sound: clip, track and master in one panel
   V.sound = b => {
@@ -3679,6 +3571,7 @@ export function buildPanels(A) {
     listSearch,
     cardFor,
     clipPixels,
+    setParam,
     vals: () => vals,
   };
   for (const mount of MODS) mount(A, P, P.kit);
