@@ -44,6 +44,16 @@ export const SECTIONS = {
       S('cSat', 'Curve saturation', 0, 100, 100),
     ],
   },
+  hdr: {
+    label: 'HDR',
+    icon: 'sun-medium',
+    sliders: [
+      S('hdrMax', 'HDR limit', 0.5, 4, 2, { step: 0.1 }),
+      S('sdrEv', 'Brightness', -100, 100),
+      S('sdrHi', 'Highlights', -100, 100),
+      S('sdrCon', 'Contrast', -100, 100),
+    ],
+  },
   mixer: {
     label: 'Color mixer',
     icon: 'palette',
@@ -222,6 +232,7 @@ export const defaults = () => ({
   guides: [],
   lightV: 2,
   curveV: 2,
+  hdr: false,
 });
 export const maskDefaults = () => ({
   ...DEF,
@@ -266,6 +277,7 @@ export function effective(p) {
   if (a.curve !== 1) e.curves = Object.fromEntries(Object.entries(p.curves).map(([k, c]) => [k, mixCurve(c, a.curve)]));
   if (a.mixer !== 1)
     e.points = (p.points || []).map((q) => ({ ...q, h: q.h * a.mixer, s: q.s * a.mixer, l: q.l * a.mixer, v: (q.v || 0) * a.mixer }));
+  if (!a.hdr) e.hdr = false;
   if (!a.optics) e.lensOn = false;
   if (p.off?.masks) e.masks = [];
   if (p.off?.heals) e.heals = [];
@@ -281,6 +293,7 @@ export const GROUPS = {
 };
 GROUPS.light.keys.push('lightV');
 GROUPS.curve.keys.push('curves', 'curveV');
+GROUPS.hdr.keys.push('hdr');
 GROUPS.mixer.keys.push('points');
 GROUPS.blur.keys.push('bokeh');
 GROUPS.optics.keys.push('lens', 'lensOn');

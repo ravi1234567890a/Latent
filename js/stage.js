@@ -5,6 +5,7 @@ import { mapping, cropInside } from './geometry.js';
 import { h, $, clamp, canvas, toast, uid, icon, debounce } from './util.js';
 import { rgb2lab, decS, spline } from './engine.js';
 import { wbFrom } from './recipes.js';
+import { hdrCanvas, showHdr, hdrHistogram } from './light-hdr.js';
 import { curveInput } from './light-curve.js';
 import { beforeCurve } from './light-tone.js';
 import { emit, lib } from './store.js';
@@ -68,7 +69,7 @@ export function mountStage(el) {
   wrap = h('div.wrap');
   refBox = h('div.refbox', { hidden: true });
   root.append(refBox, wrap);
-  wrap.append(engine().cv, bcv, svg, splitBar, cur, busy, info);
+  wrap.append(engine().cv, hdrCanvas, bcv, svg, splitBar, cur, busy, info);
   engine().cv.classList.add('main');
   new ResizeObserver(() => draw()).observe(wrap);
   gestures();
@@ -232,10 +233,11 @@ function paint() {
       W,
       H,
       fast: wantFast,
-      show: D.before ? 0 : D.peek ? D.peek : D.clip ? 3 : D.proof ? 4 : mk ? [0, 1, 2, 5][D.showMask] : 0,
+      show: D.before ? 0 : D.peek ? D.peek : D.hdrMap ? 8 : D.clip ? 3 : D.proof ? 4 : mk ? [0, 1, 2, 5][D.showMask] : 0,
       maskId: D.mask?.id,
       ov: D.ov,
     });
+    showHdr(D, g.p, { view, W, H, fast: wantFast }, E.cv);
     emit('drawn', g);
   } catch (e) {
     console.error(e);
@@ -280,7 +282,8 @@ export const scope = debounce(() => {
     x = scopeEl.getContext('2d');
   x.clearRect(0, 0, cw, ch);
   const mode = lib.settings.scope || 'hist';
-  if (mode === 'hist') {
+  if (mode === 'hist' && p.hdr) hdrHistogram(x, cw, ch, E.floats(D.s, p, W, H, { out: 3, fast: true }), p.hdrMax);
+  else if (mode === 'hist') {
     const b = [0, 1, 2, 3].map(() => new Float32Array(256));
     let lo = 0,
       hi = 0;
