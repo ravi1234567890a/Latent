@@ -61,7 +61,10 @@ export const fileId = m => m.file || m.id;
 export const setFile = (id, blob) => {
   files.set(id, blob);
   for (const k of [id, id + '#p']) {
-    opened.get(k)?.then(o => o.input?.dispose?.()).catch(() => {});
+    opened
+      .get(k)
+      ?.then(o => o.input?.dispose?.())
+      .catch(() => {});
     opened.delete(k);
   }
   missing.delete(id);
@@ -179,7 +182,12 @@ export function openMedia(m, proxy) {
         v,
         a,
         vs: v && (await v.canDecode()) ? shiftV(new MB.VideoSampleSink(v), base) : null,
-        as: a && (await a.canDecode()) ? shiftA(new MB.AudioBufferSink(a), base) : a && !('AudioDecoder' in window) ? wholeSink(blob) : null,
+        as:
+          a && (await a.canDecode())
+            ? shiftA(new MB.AudioBufferSink(a), base)
+            : a && !('AudioDecoder' in window)
+              ? wholeSink(blob)
+              : null,
         turn: v ? (v.rotation / 90) | 0 : 0,
         t0: v ? await v.getFirstTimestamp() : 0,
       };
@@ -681,7 +689,7 @@ export async function makeProxy(m, onp) {
 
 // ---- smooth scrubbing: small copies of decoded frames, so dragging back and forth does not decode again
 const SIDE = phone ? 640 : 960, // longest side of a kept frame
-  FAST = 0.15, // seconds of source per move; above this a drag shows key frames only
+  FAST = 6, // seconds of source per second; above this a drag shows key frames only
   KEEP = phone ? 80 : 120; // about 75 MB on phones, 250 MB on computers
 
 class FrameCache {
@@ -783,7 +791,8 @@ export class Scrubber {
     this.cache = new FrameCache(F.comp);
     this.jobs = new Map(); // media id -> running backward fill
     this.last = new Map(); // clip id -> source time last shown
-    this.step = 0;
+    this.speed = 0;
+    this.cost = 0.004; // seconds to prepare one frame, measured
     F.scrub = this;
   }
   clear() {
@@ -813,27 +822,36 @@ export class Scrubber {
       this.ahead(m, v);
       return true;
     }
-    const fast = Math.abs(this.step) > FAST;
-    k.alt = this.cache.get(m.id, v.t, fast ? 1.2 : 0.5);
+    this.near(v);
     return false;
   }
-  // How far the source time moves from one request to the next, smoothed. Negative means backward.
+  near(v) {
+    const m = this.simple(v),
+      k = m && this.F.map.get(v.c.id);
+    if (k && !k.covers(v.t)) k.alt = this.cache.get(m.id, v.t, Math.abs(this.speed) > FAST ? 1.2 : 0.5) || k.alt;
+  }
+  // Seconds of source passed per second of dragging, smoothed. Negative means backward.
   pace(v) {
-    const d = v.t - (this.last.get(v.c.id) ?? v.t);
+    const now = performance.now(),
+      d = v.t - (this.last.get(v.c.id) ?? v.t),
+      n = (d * 1000) / Math.max(8, now - (this.when || 0));
+    if (!this.last.has(v.c.id)) this.last.set(v.c.id, v.t);
+    if (!d) return;
+    this.when = now;
     this.last.set(v.c.id, v.t);
-    if (d) this.step = d * this.step > 0 ? this.step * 0.6 + d * 0.4 : d;
+    this.speed = d * this.speed > 0 ? this.speed * 0.6 + n * 0.4 : n;
   }
   // Decodes what show() could not find.
   fetch(v) {
     const m = this.simple(v);
-    if (m && Math.abs(this.step) > FAST) return this.jump(m, v);
-    return m && this.step < 0 ? this.fill(m, v.t) : this.F.want(v.c, v.t);
+    if (m && Math.abs(this.speed) > FAST) return this.jump(m, v);
+    return m && this.speed < 0 ? this.fill(m, v.t) : this.F.want(v.c, v.t);
   }
   // Going backward: get the next stretch before it is needed.
   ahead(m, v) {
-    const t = v.t - Math.max(0.35, -this.step * 4);
-    if (this.step < 0 && this.step > -FAST && t > 0 && !this.jobs.has(m.id) && !this.cache.get(m.id, t))
-      this.fill(m, t, 0.6);
+    const t = v.t - Math.max(0.3, -this.speed * 0.35);
+    if (this.speed < 0 && this.speed > -FAST && t > 0 && !this.jobs.has(m.id) && !this.cache.get(m.id, t))
+      this.fill(m, t, 1.2);
   }
   // Fast drag: the key frame before t is one decode away. The exact frame follows when the drag rests.
   async jump(m, v) {
@@ -854,7 +872,7 @@ export class Scrubber {
     s.close();
     f.tex = this.scratch = this.F.comp.upload(this.scratch, vf);
     vf.close();
-    this.cache.add(m.id, f, o.turn);
+    return this.cache.add(m.id, f, o.turn);
   }
   // Decodes from the key frame before t up to t once, and keeps the frames near t.
   fill(m, t, span = 0.25) {
@@ -870,16 +888,25 @@ export class Scrubber {
     const o = await openMedia(m, this.F.proxy);
     if (!o.vs) return;
     const key = await this.key(o, t),
-      gap = Math.abs(this.step) / 2, // a fast drag skips frames anyway, so keep fewer over a longer stretch
-      from = Math.max(key?.timestamp ?? 0, t - Math.max(span, gap * 16), 0);
-    let kept = -1e9;
+      // Keep only as many frames as the drag shows and this device can prepare in time.
+      gap = Math.abs(this.speed) * Math.max(1 / 120, this.cost * 1.3),
+      from = Math.max(key?.timestamp ?? 0, t - Math.max(span, gap * 16), 0),
+      t0 = performance.now();
+    let last = null,
+      n = 0;
     for await (const s of o.vs.samples(from, t + 1e-3)) {
-      const e = s.timestamp + (s.duration || 0.033);
-      if ((s.timestamp - kept < gap && e <= t) || this.cache.get(m.id, s.timestamp + 1e-3)) s.close();
-      else {
-        kept = s.timestamp;
-        this.keep(m, o, s);
+      const end = s.timestamp + (s.duration || 0.033),
+        due = !last || s.timestamp - last.ts >= gap || end > t;
+      n++;
+      if (!due) {
+        s.close();
+        continue;
       }
+      const had = this.cache.get(m.id, s.timestamp + 1e-3);
+      if (last) last.dur = Math.max(last.dur, s.timestamp - last.ts); // stands in for the ones left out
+      if (had) s.close();
+      last = had || this.keep(m, o, s);
     }
+    if (n > 5) this.cost = this.cost * 0.5 + ((performance.now() - t0) / 1000 / n) * 0.5;
   }
 }

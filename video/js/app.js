@@ -195,9 +195,12 @@ export const A = (window.latentVideo = {
     const vis = visibleClips(this.q, f, this.seqOf),
       miss = vis.filter(v => !this.scrub.show(v));
     if (!miss.length) return;
-    const got = Promise.all(miss.map(v => this.scrub.fetch(v)));
-    if (await Promise.race([got.then(() => 0), new Promise(r => setTimeout(r, 30, 1))])) this.paint(f);
-    await got;
+    const got = Promise.all(miss.map(v => this.scrub.fetch(v))).then(() => 0);
+    // Meanwhile, show the closest frame there is for wherever the playhead is by now.
+    while (await Promise.race([got, new Promise(r => setTimeout(r, 32, 1))])) {
+      for (const v of visibleClips(this.q, this.S.f, this.seqOf)) this.scrub.near(v);
+      this.paint(this.S.f);
+    }
     for (const v of miss) this.scrub.show(v);
   },
   peekAt(f) {
@@ -988,7 +991,12 @@ export const A = (window.latentVideo = {
           this.refresh(true);
           continue;
         }
-        if (m.mute) toast(`${f.name} has ${m.mute} sound, which this browser cannot play. The picture was imported without it.`, null, 8000);
+        if (m.mute)
+          toast(
+            `${f.name} has ${m.mute} sound, which this browser cannot play. The picture was imported without it.`,
+            null,
+            8000,
+          );
         MD.setFile(m.id, f);
         this.p.media.push(m);
         added.push(m);

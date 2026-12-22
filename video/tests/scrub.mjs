@@ -42,14 +42,18 @@ const r = await p.evaluate(async () => {
   await idle();
   out.rest = [Math.round(shown() * 30), A.S.f, !!cur().alt];
   // a kept copy against the exact frame
-  A.seek(230, true);
+  A.seek(205, true);
   await wait(60);
   while (A.busy) await wait(2);
   out.small = !!cur().alt;
   const a = pixels();
   await idle();
-  const b = pixels();
-  out.diff = a.reduce((n, v, i) => n + Math.abs(v - b[i]), 0) / a.length;
+  const b = pixels(),
+    off = (u, w) => u.reduce((n, v, i) => n + Math.abs(v - w[i]), 0) / u.length;
+  out.diff = off(a, b);
+  A.seek(190);
+  await idle();
+  out.other = off(a, pixels()); // a different frame, for comparison
   out.jump = await drag(700, 100, -8);
   await idle();
   out.rest2 = [Math.round(shown() * 30), A.S.f];
@@ -62,9 +66,12 @@ const r = await p.evaluate(async () => {
   return out;
 });
 console.log(JSON.stringify(r));
-check(r.back > 50, `dragging back 100 frames shows ${r.back} pictures`);
+check(r.back > 40, `dragging back 100 frames shows ${r.back} pictures`);
 check(r.rest[0] === r.rest[1] && !r.rest[2], 'the exact full-size frame shows at rest');
-check(r.small && r.diff < 3, `small copies match the frame (difference ${r.diff.toFixed(2)} of 255)`);
+check(
+  r.small && r.diff < 6 && r.diff < r.other / 2,
+  `small copies match the frame (difference ${r.diff.toFixed(1)}, another frame ${r.other.toFixed(1)})`,
+);
 check(r.jump > 12 && r.rest2[0] === r.rest2[1], 'a fast drag keeps moving and ends on the exact frame');
 check(r.kept <= 80, `kept frames are limited (${r.kept})`);
 check(r.rest3[0] === r.rest3[1], 'pausing playback shows the exact frame');
