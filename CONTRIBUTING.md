@@ -22,10 +22,10 @@ The photo owner merges everything outside `video/`. The video owner merges `vide
 | Masking | `js/ai.js`, `js/ai-worker.js` | Masks tool in `panels.js`; brush and overlay in `stage.js` |
 | Retouching | `js/heal.js`, `js/heal-worker.js` | Retouch tool in `panels.js`; `openEyes` in `dialogs.js` |
 | Sharpening and noise | new `js/detail-*.js` | Detail code in `engine.js` and `shaders.js`; Detail section in `panels.js`; `upscaleDlg` in `dialogs.js` |
-| Crop and lens | `js/geometry.js`, `data/lenses.json` | Crop tool in `panels.js` and `stage.js`; `solveUpright` in `merge.js` |
+| Crop, lens, lens blur and merges | `js/geometry.js`, `data/lenses.json`, `js/merge.js`, `js/cv-worker.js` | Crop tool in `panels.js` and `stage.js`; Optics, Geometry and Lens blur sections in `panels.js`; the bokeh shader; `mergeDlg` in `dialogs.js` |
 | Presets | `js/recipes.js`, `looks/`, `data/luts.json` | Presets tool in `panels.js` |
 | Library and search | `js/library.js`, `js/views.js` | `compare`, `duplicates` in `dialogs.js` |
-| Import, export and sharing | `js/export.js`, `js/connect.js`, `js/merge.js` | import, export and merge dialogs in `dialogs.js` |
+| Import, export and sharing | `js/export.js`, `js/connect.js` | import and export dialogs in `dialogs.js` |
 | Phone layout and design | `css/app.css`, `index.html`, `js/icons.js` | top bar, tool strip and view switching in `main.js`; buttons, menus, dialogs and toasts in `util.js`; small layout and touch edits in `panels.js`, `stage.js` and `library.js` |
 | Speed and reliability | `js/store.js`, `js/core.js` | render scheduling in `engine.js` and `stage.js` |
 
@@ -34,6 +34,7 @@ Ask the photo owner before you:
 - change `js/main.js`, `js/params.js`, `js/util.js` or `index.html` in more than a few lines
 - rename or remove an exported function
 - change what is saved in the browser's database, or the meaning of an existing setting. Photos people have already edited must look the same after an update.
+- add more than four files in total. The hosted page allows 256 files, and we are close to that.
 - add a file over 5 MB or a new dependency
 
 Put new code in a new module and import it where it is needed. Two branches adding a block to the same long file is the most common conflict.

@@ -2,6 +2,7 @@
 import { clamp, lerp, clone, uid } from './util.js';
 import { defaults, HUES, SLIDER, lin } from './params.js';
 import { encS, decS, rgb2lab } from './engine.js';
+import { stampPreset } from './light-tone.js';
 
 const pct = (a, q) => a[clamp((a.length * q) | 0, 0, a.length - 1)];
 export function autoTone(s) {
@@ -295,6 +296,10 @@ const X = {
   temp: 'IncrementalTemperature',
   tint: 'IncrementalTint',
   pSh: 'ParametricShadows',
+  pS1: 'ParametricShadowSplit',
+  pS2: 'ParametricMidtoneSplit',
+  pS3: 'ParametricHighlightSplit',
+  cSat: 'CurveRefineSaturation',
   pDa: 'ParametricDarks',
   pLi: 'ParametricLights',
   pHi: 'ParametricHighlights',
@@ -386,7 +391,7 @@ export function parsePreset(text, file) {
   }
   if (/true/i.test(v.ConvertToGrayscale || '') || v.Treatment === 'Black & White') p.mono = true;
   if (!Object.keys(p).length) throw new Error(`${file} has no settings this editor can use.`);
-  return { id: uid(), group: 'Imported', name, p };
+  return { id: uid(), group: 'Imported', name, p: stampPreset(p, true) };
 }
 const escx = (s) => String(s).replace(/[<>&"']/g, (c) => `&#${c.charCodeAt(0)};`);
 export function toXMP(p, name) {
