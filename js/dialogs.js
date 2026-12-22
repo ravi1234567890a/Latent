@@ -3,11 +3,11 @@ import { upscale as enlarge } from './detail-enlarge.js';
 import { app, engine, load, withPhoto, prepare, commit, renderCanvas, refreshThumb, batch, unpin, AI } from './core.js';
 import { D, refresh, setBusy } from './stage.js';
 import { lib, addPhoto, dbPut, dbKeys, thumbURL, saveKV, savePhoto, emit } from './store.js';
-import { ACCEPT, RAW_EXT, IMG_EXT, kindOf, readExif, rawThumb, decode } from './decode.js';
+import { ACCEPT, RAW_EXT, IMG_EXT, kindOf, readExif, rawThumb, decode, MAXDIM } from './decode.js';
 import { L, selected, refreshLib, setAll, rateRow, phash, ham, go, analyze } from './library.js';
 import { matchTo, allPresets, presetRecipe } from './panels.js';
 import { EXPORT_DEF, FORMATS, exportOne, saveAll, nameFor } from './export.js';
-import { complete, defaults } from './params.js';
+import { complete, defaults, effective } from './params.js';
 import { h, btn, tbtn, toast, dialog, job, clone, uid, canvas, toBlob, clamp, sleep, fmtShutter } from './util.js';
 
 const sha = async (b) => [...new Uint8Array(await crypto.subtle.digest('SHA-1', b))].map((x) => x.toString(16).padStart(2, '0')).join('');
@@ -662,7 +662,7 @@ export function exportDlg() {
 export function mergeDlg() {
   const rs = selected();
   if (rs.length < 2) return toast('Select two or more photos to merge.');
-  const o = { align: true, deghost: true, projection: 'cylindrical', warp: 100 };
+  const o = { align: true, deghost: true, projection: 'auto', warp: 100 };
   const ck = (l, k) =>
     h(
       'label.ck',
@@ -703,8 +703,10 @@ export function mergeDlg() {
               o.projection = e.target.value;
             },
           },
+          h('option', { value: 'auto' }, 'Automatic'),
+          h('option', { value: 'spherical' }, 'Very wide or several rows (spherical)'),
           h('option', { value: 'cylindrical' }, 'Wide (cylindrical)'),
-          h('option', { value: 'perspective' }, 'Flat (perspective)'),
+          h('option', { value: 'perspective' }, 'Flat, straight lines (perspective)'),
         ),
       ),
       h(
@@ -747,6 +749,22 @@ async function runMerge(kind, rs, o) {
       } finally {
         rs.forEach(unpin);
       }
+    } else if (kind === 'pano') {
+      const load = (i, long) =>
+        withPhoto(rs[i], async (s) => ({ size: engine().size(s, effective(rs[i].p)), canvas: await renderCanvas(rs[i], long) }));
+      const m = await M.mergePano(rs.length, load, {
+        ...o,
+        side: MAXDIM,
+        area: MAXDIM > 4096 ? 6e7 : 1.6e7,
+        signal: j.signal,
+        onp: (v) => j.set(v),
+      });
+      rec = await addResult(await toBlob(m.canvas, 'image/jpeg', 0.95), nm + '-pano.jpg', rs[0], { w: m.canvas.width, h: m.canvas.height });
+      const left = m.total - m.used;
+      toast(
+        `Stitched ${m.used} of ${m.total} photos.` + (left ? ` ${left === 1 ? 'One did' : left + ' did'} not overlap the others.` : ''),
+        5000,
+      );
     } else {
       const cv = [];
       const long = rs.length > 6 ? 1600 : 2400;
@@ -754,29 +772,20 @@ async function runMerge(kind, rs, o) {
         cv.push(await renderCanvas(r, long));
         j.set((0.1 * cv.length) / rs.length);
       }
-      if (kind === 'pano') {
-        const m = await M.mergePano(cv, { ...o, onp: (v) => j.set(v) });
-        rec = await addResult(await toBlob(m.canvas, 'image/jpeg', 0.95), nm + '-pano.jpg', rs[0], {
-          w: m.canvas.width,
-          h: m.canvas.height,
-        });
-        toast(`Stitched ${m.used} of ${m.total} photos.`, 5000);
-      } else {
-        const w = cv[0].width,
-          hh = cv[0].height;
-        const c2 = cv.map((c) => {
-          if (c.width === w && c.height === hh) return c;
-          const t = canvas(w, hh);
-          t.getContext('2d').drawImage(c, 0, 0, w, hh);
-          return t;
-        });
-        const c = await M.mergeFocus(c2, { onp: (v) => j.set(v) });
-        rec = await addResult(await toBlob(c, 'image/jpeg', 0.95), nm + '-focus.jpg', rs[0], { w: c.width, h: c.height });
-      }
+      const w = cv[0].width,
+        hh = cv[0].height;
+      const c2 = cv.map((c) => {
+        if (c.width === w && c.height === hh) return c;
+        const t = canvas(w, hh);
+        t.getContext('2d').drawImage(c, 0, 0, w, hh);
+        return t;
+      });
+      const c = await M.mergeFocus(c2, { onp: (v) => j.set(v) });
+      rec = await addResult(await toBlob(c, 'image/jpeg', 0.95), nm + '-focus.jpg', rs[0], { w: c.width, h: c.height });
     }
     if (rec) emit('goto', rec);
   } catch (e) {
-    toast(e.message, 7000);
+    if (e.name !== 'AbortError') toast(e.message, 7000);
   }
   j.done();
 }
