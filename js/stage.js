@@ -845,7 +845,9 @@ export function bumpBrush(k) {
   emit('brush');
 }
 const brushR = () => ((D.tool === 'retouch' ? D.retouch.size : D.brush.size) / 100) * 0.5;
-const brushing = () => !D.pick && (D.tool === 'retouch' || (D.tool === 'masks' && D.comp && (D.comp.type === 'brush' || D.refine)));
+const brushing = () =>
+  !D.pick &&
+  ((D.tool === 'retouch' && D.retouch.mode !== 'portrait') || (D.tool === 'masks' && D.comp && (D.comp.type === 'brush' || D.refine)));
 function hover(x, y, e) {
   const on = brushing() && e.pointerType !== 'touch' && !e.target.closest?.('[data-h]');
   cur.hidden = !on;

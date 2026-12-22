@@ -1,7 +1,9 @@
 // The Retouch panel.
 import { D, draw, overlay, refresh, setBusy } from './stage.js';
 import { emit } from './store.js';
-import { h, tbtn, confirmDlg } from './util.js';
+import { h, tbtn, confirmDlg, toast, uid } from './util.js';
+import { engine } from './core.js';
+import { faces } from './ai.js';
 import { WAYS } from './erase.js';
 import { isNew, removeSpot, removeFound } from './retouch-stage.js';
 
@@ -11,6 +13,7 @@ export const connectRetouch = (o) => (ui = o);
 
 const MODES = [
   ['remove', 'Remove', 'eraser'],
+  ['portrait', 'Portrait', 'smile'],
   ['heal', 'Heal', 'bandage'],
   ['clone', 'Clone', 'stamp'],
   ['redeye', 'Red eye', 'eye'],
@@ -19,6 +22,7 @@ const MODES = [
 const HINTS = {
   remove: 'Paint over anything you want gone, with its shadow. It is rebuilt from the rest of the photo, on your device.',
   object: 'Draw a line across a thing, or a loop around it. Its edges are found for you.',
+  portrait: 'Pores and the shape of the face are kept. Remove single blemishes with the button below.',
   heal: 'Copies texture from nearby and matches color and light.',
   clone: 'Copies pixels exactly from another spot. Drag the dashed circle to choose where.',
   redeye: 'Tap the red pupil.',
@@ -88,6 +92,120 @@ function spotCard(p) {
     ),
   );
 }
+// ---------- portrait ----------
+const SLIDERS = [
+  ['skin', 'Smooth skin'],
+  ['tone', 'Even skin tone'],
+  ['shine', 'Reduce shine'],
+  ['under', 'Brighten under eyes'],
+  ['teeth', 'Whiten teeth'],
+  ['eyes', 'Brighten eyes'],
+];
+const NATURAL = { skin: 35, tone: 30, shine: 30, under: 35, teeth: 30, eyes: 20 };
+const centre = (f) => [f.box[0] + f.box[2] / 2, f.box[1] + f.box[3] / 2, f.box[2]].map((v) => +v.toFixed(4));
+let facesOf = null;
+async function lookForFaces() {
+  const s = D.s,
+    R = D.retouch;
+  R.faces = null;
+  R.who = -1;
+  facesOf = s;
+  setBusy('Looking for faces');
+  let f = [];
+  try {
+    f = await faces(engine(), s);
+  } catch (e) {
+    toast(e.message, 5000);
+  } finally {
+    setBusy('');
+  }
+  if (D.s !== s) return;
+  R.faces = f;
+  overlay();
+  ui.build();
+}
+const entryFor = (f) => {
+  const c = centre(f);
+  return D.rec.p.heals.find((q) => q.mode === 'portrait' && Math.hypot(q.face[0] - c[0], q.face[1] - c[1]) < c[2] * 0.4);
+};
+function portraitCard() {
+  const { slider, chips, row, hint, changed, build } = ui,
+    R = D.retouch;
+  if (facesOf !== D.s) {
+    lookForFaces();
+    return hint('Looking for faces');
+  }
+  if (!R.faces) return hint('Looking for faces');
+  if (!R.faces.length) return hint('No faces found in this photo.');
+  const who = R.who >= 0 && R.faces[R.who] ? [R.faces[R.who]] : R.faces;
+  let timer;
+  const set = (o) => {
+    for (const f of who) {
+      let q = entryFor(f);
+      if (!q) D.rec.p.heals.push((q = { id: uid(), mode: 'portrait', label: 'Portrait', face: centre(f) }));
+      Object.assign(q, o);
+    }
+  };
+  const finish = async (label) => {
+    clearTimeout(timer);
+    const p = D.rec.p;
+    p.heals = p.heals.filter((q) => q.mode !== 'portrait' || SLIDERS.some(([k]) => q[k]));
+    await refresh();
+    changed(label, ['heals']);
+  };
+  const view = {};
+  for (const [k] of SLIDERS)
+    Object.defineProperty(view, k, {
+      get: () => entryFor(who[0])?.[k] || 0,
+      set: (v) => set({ [k]: v }),
+    });
+  return [
+    R.faces.length > 1 &&
+      chips(
+        [[-1, 'Everyone'], ...R.faces.map((_, i) => [i, 'Face ' + (i + 1)])],
+        () => R.who,
+        (v) => {
+          R.who = +v;
+          build();
+          overlay();
+        },
+        '.scroll',
+      ),
+    SLIDERS.map(([key, label]) =>
+      slider({ key, label, min: 0, max: 100, step: 1, def: 0 }, () => view, {
+        live: false,
+        input: () => {
+          clearTimeout(timer);
+          timer = setTimeout(refresh, 220);
+        },
+        done: () => finish(label),
+      }),
+    ),
+    row(
+      tbtn(
+        'Natural polish',
+        async () => {
+          set(NATURAL);
+          await finish('Natural polish');
+          build();
+        },
+        '.pri',
+        'wand-sparkles',
+      ),
+      who.some(entryFor) &&
+        tbtn(
+          'Reset',
+          async () => {
+            set(Object.fromEntries(SLIDERS.map(([k]) => [k, 0])));
+            await finish('Reset portrait');
+            build();
+          },
+          '',
+          'rotate-ccw',
+        ),
+    ),
+  ];
+}
 function peopleCard() {
   const { row, hint, build } = ui,
     n = D.found.filter((f) => f.on).length;
@@ -137,9 +255,11 @@ export function retouchTool({ spots, redEyes }) {
           build();
         },
       ),
+    R.mode === 'portrait' && portraitCard(),
     hint(HINTS[R.mode === 'remove' && R.pick === 'object' ? 'object' : R.mode]),
     spotCard(p),
-    !(R.mode === 'remove' && R.pick === 'object' && R.edit === 'new') &&
+    R.mode !== 'portrait' &&
+      !(R.mode === 'remove' && R.pick === 'object' && R.edit === 'new') &&
       slider({ key: 'size', label: 'Brush size', min: 0.3, max: 30, step: 0.1, def: 3 }, () => R, quiet),
     ['heal', 'clone'].includes(R.mode) && [
       slider({ key: 'feather', label: 'Feather', min: 0, max: 100, step: 1, def: 40 }, () => R, quiet),
