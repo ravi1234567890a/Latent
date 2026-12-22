@@ -200,6 +200,13 @@ export function guided(I, P, w, h, r, eps) {
   return [boxf(a, w, h, r), boxf(b, w, h, r)];
 }
 
+const SMOOTH = 0.05; // color differences above about this size count as real edges
+const usesSmooth = (p) => {
+  if ((p.mixV ?? 1) < 2) return false;
+  if (p.points?.some((q) => q.h || q.s || q.l || q.v)) return true;
+  return [0, 1, 2, 3, 4, 5, 6, 7].some((i) => (p.mono ? p['bw' + i] : p['hue' + i] || p['sat' + i] || p['lum' + i]));
+};
+
 export class Engine {
   constructor() {
     this.cv = canvas(16, 16);
@@ -600,6 +607,8 @@ export class Engine {
       pc: pad((q) => [...q.lab, q.r / 100]),
       pr: pad((q) => [q.rh, q.rs, q.rl, 50].map((v) => 2 ** (((v ?? 50) - 50) / 25))),
       viz: 0,
+      smoOn: false,
+      smo: this.black,
       pa: pad((q) => [q.h / 100, q.s / 100, q.l / 100, (q.v || 0) / 100]),
       tint: [0, td[0] * 0.14, td[1] * 0.14, (p.tintS || 0) / 100],
       moire: p.moire / 100,
@@ -680,11 +689,18 @@ export class Engine {
       B = this.run('blur2', { t: a.t, dir: [0, dpx[1]], sg, first: false }, this.get(w, h));
       this.put(a);
     }
+    let S = null;
+    const smooth = (q) => {
+      if (!usesSmooth(q)) return {};
+      S ||= this.mixSmooth(T, w, h, sc, o.fast);
+      return { smoOn: true, smo: S.t };
+    };
     let C = this.run(
       'color',
       {
         ...this.colorU(p, s, false, 0),
         viz: viz && !viz.mask ? viz.n : 0,
+        ...smooth(p),
         t: T.t,
         orig: T.t,
         bl: B?.t || this.black,
@@ -705,6 +721,7 @@ export class Engine {
         {
           ...this.colorU({ ...m.p, sharpD: p.sharpD, sharpM: p.sharpM }, s, true, p.exposure, p.hdr ? 2 ** p.hdrMax : 1),
           viz: viz?.mask === m.id ? viz.n : 0,
+          ...smooth(m.p),
           t: C.t,
           orig: T.t,
           bl: B?.t || this.black,
@@ -743,8 +760,19 @@ export class Engine {
       this.put(C);
       C = D;
     }
-    this.put(T, B);
+    this.put(T, B, S);
     return C;
+  }
+  // A copy with the same brightness but smoothed color. Real color edges stay. Steps are in photo pixels, sized for JPEG blocks.
+  mixSmooth(T, w, h, sc, fast) {
+    const k = Math.max(0.5, Math.min(1, sc));
+    let A = T;
+    for (const st of fast || sc < 0.4 ? [2, 5] : [1, 3, 6]) {
+      const B = this.run('nr', { t: A.t, px: [1 / w, 1 / h], st: st * k, kl: 1e-4, kc: SMOOTH }, this.get(w, h));
+      if (A !== T) this.put(A);
+      A = B;
+    }
+    return A;
   }
   bokehR(s) {
     return Math.max(s.w, s.h) * 0.022;

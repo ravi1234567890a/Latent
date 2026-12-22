@@ -234,6 +234,7 @@ export const defaults = () => ({
   lightV: 2,
   curveV: 2,
   hdr: false,
+  mixV: 2,
 });
 export const maskDefaults = () => ({
   ...DEF,
@@ -248,6 +249,7 @@ export const maskDefaults = () => ({
   amt: {},
   lightV: 2,
   curveV: 2,
+  mixV: 2,
 });
 export const isLin = (c) => c.length === 2 && !c[0][0] && !c[0][1] && c[1][0] === 1 && c[1][1] === 1;
 // Bring an older or partial recipe up to date.
@@ -295,6 +297,7 @@ export const GROUPS = {
 GROUPS.light.keys.push('lightV');
 GROUPS.curve.keys.push('curves', 'curveV');
 GROUPS.hdr.keys.push('hdr');
+GROUPS.mixer.keys.push('mixV');
 GROUPS.mixer.keys.push('points');
 GROUPS.blur.keys.push('bokeh');
 GROUPS.optics.keys.push('lens', 'lensOn');
@@ -324,7 +327,7 @@ export const isEdited = (p) => !!p && changedGroups(p).length > 0;
 export function mixRecipe(a, b, t) {
   const o = clone(a);
   for (const k in b) {
-    if (k === 'lightV' || k === 'curveV') o[k] = b[k];
+    if (k === 'lightV' || k === 'curveV' || k === 'mixV') o[k] = b[k];
     else if (typeof b[k] === 'number' && typeof a[k] === 'number' && k !== 'orient') {
       let v = lerp(a[k], b[k], t);
       if (/^g[smhg]H$/.test(k)) v = b[k];
