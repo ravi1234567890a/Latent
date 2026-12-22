@@ -237,6 +237,21 @@ export async function probe(file, m) {
   if (!v && !m.hasAudio) throw new Error('No picture or sound that this browser can decode.');
   return m;
 }
+export const kindOf = f =>
+  f.type.startsWith('image/') || /\.(jpe?g|png|webp|gif|avif|bmp|heic|heif)$/i.test(f.name) ? 'image' : 'video';
+// Phones slow the frame rate down in poor light, often well into a clip, so after import the whole file is checked.
+// Only the label depends on this: frames always play by their own times.
+export const checkRate = m =>
+  m.kind !== 'video' || m.vfr
+    ? Promise.resolve(false)
+    : later(async () => {
+        const o = await openMedia(m),
+          r = await o.v.computeFrameRateMetrics({ targetPacketCount: 40000 });
+        // a steady grid with frames missing from it is uneven too
+        const steady = r.underlyingFrameRate,
+          real = r.averageFrameRate;
+        if (steady == null || Math.abs(steady - m.fps) > 0.5 || real < steady * 0.95) return (m.vfr = true);
+      }).catch(() => false);
 export function shrink(src, w, h, W = 160) {
   const c = document.createElement('canvas'),
     H = Math.round((W * h) / w);
@@ -255,6 +270,12 @@ const later = f => {
   return p;
 };
 export const strip = m => strips.get(m.id);
+// Drops everything worked out from an item's old file.
+export const forget = m => {
+  strips.delete(m.id);
+  peaks.delete(m.id);
+  for (const k of [...blocks.keys()]) if (k.startsWith(m.id + ':')) blocks.delete(k);
+};
 export function makeStrip(m, done) {
   if (strips.has(m.id) || m.kind === 'audio') return;
   const s = {
@@ -283,7 +304,7 @@ export function makeStrip(m, done) {
     let i = 0;
     for await (const f of sink.canvasesAtTimestamps(ts)) {
       s.img[i++] = f?.canvas;
-      if (f && !m.thumb && i >= Math.min(3, ts.length)) m.thumb = shrink(f.canvas, f.canvas.width, f.canvas.height);
+      if (f && !m.thumb && i > Math.min(Math.max(2, Math.floor((m.mi || 0) / s.every)), ts.length - 1)) m.thumb = shrink(f.canvas, f.canvas.width, f.canvas.height);
       if (i % 6 === 0) done?.();
     }
     done?.();
@@ -469,12 +490,15 @@ export class Frames {
     if (m.kind === 'image') return this.image(m).catch(() => {});
     return this.cursor(c).want(t);
   }
-  peek(c) {
+  peek(c, t) {
     const m = this.mediaOf(c.m);
     if (!m) return null;
     if (m.kind === 'image') return this.images.get(m.id) || null;
     const k = this.map.get(c.id);
-    return k?.cur ? { tex: k.cur.tex, w: k.cur.w, h: k.cur.h, turn: k.turn, mask: k.cur.mask } : null;
+    if (!k?.cur) return null;
+    const f = { tex: k.cur.tex, w: k.cur.w, h: k.cur.h, turn: k.turn, mask: k.cur.mask };
+    if (c.p?.ip && t != null) k.between(f, t);
+    return f;
   }
 }
 class Cursor {
@@ -607,6 +631,28 @@ class Cursor {
   show(f) {
     this.cur = f;
   }
+  // For smooth slow motion: the frame after this one, and how far the moment lies between the two.
+  between(f, t) {
+    const a = this.cur;
+    let b = null;
+    if (this.c.reverse && this.rev?.includes(a)) {
+      const n = this.rev.filter(r => r.ts > a.ts).sort((x, y) => x.ts - y.ts)[0];
+      b = n && { ts: n.ts, tex: n.tex };
+    } else if (this.nx) {
+      if (this.after?.ts !== this.nx.timestamp || this.after.tex.gen !== this.F.comp.gen) {
+        const vf = this.nx.toVideoFrame();
+        this.after = { ts: this.nx.timestamp, tex: this.F.comp.upload(this.after?.tex, vf) };
+        vf.close();
+      }
+      b = this.after;
+    }
+    // a long gap is a held frame in the file, not movement
+    if (!b || b.ts - a.ts > 0.2) return;
+    f.next = b.tex;
+    f.mix = Math.min(1, Math.max(0, (t - a.ts) / (b.ts - a.ts)));
+    if (this.pair?.a !== a.ts || this.pair.b !== b.ts) this.pair = { a: a.ts, b: b.ts };
+    f.pair = this.pair;
+  }
   async chunk(o, t) {
     for (const r of this.rev || []) if (r !== this.cur) this.F.comp.free(r.tex);
     const keep = this.cur;
@@ -636,33 +682,61 @@ class Cursor {
     if (this.running) return;
     this.stop();
     this.F.comp.free(this.own);
+    this.F.comp.free(this.after?.tex);
     this.F.comp.free(this.maskTex);
     for (const r of this.rev || []) this.F.comp.free(r.tex);
     this.own = this.rev = null;
   }
 }
-export async function makeProxy(m, onp) {
+export async function makeProxy(m, onp, signal) {
   // light 540p copy for smooth editing; export always uses the original
-  const input = new MB.Input({ formats: MB.ALL_FORMATS, source: new MB.BlobSource(await getBlob(m)) }),
-    out = new MB.Output({ format: new MB.Mp4OutputFormat(), target: new MB.BufferTarget() }),
-    vert = m.height > m.width;
-  const cv = await MB.Conversion.init({
-    input,
-    output: out,
-    video: {
-      [vert ? 'width' : 'height']: 540,
-      codec: 'avc',
-      bitrate: 2e6,
-      keyFrameInterval: 0.5,
-      forceTranscode: true,
-      allowTransformationMetadata: false,
-    },
-    audio: { discard: true },
-  });
-  if (!cv.isValid) throw new Error('This browser cannot make a proxy for this file.');
-  cv.onProgress = onp;
-  await cv.execute();
-  await store.put('files', { id: m.id + '#p', blob: new Blob([out.target.buffer], { type: 'video/mp4' }) });
+  const vert = m.height > m.width,
+    src = await getBlob(m);
+  await openMedia(m); // loads the ProRes decoder when it is needed
+  const attempt = async () => {
+    // written out as it is made, so a long clip never sits in memory
+    let file = new Blob([]);
+    const target = new MB.StreamTarget(
+        new WritableStream({
+          write({ data, position: p }) {
+            const n = p + data.byteLength;
+            file = p === file.size ? new Blob([file, data]) : new Blob([file.slice(0, p), data, file.slice(n)]);
+          },
+        }),
+        { chunked: true, chunkSize: 4 << 20 },
+      ),
+      input = new MB.Input({ formats: MB.ALL_FORMATS, source: new MB.BlobSource(src) }),
+      cv = await MB.Conversion.init({
+        input,
+        output: new MB.Output({ format: new MB.Mp4OutputFormat({ fastStart: false }), target }),
+        trim: { start: m.base || 0 },
+        video: {
+          [vert ? 'width' : 'height']: 540,
+          codec: 'avc',
+          bitrate: 2e6,
+          keyFrameInterval: 0.5,
+          forceTranscode: true,
+          allowTransformationMetadata: false,
+        },
+        audio: { discard: true }, // sound always comes from the original
+      });
+    if (!cv.isValid) return null;
+    cv.onProgress = onp;
+    const stop = () => cv.cancel();
+    signal?.addEventListener('abort', stop);
+    try {
+      await cv.execute();
+      signal?.throwIfAborted();
+    } finally {
+      signal?.removeEventListener('abort', stop);
+      input.dispose?.();
+    }
+    return new Blob([file], { type: 'video/mp4' });
+  };
+  const blob = await attempt();
+  if (!blob) throw new Error('This browser cannot make a light copy of this clip.');
+  const id = fileId(m) + '#p';
+  await store.put('files', { id, blob });
   m.proxy = true;
-  opened.delete(m.id + '#p');
+  opened.delete(id);
 }

@@ -1,6 +1,6 @@
 // The open photo, its history, and the work that keeps masks, retouching and looks ready before each render.
 import { Engine } from './engine.js';
-import { lib, emit, savePhoto, setThumb, fileBlob, dbGet, dbPut, addPhoto } from './store.js';
+import { lib, emit, savePhoto, setThumb, fileBlob, dbGet, saveLater, addPhoto } from './store.js';
 import { decode, MAXDIM } from './decode.js';
 import * as AI from './ai.js';
 import { denoise, denoiseSoon } from './detail-denoise.js';
@@ -11,8 +11,34 @@ import { canvas, clone, clamp, toBlob, loadJSON, uid, job, toast } from './util.
 
 export const app = { E: null, cur: null, s: null, sel: new Set(), view: 'library', autoSync: false };
 export const engine = () => (app.E ||= new Engine());
+// When the browser takes the graphics chip away, start again with a fresh engine. Phones do this to pages in the background.
+let reviving = null,
+  losses = [];
+export const revive = () =>
+  (reviving ||= (async () => {
+    const now = Date.now();
+    losses = [...losses.filter((t) => now - t < 6e4), now];
+    if (losses.length > 3)
+      throw new Error('This device keeps running out of graphics memory. Close other tabs, then reload. Your edits are saved.');
+    if (losses.length > 1) keep = 1; // probably short of memory, so hold on to less
+    order.length = 0;
+    loading.clear();
+    for (let i = 0; ; i++) {
+      while (document.hidden) await new Promise((r) => document.addEventListener('visibilitychange', r, { once: true }));
+      await new Promise((r) => setTimeout(r, 250 * 2 ** i));
+      try {
+        const E = new Engine();
+        E.alive();
+        app.E = E;
+        emit('engine', E);
+        return E;
+      } catch (e) {
+        if (i > 4) throw new Error('The browser has not given the graphics chip back. Reload to go on. Your edits are saved.');
+      }
+    }
+  })().finally(() => (reviving = null)));
 const small = matchMedia('(pointer:coarse)').matches;
-const keep = small ? 1 : 3;
+let keep = small ? 1 : 3;
 const order = [];
 const pinned = new Map();
 const loading = new Map();
@@ -47,8 +73,12 @@ export async function lensFor(rec, w, h) {
 }
 export async function load(rec, pin) {
   await hist(rec); // history starts from the state before the first edit
-  const E = engine();
   if (pin) pinned.set(rec.id, (pinned.get(rec.id) || 0) + 1);
+  return source(rec);
+}
+async function source(rec) {
+  if (engine().lost) await revive();
+  const E = engine();
   if (E.sources.has(rec.id)) {
     order.splice(order.indexOf(rec.id), 1);
     order.push(rec.id);
@@ -59,6 +89,7 @@ export async function load(rec, pin) {
     // RAW photos edited before raw version 2 keep the development they were edited with.
     const old = rec.kind === 'raw' && !rec.rv && !!rec.touched && !!rec.matched,
       d = await decode(await fileBlob(rec), rec.name, Math.min(MAXDIM, E.max), old);
+    if (E.lost) return source(rec); // reset while the file was opening
     const s = E.addSource(rec.id, d.img, d.w, d.h, { headroom: d.headroom });
     s.file = rec.file;
     s.rec = rec;
@@ -79,6 +110,7 @@ export async function load(rec, pin) {
     }
     s.lens = await lensFor(rec, d.w, d.h).catch(() => null);
     s.lensKey = rec.p.lens;
+    if (E.lost) return source(rec);
     order.push(rec.id);
     for (const id of [...order]) {
       if (order.length <= keep) break;
@@ -88,7 +120,7 @@ export async function load(rec, pin) {
     }
     E.trim();
     return s;
-  })().finally(() => loading.delete(rec.id));
+  })().finally(() => loading.get(rec.id) === pr && loading.delete(rec.id));
   loading.set(rec.id, pr);
   return pr;
 }
@@ -97,9 +129,13 @@ export const unpin = (rec) => {
   n > 0 ? pinned.set(rec.id, n) : pinned.delete(rec.id);
 };
 export async function withPhoto(rec, fn) {
-  const s = await load(rec, true);
+  let s;
   try {
+    s = await load(rec, true);
     return await fn(s);
+  } catch (e) {
+    if (!s || (engine().sources.get(rec.id) === s && !engine().lost)) throw e;
+    return await fn(await source(rec)); // the graphics chip was reset halfway, so do it once more
   } finally {
     unpin(rec);
   }
@@ -112,7 +148,7 @@ export const bmpKey = (c) =>
     : c.type === 'object' || c.type === 'brush'
       ? c.bmp
       : AI.PEOPLE_PARTS[c.type]
-        ? 'person-' + c.type
+        ? 'person-' + c.type + (c.who == null ? '' : '@' + c.who)
         : AI.SCENE[c.type]
           ? 'scene-' + c.type
           : null;
@@ -129,7 +165,7 @@ export async function ensureComp(E, s, c) {
   c.bmp = k;
   if (c.type === 'subject') await AI.subject(E, s);
   else if (c.type === 'object') await AI.object(E, s, c.pts, k);
-  else if (AI.PEOPLE_PARTS[c.type]) await AI.personPart(E, s, c.type);
+  else if (AI.PEOPLE_PARTS[c.type]) await AI.personPart(E, s, c.type, c.who);
   else await AI.scenePart(E, s, c.type);
 }
 async function lookPng(id) {
@@ -226,20 +262,26 @@ async function pump() {
 
 // ---------- history ----------
 const hists = new Map();
-export async function hist(rec) {
-  if (hists.has(rec.id)) return hists.get(rec.id);
-  const h = (await dbGet('hist', rec.id).catch(() => null)) || {
-    steps: [{ label: 'Import', t: Date.now(), p: clone(rec.p) }],
-    i: 0,
-    snaps: [],
-  };
-  hists.set(rec.id, h);
-  return h;
+const histLoads = new Map(); // two callers at once must share one history, or the later one loses the other's steps
+export function hist(rec) {
+  if (hists.has(rec.id)) return Promise.resolve(hists.get(rec.id));
+  if (!histLoads.has(rec.id)) {
+    const first = { steps: [{ label: 'Import', t: Date.now(), p: clone(rec.p) }], i: 0, snaps: [] };
+    histLoads.set(
+      rec.id,
+      dbGet('hist', rec.id)
+        .catch(() => null)
+        .then((h) => {
+          hists.set(rec.id, h || first);
+          histLoads.delete(rec.id);
+          return hists.get(rec.id);
+        }),
+    );
+  }
+  return histLoads.get(rec.id);
 }
-const saveHist = (rec) => {
-  const h = hists.get(rec.id);
-  if (h) dbPut('hist', rec.id, clone(h)).catch(() => {});
-};
+// Saved together with the photo itself, so the edit and its history always match.
+const saveHist = (rec) => saveLater('hist', rec.id, () => (lib.photos.has(rec.id) ? hists.get(rec.id) : undefined));
 export async function commit(rec, label, { thumb = true, quiet } = {}) {
   const h = await hist(rec);
   rec.touched = true;
@@ -323,15 +365,18 @@ export function virtualCopy(rec) {
   return c;
 }
 // Batch jobs run one photo at a time with progress, cancel and resume.
-export async function batch(label, recs, fn) {
+// `after` runs when a run ends, also a resumed one: { done, bad, stopped }. Put saving and other finishing work there.
+export async function batch(label, recs, fn, after) {
   const j = job(`${label} 0 of ${recs.length}`);
   let n = 0,
     bad = [];
   const left = [...recs];
   while (left.length) {
     if (j.signal.aborted) {
-      toast(`${label} stopped after ${n} of ${recs.length}.`, 6000, { label: 'Resume', fn: () => batch(label, left, fn) });
-      return { done: n, bad };
+      toast(`${label} stopped after ${n} of ${recs.length}.`, 6000, { label: 'Resume', fn: () => batch(label, left, fn, after) });
+      const res = { done: n - bad.length, bad, stopped: true };
+      await after?.(res);
+      return res;
     }
     const r = left[0];
     try {
@@ -347,6 +392,8 @@ export async function batch(label, recs, fn) {
   }
   j.done();
   if (bad.length) toast(`${bad.length} of ${recs.length} could not be finished: ${bad[0][1]}`, 7000);
-  return { done: n - bad.length, bad };
+  const res = { done: n - bad.length, bad, stopped: false };
+  await after?.(res);
+  return res;
 }
 export { AI, constrainCrop };

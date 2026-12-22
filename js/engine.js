@@ -148,7 +148,7 @@ export const paramCurve = (p) => {
 const curveOn = (p) => p.pHi || p.pLi || p.pDa || p.pSh || Object.values(p.curves).some((c) => !isLin(c));
 
 // ---------- edge-aware light map ----------
-function boxf(a, w, h, r) {
+export function boxf(a, w, h, r) {
   const t = new Float32Array(a.length),
     o = new Float32Array(a.length);
   for (let y = 0; y < h; y++) {
@@ -913,7 +913,9 @@ export class Engine {
   stageKeys(s, p, rect, w, h, masks, tex) {
     const { masks: _, heals, guides, crop, ...rest } = p;
     // Noise and moiré inside masks are removed before the color step, so they are part of the base.
-    const clean = masks.map((m, i) => (m.p.nr || m.p.cnr || m.p.moire ? [tex[i]?.sig, m.opacity, m.p.nr, m.p.nrD, m.p.cnr, m.p.moire] : 0)).filter(Boolean);
+    const clean = masks
+      .map((m, i) => (m.p.nr || m.p.cnr || m.p.moire ? [tex[i]?.sig, m.opacity, m.p.nr, m.p.nrD, m.p.cnr, m.p.moire] : 0))
+      .filter(Boolean);
     return [
       JSON.stringify([s.id, s.ver, s.lensKey, !!s.lens, rect, w, h, rest, !!s.dn && !s.dirty?.length, clean]),
       ...masks.map((m, i) => JSON.stringify([m.id, tex[i]?.sig, m.opacity, m.blend, m.p, !!this.luts[m.p.look]])),
@@ -935,6 +937,32 @@ export class Engine {
   }
   maskTex(s, m, count = 1) {
     return buildMask(this, s, m, count)?.t || null;
+  }
+  // A point well inside a mask, for its pin on the photo.
+  maskCentre(s, m, count) {
+    const c = buildMask(this, s, m, count);
+    if (!c || c.centre !== undefined) return c?.centre || null;
+    const { w, h, d } = this.maskPixels(s, m, 32, 32, count);
+    let n = 0,
+      x = 0,
+      y = 0;
+    for (let i = 0; i < w * h; i++) {
+      const v = d[i * 4];
+      n += v;
+      x += v * (i % w);
+      y += v * ((i / w) | 0);
+    }
+    // The average can fall outside, so take the covered cell nearest to it.
+    let best = 1e9;
+    c.centre = null;
+    for (let i = 0; i < w * h; i++) {
+      const e = Math.hypot((i % w) - x / n, ((i / w) | 0) - y / n);
+      if (d[i * 4] > 127 && e < best) {
+        best = e;
+        c.centre = [((i % w) + 0.5) / w, (((i / w) | 0) + 0.5) / h];
+      }
+    }
+    return c.centre;
   }
   // A mask as 8-bit pixels, top row first. The value is in every colour channel.
   maskPixels(s, m, w, h, count) {
@@ -967,10 +995,11 @@ export class Engine {
       noGeo = false,
       edges = false,
       viz = null,
+      snap = false,
     } = {},
   ) {
     if (edges) p = { ...p, look: null, grain: 0, vig: 0, bloom: 0, halation: 0, diffusion: 0, lbAmount: 0 }; // the sharpening mask on its own
-    if (this.lost) throw new Error('The graphics context was lost. Reload to continue.');
+    this.alive();
     const m = mapping(p, s.w, s.h, s.lens);
     let x0 = 9,
       y0 = 9,
@@ -998,8 +1027,15 @@ export class Engine {
       x0 = y0 = 0;
       x1 = y1 = 0.01;
     }
-    let tw = Math.ceil((x1 - x0) * s.w * sc),
-      th = Math.ceil((y1 - y0) * s.h * sc);
+    if (snap && sc === 1) {
+      // Line the working area up with the photo's own pixels, so a piece is as sharp as the whole.
+      x0 = Math.floor(x0 * s.w) / s.w;
+      y0 = Math.floor(y0 * s.h) / s.h;
+      x1 = Math.ceil(x1 * s.w - 1e-6) / s.w;
+      y1 = Math.ceil(y1 * s.h - 1e-6) / s.h;
+    }
+    let tw = Math.ceil((x1 - x0) * s.w * sc - (snap ? 1e-6 : 0)),
+      th = Math.ceil((y1 - y0) * s.h * sc - (snap ? 1e-6 : 0));
     const lim = Math.min(this.max, 4096);
     if (Math.max(tw, th) > lim) {
       const k = lim / Math.max(tw, th);
@@ -1103,6 +1139,11 @@ export class Engine {
     this.put(T, ga, gb);
     return this.cv;
   }
+  // A browser can take the graphics chip away at any moment, and then reads come back black. Never pass those on.
+  alive() {
+    this.lost ||= this.gl.isContextLost(); // the event comes a moment later
+    if (this.lost) throw new Error('The browser reset the graphics chip. Please try that again.');
+  }
   // Whole result as 8-bit pixels, top row first.
   pixels(s, p, W, H, o = {}) {
     const t = this.get(W, H, 'b'),
@@ -1113,6 +1154,7 @@ export class Engine {
     gl.bindFramebuffer(gl.FRAMEBUFFER, t.fb);
     gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, d);
     this.put(t);
+    this.alive();
     for (let y = 0; y < H; y++) r.set(d.subarray((H - 1 - y) * W * 4, (H - y) * W * 4), y * W * 4);
     return new ImageData(r, W, H);
   }
@@ -1143,6 +1185,7 @@ export class Engine {
     gl.bindFramebuffer(gl.FRAMEBUFFER, t.fb);
     gl.readPixels(0, 0, W, H, gl.RGBA, gl.FLOAT, d);
     this.put(t);
+    this.alive();
     for (let y = 0; y < H; y++) r.set(d.subarray((H - 1 - y) * W * 4, (H - y) * W * 4), y * W * 4);
     return r;
   }

@@ -312,7 +312,12 @@ function biquad(x, type, f, Q) {
     c = Math.cos(w),
     al = Math.sin(w) / (2 * Q),
     a0 = 1 + al,
-    b = type === 'notch' ? [1, -2 * c, 1] : [(1 + c) / 2, -1 - c, (1 + c) / 2],
+    b =
+      type === 'notch'
+        ? [1, -2 * c, 1]
+        : type === 'low'
+          ? [(1 - c) / 2, 1 - c, (1 - c) / 2]
+          : [(1 + c) / 2, -1 - c, (1 + c) / 2],
     [b0, b1, b2] = b.map(v => v / a0),
     a1 = (-2 * c) / a0,
     a2 = (1 - al) / a0,
@@ -362,7 +367,10 @@ function hum(ch, base) {
 }
 // turns down only the hiss band, and only while it stands out over the rest of the voice
 function deess(ch, amt) {
-  const hi = ch.map(x => biquad(biquad(x, 'high', 5200, 0.54), 'high', 5200, 1.31)),
+  // a Linkwitz-Riley split, whose two halves add back up to an even response
+  const split = t => ch.map(x => biquad(biquad(x, t, 5200, Math.SQRT1_2), t, 5200, Math.SQRT1_2)),
+    hi = split('high'),
+    lo = split('low'),
     att = 1 - Math.exp(-1 / (RATE * 0.001)),
     rel = 1 - Math.exp(-1 / (RATE * 0.06)),
     max = 10 ** (-(amt * 16) / 20),
@@ -377,7 +385,7 @@ function deess(ch, amt) {
     ea += (a - ea) * (a > ea ? att : rel);
     const r = eh / (ea + 1e-5),
       g = r > th ? Math.max(max, th / r) : 1;
-    for (let c = 0; c < ch.length; c++) out[c][i] = ch[c][i] - hi[c][i] * (1 - g);
+    for (let c = 0; c < ch.length; c++) out[c][i] = lo[c][i] + hi[c][i] * g;
   }
   return out;
 }

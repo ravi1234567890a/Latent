@@ -550,6 +550,37 @@ input[role='switch']:checked::after {
 .lh .ib:nth-of-type(2) {
   margin-left: auto;
 }
+.fchips {
+  display: flex;
+  gap: 6px;
+  padding: 2px 8px 6px 14px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.fchips button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 16px;
+  background: var(--raise);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.fchips .clr {
+  background: none;
+  color: var(--dim);
+}
+.fgrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 0 12px;
+}
+.fgrid > * {
+  min-width: 0;
+}
 .note {
   display: flex;
   align-items: center;
@@ -591,21 +622,15 @@ input[role='switch']:checked::after {
 }
 .grid {
   overflow-y: auto;
-  display: grid;
-  grid-template-columns: var(--cols);
-  grid-auto-rows: max-content;
-  gap: 4px;
-  padding: 4px 8px 80px;
-  align-content: start;
+  overflow-x: hidden;
   scrollbar-width: thin;
   outline: 0;
 }
-.grid.none {
-  display: block;
+.gv {
+  position: relative;
 }
 .c {
-  position: relative;
-  aspect-ratio: 1;
+  position: absolute;
   background: #202021;
   border-radius: 3px;
   overflow: hidden;
@@ -645,6 +670,27 @@ input[role='switch']:checked::after {
   padding: 0 5px;
   font-size: 10px;
   line-height: 15px;
+}
+.c .stk {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+.c .stk svg {
+  color: inherit;
+}
+.c .stk::after {
+  content: '';
+  position: absolute;
+  inset: -14px -10px -6px;
+}
+.c.st {
+  background: #2b3036;
+}
+.kwm {
+  margin-top: 8px;
+  min-height: 40vh;
 }
 .c.s {
   background: #4a4a4e;
@@ -2015,10 +2061,6 @@ dialog.dlg.side {
     width: 44px;
     height: 44px;
   }
-  .grid {
-    gap: 2px;
-    padding: 2px 2px 90px;
-  }
   .c {
     border-radius: 0;
   }
@@ -2039,6 +2081,10 @@ dialog.dlg.side {
   }
   .lh {
     padding: 4px;
+  }
+  .fchips button {
+    min-height: 44px;
+    border-radius: 22px;
   }
   .srch {
     margin: 0 2px;
@@ -2211,4 +2257,48 @@ dialog.dlg.side {
   .busy::after {
     animation-duration: 2s !important;
   }
+}
+
+/* Masks */
+.mk .n {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 10px;
+  align-items: center;
+  align-content: center;
+}
+.mk .mt {
+  grid-row: span 2;
+  width: 44px;
+  height: 36px;
+  object-fit: cover;
+  border-radius: 3px;
+  background: #000;
+}
+.pps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 8px 0;
+}
+.pp {
+  display: grid;
+  gap: 6px;
+  justify-items: center;
+  font-size: 12px;
+  color: var(--dim);
+}
+.pp canvas {
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  background: var(--raise);
+}
+.pp[aria-pressed='true'] {
+  color: var(--ink);
+}
+.pp[aria-pressed='true'] canvas {
+  box-shadow:
+    0 0 0 2px var(--panel),
+    0 0 0 4px var(--accent);
 }

@@ -136,7 +136,7 @@ tests.duck = async () => {
   ok('close speech is joined', j.length === 8, JSON.stringify(j));
   await p.evaluate(() => latentVideo.panels.duck());
   await p.waitForSelector('.duckrow');
-  await p.screenshot({ path: process.env.SHOTS + '/duck.png' });
+  if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + '/duck.png' });
   await p.click('.dlg .go');
   ok(
     'one undo step',
@@ -352,6 +352,19 @@ tests.clean = async () => {
   ok('sound without hum is not changed', r.untouched === 0);
   ok('S sounds soften, tone stays', r.ess < -4 && Math.abs(r.tone) < 0.5);
   ok('works in the mix', r.mix > -60);
+};
+tests.phone = async () => {
+  const p = await open(390, 844, true);
+  const r = await p.evaluate(async () => {
+    const A = latentVideo;
+    await scene();
+    A.select([A.q.clips.find(c => c.role === 'dialogue' && M.track(A.q, c.tr).kind === 'audio').id]);
+    A.panels.ph.open('clean');
+    await new Promise(r => setTimeout(r, 600));
+    return { text: document.querySelector('#right').innerText, over: document.documentElement.scrollWidth };
+  });
+  if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + '/clean.png' });
+  ok('clean-up sheet opens at 390 px', /Voice isolation/.test(r.text) && /hum/i.test(r.text) && r.over <= 390, r.over);
 };
 for (const [n, f] of Object.entries(tests))
   if (!only || only === n) {

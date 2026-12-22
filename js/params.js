@@ -296,6 +296,16 @@ export const complete = (p) => {
 
 const mixCurve = (c, t) => (t === 1 ? c : c.map(([x, y]) => [x, lerp(x, y, t)]));
 // Resolve section switches and section amounts into the numbers the engine uses.
+const scaled = (p, t) => {
+  if (t === 1) return p; // strength of a whole mask, 0 to 2
+  const all = Object.fromEntries(Object.keys(SECTIONS).map((k) => [k, t * 100])),
+    e = effective({ ...p, off: {}, amt: all });
+  for (const k in SLIDER)
+    if (t > 1 && typeof e[k] === 'number' && !/^(pS\d|g[smhg]H)$/.test(k)) e[k] = Math.min(SLIDER[k].max, Math.max(SLIDER[k].min, e[k]));
+  e.lookAmt = (p.lookAmt ?? 100) * t;
+  e.tintS = Math.min(100, (p.tintS || 0) * t);
+  return e;
+};
 export function effective(p) {
   const e = { ...p };
   const a = {};
@@ -311,7 +321,7 @@ export function effective(p) {
   if (!a.hdr) e.hdr = false;
   if (!a.optics) e.lensOn = false;
   // Masks have section switches and amounts of their own.
-  if (p.masks?.length) e.masks = p.masks.map((m) => ({ ...m, p: effective(m.p) }));
+  if (p.masks?.length) e.masks = p.masks.map((m) => ({ ...m, p: scaled(effective(m.p), (m.amount ?? 100) / 100) }));
   if (p.off?.masks) e.masks = [];
   if (p.off?.heals) e.heals = [];
   return e;

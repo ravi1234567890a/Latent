@@ -84,3 +84,9 @@
     height: 44px;
   }
 }
+.swatch {
+  width: 26px;
+  height: 26px;
+  border-radius: var(--r);
+  border: 1px solid var(--line);
+}

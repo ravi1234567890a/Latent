@@ -39,7 +39,7 @@ export function buildPhone(A, P) {
       t: 'Edit text',
       tab: 'clip',
       secs: ['text'],
-      pick: e => !e.matches('.row') && !/Comes in|Goes out/.test(e.textContent),
+      pick: e => !e.matches('.row') && !/Comes in|Goes out|^Moves|^Keeps moving/.test(e.textContent),
       focus: 'textarea',
     },
     tstyle: {
@@ -52,7 +52,7 @@ export function buildPhone(A, P) {
       t: 'Text animation',
       tab: 'clip',
       secs: ['text'],
-      pick: e => /Comes in|Goes out|^Seconds/.test(e.textContent),
+      pick: e => /Comes in|Goes out|^Moves|^Keeps moving|^Seconds/.test(e.textContent),
       rows: 1,
     },
     vol: { t: 'Volume', tab: 'sound', secs: ['lvl'] },
@@ -603,7 +603,7 @@ export function phoneCommands(A) {
   };
   A.addOver = m => {
     const f = S.f,
-      tr = A.freeTrack(f, Math.max(1, Math.round((m.duration || 5) * A.q.fps)));
+      tr = A.freeTrack(f, Math.max(1, Math.round(((m.mo ?? m.duration) - (m.mi ?? 0) || 5) * A.q.fps)));
     const cs = A.addMedia(m, 'overwrite', f, tr);
     A.edit('Overlay', () => {
       (cs[0].p ??= {}).scale = 60;
@@ -662,13 +662,13 @@ export function phoneCommands(A) {
         sp = c.p?.sp ?? 1;
       c.m = m.id;
       c.name = m.name;
-      c.in = 0;
+      c.in = m.mi ?? 0;
       delete c.hold;
       delete c.stab;
       delete c.reverse;
       if (c.k) delete c.k.sp;
       if (m.kind !== 'image') {
-        const max = Math.max(1, Math.floor((m.duration / sp) * q.fps));
+        const max = Math.max(1, Math.floor((((m.mo ?? m.duration) - c.in) / sp) * q.fps));
         if (max < c.d) {
           const e0 = end(c),
             d = c.d - max;

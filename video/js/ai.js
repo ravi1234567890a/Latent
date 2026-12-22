@@ -2,6 +2,7 @@
 import { modelFiles } from './base64.js';
 import { MB, openMedia, pcm, RATE, shrink } from './media.js';
 import { val, srcTime, srcSpan, clamp, seqEnd, end, track } from './model.js';
+import { stabAt } from './gl.js';
 import { mixdown, dsp } from './audio.js';
 let W,
   n = 0;
@@ -321,88 +322,241 @@ export function geo(q, m, c, lt) {
     s = (s0 * val(c, 'scale', lt)) / 100;
   return { s, x: val(c, 'x', lt), y: val(c, 'y', lt) };
 }
-export async function trackMask(q, m, c, mask, fromLt, onp) {
-  // follows the picture under a mask and writes position keys
+// Where a point of the clip lands in the frame at a moment, and back again. Includes turning, flips and the stabilizer.
+function place(q, m, c, lt) {
+  const g = geo(q, m, c, lt);
+  let { s, x, y } = g,
+    r = val(c, 'rot', lt);
+  const sx = val(c, 'sx', lt) / 100,
+    sy = val(c, 'sy', lt) / 100;
+  if (c.stab?.on && c.stab.data) {
+    const z = stabAt(c.stab, srcTime(c, lt * q.fps, q.fps));
+    x += z.x * m.width * s;
+    y += z.y * m.height * s;
+    r += z.r;
+    s *= z.z;
+  }
+  const a = (r * Math.PI) / 180,
+    C = Math.cos(a),
+    S = Math.sin(a),
+    fx = s * sx * (c.p?.flipH ? -1 : 1),
+    fy = s * sy * (c.p?.flipV ? -1 : 1);
+  return {
+    s,
+    r,
+    flip: fx * fy < 0 ? -1 : 1,
+    out: (u, v) => {
+      const X = (u - m.width / 2) * fx,
+        Y = (v - m.height / 2) * fy;
+      return [X * C - Y * S + x, X * S + Y * C + y];
+    },
+    in: (X, Y) => {
+      X -= x;
+      Y -= y;
+      return [(X * C + Y * S) / fx + m.width / 2, (Y * C - X * S) / fy + m.height / 2];
+    },
+  };
+}
+// Follows an area through frames { t, L, w, h }. Many small patches vote, so it also finds turning and growing.
+// Yields { t, x, y, s, a }: the centre, the size against the start and the turn in radians.
+export async function* follow(frames, { x, y, hw, hh, rigid = true }) {
+  const r = clamp(Math.round(Math.min(hw, hh) * 0.35), 5, 9);
+  let G = { x, y, s: 1, a: 0 },
+    ref = null,
+    v = [0, 0],
+    lost = 0;
+  const learn = f => {
+    const c = [],
+      R = Math.max(hw, hh) * G.s,
+      st = Math.max(3, (Math.min(hw, hh) * G.s) / 4);
+    for (let j = -hh * G.s; j <= hh * G.s; j += st)
+      for (let i = -hw * G.s; i <= hw * G.s; i += st) {
+        const X = Math.round(G.x + i * Math.cos(G.a) - j * Math.sin(G.a)),
+          Y = Math.round(G.y + i * Math.sin(G.a) + j * Math.cos(G.a));
+        if (X - r < 1 || Y - r < 1 || X + r >= f.w - 1 || Y + r >= f.h - 1) continue;
+        let xx = 0,
+          yy = 0,
+          xy = 0;
+        for (let b = -r + 1; b < r - 1; b++)
+          for (let a = -r + 1; a < r - 1; a++) {
+            const o = (Y + b) * f.w + X + a,
+              dx = f.L[o + 1] - f.L[o - 1],
+              dy = f.L[o + f.w] - f.L[o - f.w];
+            xx += dx * dx;
+            yy += dy * dy;
+            xy += dx * dy;
+          }
+        // corners can be followed both ways, plain edges cannot
+        c.push([X, Y, (xx + yy - Math.sqrt((xx - yy) ** 2 + 4 * xy * xy)) / (r * r)]);
+      }
+    c.sort((a, b) => b[2] - a[2]);
+    const top = [];
+    for (const p of c) {
+      if (top.length > 13) break;
+      if (top.length > 2 && p[2] < c[0][2] * 0.03) break;
+      if (!top.some(o => Math.hypot(o[0] - p[0], o[1] - p[1]) < Math.min(r, R / 3))) top.push(p);
+    }
+    ref = { L: f.L, pts: top, G: { ...G }, S: [1, 0, 0, 0] }; // S: reference to now, X = p x - q y + tx, Y = q x + p y + ty
+  };
+  for await (const f of frames) {
+    if (!ref) {
+      learn(f);
+      yield { t: f.t, ...G };
+      continue;
+    }
+    const [p, k, tx, ty] = ref.S,
+      hit = [];
+    for (const [X, Y] of ref.pts) {
+      const ex = p * X - k * Y + tx + v[0],
+        ey = k * X + p * Y + ty + v[1],
+        z = match(ref.L, f.L, f.w, f.h, X, Y, r, 12, Math.round(ex - X), Math.round(ey - Y));
+      if (z.s < 40) hit.push([X, Y, X + z.dx, Y + z.dy, z.s]);
+    }
+    if (hit.length < Math.max(1, ref.pts.length * 0.35)) {
+      v = [0, 0];
+      if (++lost > 8) return;
+      continue;
+    }
+    const free = rigid && hit.length > 3,
+      off = S =>
+        hit.map(o => Math.hypot(S[0] * o[0] - S[1] * o[1] + S[2] - o[2], S[1] * o[0] + S[0] * o[1] + S[3] - o[3]));
+    const fit = g => {
+      const M = i => g.reduce((s, o) => s + o[i], 0) / g.length,
+        [mx, my, ax, ay] = [M(0), M(1), M(2), M(3)];
+      let P = 0,
+        Q = 0,
+        d = 0;
+      for (const o of g) {
+        const a = o[0] - mx,
+          b = o[1] - my,
+          c = o[2] - ax,
+          e = o[3] - ay;
+        P += a * c + b * e;
+        Q += a * e - b * c;
+        d += a * a + b * b;
+      }
+      P = free && d > 1 ? P / d : p;
+      Q = free && d > 1 ? Q / d : k;
+      return [P, Q, ax - P * mx + Q * my, ay - Q * mx - P * my];
+    };
+    // start from the middle vote, then keep only the patches that agree with it
+    const dx = med(hit.map(o => o[2] - (p * o[0] - k * o[1]))),
+      dy = med(hit.map(o => o[3] - (k * o[0] + p * o[1])));
+    let S = [p, k, dx, dy];
+    for (let i = 0; i < 4; i++) {
+      const e = off(S),
+        lim = Math.max(1, med(e) * 2.2),
+        g = hit.filter((_, n) => e[n] <= lim + (i ? 0 : 1.5));
+      if (g.length < (free ? 4 : 1)) break;
+      S = fit(g);
+    }
+    const sc = Math.hypot(S[0], S[1]);
+    if (sc < 0.5 || sc > 2) {
+      if (++lost > 8) return;
+      continue;
+    }
+    lost = 0;
+    const g0 = ref.G,
+      old = [G.x, G.y];
+    G = {
+      x: S[0] * g0.x - S[1] * g0.y + S[2],
+      y: S[1] * g0.x + S[0] * g0.y + S[3],
+      s: g0.s * sc,
+      a: g0.a + Math.atan2(S[1], S[0]),
+    };
+    v = [(G.x - old[0]) * 0.6, (G.y - old[1]) * 0.6];
+    ref.S = S;
+    if (G.x < -hw || G.y < -hh || G.x > f.w + hw || G.y > f.h + hh) return;
+    yield { t: f.t, ...G };
+    // look again once the area no longer resembles the frame it was learned from
+    if (med(hit.map(o => o[4])) > 7 || Math.abs(sc - 1) > 0.05 || Math.abs(Math.atan2(S[1], S[0])) > 0.06) learn(f);
+  }
+}
+export async function trackMask(q, m, c, mask, fromLt, onp, { back = false, rigid = true } = {}) {
+  // writes position, size and rotation keys, forward or back in clip time, through any speed curve
   const Wd = 320,
     k = Wd / m.width,
     tick = yielder(),
-    toSrc = (X, Y, lt) => {
-      const g = geo(q, m, c, lt);
-      return [((X - g.x) / g.s + m.width / 2) * k, ((Y - g.y) / g.s + m.height / 2) * k];
-    },
-    toSeq = (x, y, lt) => {
-      const g = geo(q, m, c, lt);
-      return [(x / k - m.width / 2) * g.s + g.x, (y / k - m.height / 2) * g.s + g.y];
-    };
-  const sp = c.p?.sp ?? 1,
-    t0 = c.in + fromLt * sp,
-    t1 = Math.min(m.duration, c.in + srcSpan(c, q.fps));
-  if (c.reverse || c.k?.sp) throw new Error('Tracking works on clips that play forward at a steady speed.');
-  let T = null,
-    px,
-    py,
-    vx = 0,
-    vy = 0,
-    r = 12,
-    keys = [],
-    last = -1,
-    lost = 0;
-  for await (const f of lumas(m, t0, t1, Wd)) {
-    const lt = (f.t - c.in) / sp;
-    if (!T) {
-      [px, py] = toSrc(val(mask, 'x', fromLt, 0), val(mask, 'y', fromLt, 0), fromLt);
-      r = clamp(
-        Math.round(
-          (Math.min(val(mask, 'w', fromLt, 200), val(mask, 'h', fromLt, 200)) / geo(q, m, c, fromLt).s) * k * 0.42,
-        ),
-        7,
-        34,
-      );
-      px = clamp(px, r + 1, Wd - r - 2);
-      py = clamp(py, r + 1, f.h - r - 2);
-      T = { L: f.L, x: Math.round(px), y: Math.round(py) };
-      keys.push([Math.max(0, lt), px, py]);
-    } else {
-      const z = match(T.L, f.L, Wd, f.h, T.x, T.y, r, 14, Math.round(px - T.x + vx), Math.round(py - T.y + vy));
-      const nx = T.x + z.dx,
-        ny = T.y + z.dy;
-      if (z.s > 46) {
-        if (++lost > 8) break;
-      } else {
-        lost = 0;
-        vx = (nx - px) * 0.6;
-        vy = (ny - py) * 0.6;
-        px = nx;
-        py = ny;
-        if (lt - last > 0.066) {
-          keys.push([lt, px, py]);
-          last = lt;
-        }
-        if (z.s > 9) {
-          const X = Math.round(px),
-            Y = Math.round(py);
-          if (X - r > 0 && X + r < Wd - 1 && Y - r > 0 && Y + r < f.h - 1) {
-            const ex = px - X,
-              ey = py - Y;
-            T = { L: f.L, x: X, y: Y };
-            px = X + ex * 0;
-            py = Y + ey * 0;
-          }
-        }
+    D = c.d / q.fps,
+    at = Array.from({ length: c.d + 1 }, (_, f) => srcTime(c, f, q.fps)),
+    up = at[c.d] >= at[0],
+    toLt = t => {
+      let lo = 0,
+        hi = c.d;
+      while (hi - lo > 1) {
+        const n = (lo + hi) >> 1;
+        if (at[n] <= t === up) lo = n;
+        else hi = n;
       }
+      return (lo + clamp((t - at[lo]) / (at[hi] - at[lo] || 1e-9), 0, 1)) / q.fps;
+    };
+  if (c.hold != null) throw new Error('A frozen frame has nothing to track.');
+  const here = srcTime(c, fromLt * q.fps, q.fps),
+    down = up === back,
+    a = Math.max(0, down ? Math.min(at[0], at[c.d]) : here),
+    b = Math.min(m.duration, down ? here + 1e-3 : Math.max(at[0], at[c.d]));
+  if (b - a < 0.05)
+    throw new Error(
+      back ? 'There is nothing before this point to track.' : 'There is nothing after this point to track.',
+    );
+  async function* frames() {
+    if (!down) {
+      for await (const f of lumas(m, a, b, Wd)) {
+        yield f;
+        onp?.((f.t - a) / (b - a));
+        await tick();
+      }
+      return;
     }
-    onp?.((f.t - t0) / (t1 - t0));
-    await tick();
+    // decoding only runs forward, so a backward track reads the stretch first and then walks it in reverse
+    const all = [];
+    for await (const f of lumas(m, a, b, Wd, b - a > 40 ? (b - a) / 1000 : undefined)) {
+      all.push({ t: f.t, w: f.w, h: f.h, L: Uint8Array.from(f.L) });
+      onp?.(((f.t - a) / (b - a)) * 0.6);
+      await tick();
+    }
+    for (let i = all.length - 1; i >= 0; i--) {
+      yield all[i];
+      onp?.(1 - (i / all.length) * 0.4);
+      await tick();
+    }
   }
+  const P0 = place(q, m, c, fromLt),
+    w0 = val(mask, 'w', fromLt, 200),
+    h0 = val(mask, 'h', fromLt, 200),
+    r0 = val(mask, 'rot', fromLt, 0),
+    [px, py] = P0.in(val(mask, 'x', fromLt, 0), val(mask, 'y', fromLt, 0)),
+    keys = [];
+  let last = null;
+  for await (const o of follow(frames(), {
+    x: px * k,
+    y: py * k,
+    hw: (w0 / 2 / P0.s) * k,
+    hh: (h0 / 2 / P0.s) * k,
+    rigid,
+  })) {
+    const lt = keys.length ? clamp(toLt(o.t), 0, D) : fromLt;
+    if (last != null && Math.abs(lt - last) < 0.066) continue;
+    last = lt;
+    const P = place(q, m, c, lt),
+      [X, Y] = P.out(o.x / k, o.y / k),
+      z = (o.s * P.s) / P0.s;
+    keys.push({ t: lt, x: X, y: Y, w: w0 * z, h: h0 * z, rot: r0 + P.r - P0.r + ((o.a * 180) / Math.PI) * P.flip });
+  }
+  if (keys.length < 2) throw new Error('Could not follow this area. Try a spot with more detail.');
+  keys.sort((a, b) => a.t - b.t);
   mask.k ??= {};
-  for (const [n, i] of [
-    ['x', 0],
-    ['y', 1],
-  ]) {
-    const old = (mask.k[n] || []).filter(o => o.t < fromLt - 1e-3);
-    mask.k[n] = [...old, ...keys.map(([t, x, y]) => ({ t, v: +toSeq(x, y, t)[i].toFixed(1), e: 'linear' }))];
+  const lo = keys[0].t - 1e-3,
+    hi = keys[keys.length - 1].t + 1e-3;
+  for (const n of rigid ? ['x', 'y', 'w', 'h', 'rot'] : ['x', 'y']) {
+    const keep = (mask.k[n] || []).filter(o => (back ? o.t > hi : o.t < lo));
+    mask.k[n] = [...keep, ...keys.map(o => ({ t: o.t, v: +o[n].toFixed(2), e: 'linear' }))].sort((a, b) => a.t - b.t);
   }
-  return keys.length;
+  return {
+    n: keys.length,
+    to: back ? keys[0].t : keys[keys.length - 1].t,
+    all: back ? keys[0].t < 0.15 : keys[keys.length - 1].t > D - 0.15,
+  };
 }
 
 const script = src =>

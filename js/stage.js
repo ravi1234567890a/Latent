@@ -1,5 +1,5 @@
 // The photo on screen: zoom, pan, compare, overlays and every tool that works directly on the picture.
-import { app, engine, load, prepare, commit, AI, bmpKey, ensureComp } from './core.js';
+import { app, engine, load, prepare, commit, AI, bmpKey, ensureComp, revive } from './core.js';
 import { effective, defaults, HUE_DEG, setVigCenter } from './params.js';
 import { mapping, cropInside, refit } from './geometry.js';
 import { h, $, clamp, canvas, toast, uid, icon, debounce } from './util.js';
@@ -10,6 +10,7 @@ import { sampleColor } from './color-sample.js';
 import { curveInput } from './light-curve.js';
 import { beforeCurve } from './light-tone.js';
 import { emit, lib, on } from './store.js';
+import { changesPhoto } from './mask-build.js';
 import { retouchOverlay, retouchPointer } from './retouch-stage.js';
 
 export const D = {
@@ -27,7 +28,7 @@ export const D = {
   before: false,
   clip: false,
   proof: false,
-  showMask: 1,
+  showMask: 4,
   ov: [1, 0.2, 0.15],
   brush: { size: 6, soft: 60, flow: 100, erase: false, auto: false },
   retouch: { mode: 'remove', pick: 'paint', edit: 'new', size: 3, feather: 40, opacity: 100 },
@@ -71,12 +72,37 @@ export function mountStage(el) {
   wrap = h('div.wrap');
   refBox = h('div.refbox', { hidden: true });
   root.append(refBox, wrap);
-  wrap.append(engine().cv, hdrCanvas, bcv, svg, splitBar, cur, busy, info);
-  engine().cv.classList.add('main');
+  wrap.append(hdrCanvas, bcv, svg, splitBar, cur, busy, info);
+  useEngine(engine());
+  on((t, d) => t === 'engine' && useEngine(d));
   new ResizeObserver(() => draw()).observe(wrap);
   on((t, d) => t === 'denoised' && d === D.s && draw());
   gestures();
-  engine().onlost = () => toast('The graphics chip was reset by the browser. Your edits are saved. Reload to continue.', 9000);
+}
+function useEngine(E) {
+  wrap.querySelector('canvas.main')?.remove();
+  E.cv.classList.add('main');
+  wrap.prepend(E.cv);
+  E.onlost = recover;
+}
+// Carry on where the user was after the browser resets the graphics chip.
+async function recover() {
+  D.s = app.s = null;
+  setBusy('Restarting graphics');
+  try {
+    await revive();
+    const rec = D.rec;
+    if (!rec || app.view !== 'develop') return;
+    const s = await load(rec);
+    if (D.rec !== rec) return;
+    D.s = app.s = s;
+    D.lastSig = null;
+    await refresh();
+  } catch (e) {
+    toast(e.message, 12000);
+  } finally {
+    setBusy('');
+  }
 }
 export const setBusy = (t) => {
   busy.hidden = !t;
@@ -97,7 +123,7 @@ export async function openPhoto(rec) {
   const t = setTimeout(() => app.cur?.id === id && setBusy('Opening ' + rec.name), 180);
   try {
     const s = await load(rec);
-    if (app.cur?.id !== id) return;
+    if (app.cur?.id !== id || engine().sources.get(id) !== s) return; // moved on, or the graphics restarted and reopened it
     D.s = app.s = s;
     if (s.note) toast(s.note, 7000);
     emit('recipe', rec);
@@ -128,13 +154,14 @@ export async function refresh() {
       do {
         again = false;
         await prepare(s, D.rec.p, (t) => t !== 'heal' && setBusy(t));
-      } while (again);
+      } while (again && D.s === s);
     } catch (e) {
-      toast(e.message, 6000);
+      if (D.s === s) toast(e.message, 6000);
     } finally {
-      setBusy('');
+      if (D.s) setBusy('');
       refreshing = null;
     }
+    if (D.s && D.s !== s) return refresh(); // another photo opened meanwhile
     if (D.s === s) {
       D.lastSig = null;
       draw();
@@ -249,14 +276,15 @@ function paint() {
       splitBar.style.left = clamp(sx, 0, g.SW) + 'px';
     }
     const vz = !D.before && D.viz,
-      mk = D.tool === 'masks' && D.mask && D.showMask && !D.hideOv && !D.before && !vz;
+      tint = D.showMask === 4 ? (D.mask && !changesPhoto(D.mask.p) ? 1 : 0) : D.showMask, // 4 = until the mask changes something
+      mk = D.tool === 'masks' && D.mask && tint && !D.hideOv && !D.before && !vz;
     E.render(D.s, D.before ? { ...bp, crop: g.p.crop } : vz ? plain(g.p) : g.p, {
       viz: vz || null,
       view,
       W,
       H,
       fast: wantFast,
-      show: D.before ? 0 : D.peek ? D.peek : D.hdrMap ? 8 : D.clip ? 3 : D.proof ? 4 : mk ? [0, 1, 2, 5][D.showMask] : 0,
+      show: D.before ? 0 : D.peek ? D.peek : D.hdrMap ? 8 : D.clip ? 3 : D.proof ? 4 : mk ? [0, 1, 2, 5][tint] : 0,
       maskId: D.mask?.id,
       ov: D.ov,
       edges: !!D.edges,
@@ -523,6 +551,23 @@ export function overlay() {
     ])
       o.push(hnd(x + a * w, y + b * hh, id, id.length === 2 ? 8 : 5));
   }
+  // One pin per mask, to pick a mask by touching the photo.
+  if (D.tool === 'masks' && !D.mask && !D.before)
+    D.rec.p.masks.forEach((m, i) => {
+      const at = m.on !== false && maskPin(m);
+      if (!at) return;
+      const [x, y] = toScr(...at);
+      o.push(
+        sv(
+          'g',
+          { class: 'hd', 'data-h': 'mp' + i },
+          sv('title', {}, m.name),
+          sv('circle', { cx: x, cy: y, r: 22, fill: 'transparent' }),
+          sv('circle', { cx: x, cy: y, r: 9, fill: '#fff', stroke: '#0009' }),
+          sv('circle', { cx: x, cy: y, r: 5, fill: c }),
+        ),
+      );
+    });
   if (D.tool === 'masks' && D.mask && !D.before)
     for (const q of D.mask.comps) {
       const on = q === D.comp;
@@ -844,7 +889,17 @@ export function bumpBrush(k) {
   b.size = clamp(b.size * k, 0.2, 40);
   emit('brush');
 }
-const brushR = () => ((D.tool === 'retouch' ? D.retouch.size : D.brush.size) / 100) * 0.5;
+// The mask brush keeps its size on screen, so zooming in gives a finer brush.
+const brushR = () => (D.tool === 'retouch' ? (D.retouch.size / 100) * 0.5 : ((D.brush.size / 100) * 0.5 * G.fit) / G.sc);
+function maskPin(m) {
+  const c = m.comps.find((c) => !c.hide && (c.op || 'add') === 'add');
+  if (!m.invert && !c?.inv) {
+    if (c?.type === 'linear') return [(c.a[0] + c.a[2]) / 2, (c.a[1] + c.a[3]) / 2];
+    if (c?.type === 'radial') return [c.a[0], c.a[1]];
+    if (c?.type === 'brush') return c.strokes[0]?.pts[0].slice(0, 2);
+  }
+  return engine().maskCentre(D.s, m, D.rec.p.masks.length);
+}
 const brushing = () => !D.pick && (D.tool === 'retouch' || (D.tool === 'masks' && D.comp && (D.comp.type === 'brush' || D.refine)));
 function hover(x, y, e) {
   const on = brushing() && e.pointerType !== 'touch' && !e.target.closest?.('[data-h]');
@@ -905,6 +960,13 @@ function tool(x, y, hd, e) {
     S = srcAt(x, y);
   if (/^g\d[ab]$/.test(hd || '')) return moveGuide(+hd[1], hd[2] === 'a' ? 0 : 2);
   if (D.pick) return pickAct(x, y, S);
+  if (hd?.startsWith('mp')) {
+    D.mask = p.masks[+hd.slice(2)] || null;
+    D.comp = null;
+    draw();
+    emit('masks');
+    return {};
+  }
   if (D.tool === 'crop') {
     const f0 = cropFrame(),
       c0 = p.crop,
@@ -1231,7 +1293,11 @@ function pickAct(x, y, S) {
   }
   if (k.type === 'color') {
     const lab = rgb2lab(...colourAt(...S));
-    D.comp.a = [...lab, D.comp.a?.[3] ?? 0.3];
+    if (k.add) D.comp.more = [...(D.comp.more || []), lab.map((v) => +v.toFixed(4))].slice(-4);
+    else {
+      D.comp.a = [...lab, D.comp.a?.[3] ?? 0.3];
+      delete D.comp.more;
+    }
     endPick();
     draw();
     done('Color range');

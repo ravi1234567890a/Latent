@@ -28,6 +28,9 @@ Big Buck Bunny, Tears of Steel and Sintel are shortened and re-encoded excerpts.
 - Voice isolation: RNNoise by Xiph.Org and Mozilla, BSD (text below). https://github.com/xiph/rnnoise. Compiled by Jitsi, Apache 2.0. https://github.com/jitsi/rnnoise-wasm
 - Film looks: Film-Luts by Yahia Angelo, from G'MIC, MIT. https://github.com/YahiaAngelo/Film-Luts
 - Transitions: GL Transitions, by many authors, MIT. https://gl-transitions.com
+- Caption styles: ten of them after the templates in pycaps by Franco Zanardi, MIT. https://github.com/francozanardi/pycaps
+- Title motion: animate.css 3.7.2 by Daniel Eden, MIT. https://github.com/animate-css/animate.css
+- Title templates: after Remotion Templates by React Video Editor, MIT. https://github.com/reactvideoeditor/remotion-templates
 - Media library: Mediabunny, MPL 2.0. https://mediabunny.dev
 - ProRes decoding: @mediabunny/prores and TurboRes, MPL 2.0. https://github.com/Vanilagy/turbores
 - GIF encoding: gifenc, MIT. https://github.com/mattdesl/gifenc
@@ -36,6 +39,7 @@ Big Buck Bunny, Tears of Steel and Sintel are shortened and re-encoded excerpts.
 - People and faces: MediaPipe, Apache 2.0. https://github.com/google-ai-edge/mediapipe
 - Fonts: Fontsource, OFL and Apache. https://fontsource.org
 - Icons: Lucide, ISC. https://lucide.dev
+- Camera log color spaces: matrices worked out with colour-science, BSD 3-Clause, which the tests also compare against. https://www.colour-science.org
 
 ## RNNoise licence
 

@@ -1,6 +1,6 @@
 // Application state, playback, editing commands and the program monitor.
 import * as M from './model.js';
-import { Compositor, visibleClips, BLENDS, FX } from './gl.js';
+import { Compositor, visibleClips, BLENDS, FX, outline } from './gl.js';
 import * as MD from './media.js';
 import { TextLayer, loadFonts, fontSet, TITLE, titleLayout, addFont } from './text.js';
 import { LiveAudio, dsp, mixdown } from './audio.js';
@@ -916,20 +916,25 @@ export const A = (window.latentVideo = {
         const m = {
           id: uid(),
           name: f.name,
-          kind: f.type.startsWith('image/') || /\.(jpe?g|png|webp|gif|avif|bmp)$/.test(n) ? 'image' : 'video',
+          kind: MD.kindOf(f),
           size: f.size,
           src: { type: 'file' },
         };
-        const off = this.p.media.find(o => MD.missing.has(o.id) && o.name === f.name);
         await MD.probe(f, m);
+        const off = this.matchOffline(f, m);
         if (off) {
-          MD.setFile(off.id, f);
-          await MD.store.put('files', { id: off.id, blob: f }).catch(() => {});
+          const { id, name, src, ...n } = m;
+          await this.setMediaFile(off, f, n);
           toast(off.name + ' is back online');
           this.refresh(true);
           continue;
         }
-        if (m.mute) toast(`${f.name} has ${m.mute} sound, which this browser cannot play. The picture was imported without it.`, null, 8000);
+        if (m.mute)
+          toast(
+            `${f.name} has ${m.mute} sound, which this browser cannot play. The picture was imported without it.`,
+            null,
+            8000,
+          );
         MD.setFile(m.id, f);
         this.p.media.push(m);
         added.push(m);
@@ -950,11 +955,20 @@ export const A = (window.latentVideo = {
           this.panels.thumbs();
         });
         if (m.hasAudio) MD.makePeaks(m, () => this.tl.draw());
+        MD.checkRate(m).then(v => v && (this.save(), this.panels.update()));
       } catch (e) {
         toast(`${f.name}: ${e.message}`, null, 6000);
       }
     }
+    const heavy = added.filter(m => this.proxies.heavy(m));
+    if (heavy.length)
+      toast(
+        `${heavy.length > 1 ? heavy.length + ' clips are' : 'This clip is'} heavy to play. Light copies keep editing smooth, and exports still use the originals.`,
+        ['Make them', () => this.proxies.add(heavy)],
+        9000,
+      );
     if (added.length) {
+      navigator.storage?.persist?.().catch(() => {});
       this.edit('Import', () => {});
       this.commit('Import ' + (added.length > 1 ? added.length + ' files' : added[0].name), this.view());
       if (at) {
@@ -1087,8 +1101,8 @@ export const A = (window.latentVideo = {
     this.save();
     if (off.length)
       toast(
-        `${off.length} file${off.length > 1 ? 's are' : ' is'} offline. Import ${off.length > 1 ? 'them' : 'it'} again to relink by name.`,
-        ['Import', () => this.pick()],
+        `${off.length} file${off.length > 1 ? 's are' : ' is'} missing.`,
+        ['Find', () => this.relink()],
         9000,
       );
   },
@@ -1109,7 +1123,7 @@ export const A = (window.latentVideo = {
       M.FPS.reduce((a, b) => (Math.abs(b - (m.fps || 30)) < Math.abs(a - (m.fps || 30)) ? b : a)),
     );
     q.id = 'source';
-    const cs = M.makeClips(this.p, q, m, 0);
+    const cs = M.makeClips(this.p, q, m, 0, { in: 0, out: m.duration });
     M.place(q, cs, q.tracks[0].id, q.tracks[3].id, 'overwrite');
     this.back = { f: this.S.f, in: this.S.in, out: this.S.out, sel: this.S.sel, tv: this.S.tv, ta: this.S.ta };
     this.S.source = { m, q, in: null, out: null };
@@ -1400,6 +1414,7 @@ export const A = (window.latentVideo = {
             btn('zoom-in', 'Zoom in (=)', () => this.tl.zoom(1.5)),
             btn('zoom-out', 'Zoom out (-)', () => this.tl.zoom(0.67)),
             btn('unfold-horizontal', 'Fit timeline (\\)', () => this.tl.fit()),
+            ...(this.moreTools?.() || []),
           ]),
     );
   },
@@ -1464,18 +1479,7 @@ export const A = (window.latentVideo = {
           },
           'M',
         ],
-        ...q.markers
-          .filter(m => Math.abs(m.f - f) * this.tl.ppf < 9)
-          .map(m => [
-            'Rename marker',
-            async () => {
-              const n = await ask('Marker name', m.name);
-              if (n != null)
-                this.edit('Rename marker', () => {
-                  m.name = n;
-                });
-            },
-          ]),
+        ...(this.markerItems?.(f) || []),
       ]);
     if (hit.z !== 'clip' || !c)
       return menu(x, y, [
@@ -1766,13 +1770,13 @@ A.overlay = function () {
     if (m.shape === 'path') {
       const sx = w / (m.w0 || w),
         sy = hh / (m.h0 || hh);
-      (m.pts || []).forEach((p, i) => {
-        const q = this.toScr(cx + p[0] * sx, cy + p[1] * sy);
+      outline(m).forEach((p, i) => {
+        const q = R(p[0] * sx, p[1] * sy);
         i ? x.lineTo(...q) : x.moveTo(...q);
       });
       if (!m.draw) x.closePath();
       x.stroke();
-      (m.pts || []).forEach((p, i) => dot(...this.toScr(cx + p[0] * sx, cy + p[1] * sy), 'p' + i));
+      (m.pts || []).forEach((p, i) => dot(...R(p[0] * sx, p[1] * sy), 'p' + i));
     } else {
       if (m.shape === 'rect') {
         for (const [a, b] of [
@@ -1948,8 +1952,14 @@ function bindMonitor() {
       if (D.k === 'mw' || D.k === 'mb') set(m, 'w', r(Math.max(8, Math.abs(lx) * 2)));
       if (D.k === 'mh' || D.k === 'mb') set(m, 'h', r(Math.max(8, Math.abs(ly) * 2)));
       if (D.k[0] === 'p') {
-        const p = JSON.parse(D.o).pts[+D.k.slice(1)];
-        m.pts[+D.k.slice(1)] = [r(p[0] + dx), r(p[1] + dy)];
+        const i = +D.k.slice(1),
+          p = JSON.parse(D.o).pts[i],
+          kx = D.v('w', 1) / (m.w0 || D.v('w', 1)) || 1,
+          ky = D.v('h', 1) / (m.h0 || D.v('h', 1)) || 1;
+        m.pts[i] = [
+          r(p[0] + (dx * Math.cos(a) - dy * Math.sin(a)) / kx),
+          r(p[1] + (dx * Math.sin(a) + dy * Math.cos(a)) / ky),
+        ];
       }
     } else if (D.k === 'm') {
       let nx = D.v('x') + dx,
@@ -2112,14 +2122,14 @@ const K = {
   'shift+?': () => A.keys(),
   f: () => {
     const c = A.vclip;
-    if (c?.type === 'av') A.openSource(A.media(c.m));
+    if (c?.type === 'av') A.openSource(A.media(c.m), M.srcTime(c, clamp(A.S.f - c.s, 0, c.d - 1), A.q.fps));
   },
 };
 for (let i = 1; i < 10; i++) K[i] = () => A.angle(i - 1);
 function nudge(n) {
   if (!A.S.sel.size) return;
-  const cs = A.sel,
-    q = A.q;
+  const q = A.q,
+    cs = A.sel.filter(c => M.unlocked(q, c));
   if (cs.some(c => c.s + n < 0)) return;
   A.edit('Nudge', () => {
     for (const c of cs) c.s += n;
@@ -2235,6 +2245,7 @@ A.demo = async function () {
 async function boot() {
   try {
     A.C = new Compositor($('#view'));
+    A.C.deep = !touch();
   } catch (e) {
     $('#boot').textContent = e.message;
     return;
@@ -2246,7 +2257,7 @@ async function boot() {
   A.T = new TextLayer(A.C);
   A.au = new LiveAudio();
   A.env = {
-    frame: c => A.F.peek(c),
+    frame: (c, t) => A.F.peek(c, t),
     text: (c, lt, q, k) => A.T.title(c, lt, q, k),
     caption: (q, t, w, h) => A.T.caption(q, t, w, h),
     seq: A.seqOf,
@@ -2275,7 +2286,7 @@ async function boot() {
   A.cubes = {};
   A.setup = async (C, F) => {
     C.setTransitions(trans);
-    for (const id in A.cubes) C.setLut(id, A.cubes[id].n, A.cubes[id].d);
+    for (const id in A.cubes) C.setLut(id, A.cubes[id].n, A.cubes[id].d, A.cubes[id]);
     F.hook = hook(F);
   };
   A.C.onrestore = () => {
