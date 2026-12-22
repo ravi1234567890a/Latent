@@ -257,6 +257,8 @@ export function effective(p) {
   if (a.mixer !== 1)
     e.points = (p.points || []).map((q) => ({ ...q, h: q.h * a.mixer, s: q.s * a.mixer, l: q.l * a.mixer, v: (q.v || 0) * a.mixer }));
   if (!a.optics) e.lensOn = false;
+  // Masks have section switches and amounts of their own.
+  if (p.masks?.length) e.masks = p.masks.map((m) => ({ ...m, p: effective(m.p) }));
   if (p.off?.masks) e.masks = [];
   if (p.off?.heals) e.heals = [];
   return e;

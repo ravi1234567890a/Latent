@@ -1,5 +1,5 @@
 // The photo on screen: zoom, pan, compare, overlays and every tool that works directly on the picture.
-import { app, engine, load, prepare, commit, constrainCrop, AI, bmpKey, ensureComp, paintBrush } from './core.js';
+import { app, engine, load, prepare, commit, constrainCrop, AI, bmpKey, ensureComp } from './core.js';
 import { effective, defaults, HUE_DEG } from './params.js';
 import { mapping, cropInside } from './geometry.js';
 import { h, $, clamp, canvas, toast, uid, icon, debounce } from './util.js';
@@ -1010,27 +1010,30 @@ function tool(x, y, hd, e) {
       };
     }
     if (q && q.type === 'brush') {
+      // The photo itself updates under the brush. Pen pressure sets the width.
       const b = D.brush,
-        st = { r: brushR(), soft: b.soft, flow: b.flow, erase: b.erase !== !!e?.altKey, auto: b.auto, pts: [S] };
+        E = engine(),
+        pt = (v, e) => (e?.pointerType === 'pen' && e.pressure ? [...v, Math.min(1, 0.25 + e.pressure)] : v).map((x) => +x.toFixed(4)),
+        st = { r: brushR(), soft: b.soft, flow: b.flow, erase: b.erase !== !!e?.altKey, auto: b.auto ? 2 : false, pts: [pt(S, e)] },
+        gap = Math.max(0.0006, Math.min(0.004, st.r * 0.08));
       q.strokes.push(st);
-      D.live = { pts: st.pts, r: st.r, color: st.erase ? '#fff' : 'var(--accent)' };
-      overlay();
+      E.liveBrush = q;
+      draw(true);
       return {
         cancel() {
           q.strokes.pop();
-          D.live = null;
+          E.liveBrush = null;
         },
-        move(a, b2) {
+        move(a, b2, e) {
           const t = srcAt(a, b2),
             l = st.pts.at(-1);
-          if (Math.hypot(t[0] - l[0], t[1] - l[1]) > 0.0015) {
-            st.pts.push(t.map((v) => +v.toFixed(4)));
-            overlay();
+          if (Math.hypot(t[0] - l[0], t[1] - l[1]) > gap) {
+            st.pts.push(pt(t, e));
+            draw(true);
           }
         },
         up() {
-          D.live = null;
-          paintBrush(engine(), D.s, q);
+          E.liveBrush = null;
           draw();
           done('Brush');
         },

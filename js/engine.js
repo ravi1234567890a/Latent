@@ -2,7 +2,9 @@
 import { VS, FS } from './shaders.js';
 import { HUE_DEG, isLin } from './params.js';
 import { mapping } from './geometry.js';
-import { canvas, clamp, hash } from './util.js';
+import { canvas, clamp } from './util.js';
+import { buildMask, changesPhoto, tileBox, sweepMasks } from './mask-build.js';
+import { freeBrushes } from './mask-brush.js';
 
 const f16 = new Float32Array(1),
   i32 = new Int32Array(f16.buffer);
@@ -217,6 +219,7 @@ export class Engine {
     this.pool = [];
     this.luts = {};
     this.maskCache = new Map();
+    this.frame = 0;
     this.sources = new Map();
     this.lost = false;
     this.cv.addEventListener('webglcontextlost', (e) => {
@@ -352,15 +355,34 @@ export class Engine {
       x.age = performance.now();
       return x;
     }
+    const x = Object.assign(this.own(w, h, fmt), { busy: true, age: performance.now() });
+    this.pool.push(x);
+    return x;
+  }
+  // A render target outside the pool. fmt: f = colour, r = one smooth channel for masks, b = 8-bit.
+  own(w, h, fmt) {
     const gl = this.gl,
       t =
-        fmt === 'f' ? this.tex(w, h, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT, null) : this.tex(w, h, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, null),
+        fmt === 'f'
+          ? this.tex(w, h, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT, null)
+          : fmt === 'r'
+            ? this.tex(w, h, gl.R16F, gl.RED, gl.HALF_FLOAT, null)
+            : this.tex(w, h, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, null),
       fb = gl.createFramebuffer();
     gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
-    const x = { w, h, fmt, t, fb, busy: true, age: performance.now() };
-    this.pool.push(x);
-    return x;
+    return { w, h, fmt, t, fb };
+  }
+  free(x) {
+    this.gl.deleteTexture(x.t);
+    this.gl.deleteFramebuffer(x.fb);
+  }
+  // Copy one target onto another of the same size. box: only this part.
+  blit(a, b, [x, y, w, h] = [0, 0, a.w, a.h]) {
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, a.fb);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, b.fb);
+    gl.blitFramebuffer(x, y, x + w, y + h, x, y, x + w, y + h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
   }
   put(...xs) {
     for (const x of xs) if (x) x.busy = false;
@@ -450,6 +472,8 @@ export class Engine {
     const gl = this.gl;
     gl.deleteTexture(s.t);
     gl.deleteTexture(s.guide);
+    freeBrushes(this, s);
+    this.dropSnap();
     for (const t of Object.values(s.bmpTex)) gl.deleteTexture(t);
     for (const [k, m] of this.maskCache)
       if (k.startsWith(id + ':')) {
@@ -461,6 +485,7 @@ export class Engine {
     this.sources.delete(id);
   }
   patchSource(s, x, y, cvs) {
+    s.ver = (s.ver || 0) + 1;
     const gl = this.gl;
     gl.activeTexture(gl.TEXTURE15);
     gl.bindTexture(gl.TEXTURE_2D, s.t);
@@ -478,6 +503,7 @@ export class Engine {
     gl.generateMipmap(gl.TEXTURE_2D);
   }
   resetSource(s) {
+    s.ver = (s.ver || 0) + 1;
     const gl = this.gl;
     gl.activeTexture(gl.TEXTURE15);
     gl.bindTexture(gl.TEXTURE_2D, s.t);
@@ -633,8 +659,8 @@ export class Engine {
     gl.bindTexture(gl.TEXTURE_2D, this.crv);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 1024, 2, gl.RGBA, gl.FLOAT, d);
   }
-  // Develop a window of the source. Returns a pooled target.
-  stage(s, p, rect, w, h, o = {}) {
+  // Develop a window of the source, before masks: T = source tile, B = its blurs, C = developed colour.
+  develop(s, p, rect, w, h, o = {}) {
     const px = [rect[2] / w, rect[3] / h],
       dpx = [1 / w, 1 / h],
       sc = w / (rect[2] * s.w); // tile pixels per photo pixel
@@ -666,7 +692,7 @@ export class Engine {
       }
     }
     const need = (q) => q.texture || q.clarity || q.sharp || q.moire,
-      masks = (p.masks || []).filter((m) => m.on !== false && m.opacity > 0);
+      masks = o.masks || [];
     let B = null;
     if (need(p) || masks.some((m) => need(m.p))) {
       const sg = [Math.max(0.45, p.sharpR * sc), Math.max(0.8, Math.max(s.w, s.h) * 0.0016 * sc)];
@@ -674,7 +700,7 @@ export class Engine {
       B = this.run('blur2', { t: a.t, dir: [0, dpx[1]], sg, first: false }, this.get(w, h));
       this.put(a);
     }
-    let C = this.run(
+    const C = this.run(
       'color',
       {
         ...this.colorU(p, s, false, 0),
@@ -690,10 +716,37 @@ export class Engine {
       },
       this.get(w, h),
     );
-    for (const m of masks) {
-      const mt = this.maskTex(s, m);
+    return { T, B, C };
+  }
+  // Develop a window and apply every mask to it. Returns a pooled target.
+  stage(s, p, rect, w, h, o = {}) {
+    const dpx = [1 / w, 1 / h],
+      sc = w / (rect[2] * s.w);
+    this.frame++;
+    const all = p.masks || [],
+      masks = all.filter((m) => m.on !== false && m.opacity > 0 && changesPhoto(m.p)),
+      tex = masks.map((m) => buildMask(this, s, m, all.length));
+    sweepMasks(this, all.length);
+    // While one mask is being changed, everything before it is reused from the last frame.
+    const keys = o.live && masks.length ? this.stageKeys(s, p, rect, w, h, masks, tex) : null,
+      snap = keys && this.resume(keys, masks, p);
+    if (keys && !snap) this.dropSnap();
+    const at = keys && this.lastKeys?.[0] === keys[0] ? keys.findIndex((k, i) => i && k !== this.lastKeys[i]) - 1 : -1;
+    if (keys) this.lastKeys = keys;
+    let { T, B, C } = snap || this.develop(s, p, rect, w, h, { ...o, masks });
+    for (let i = snap ? snap.i : 0; i < masks.length; i++) {
+      const m = masks[i],
+        mt = tex[i];
+      if (i === at && !this.snap) this.snap = { T, B, C, i, keys: keys.slice(0, i + 1) };
       if (!mt) continue;
-      const D = this.run(
+      const box = tileBox(mt, rect, w, h),
+        gl = this.gl;
+      if (box && !box[2]) continue;
+      if (box) {
+        gl.enable(gl.SCISSOR_TEST);
+        gl.scissor(...box);
+      }
+      let D = this.run(
         'color',
         {
           ...this.colorU({ ...m.p, sharpD: p.sharpD, sharpM: p.sharpM }, s, true, p.exposure),
@@ -701,7 +754,7 @@ export class Engine {
           orig: T.t,
           bl: B?.t || this.black,
           guide: s.guide,
-          mask: mt,
+          mask: mt.t,
           rect,
           useMask: true,
           opac: m.opacity / 100,
@@ -709,8 +762,26 @@ export class Engine {
         },
         this.get(w, h),
       );
-      this.put(C);
-      C = D;
+      if (m.p.look && this.luts[m.p.look]) {
+        const u = { t: D.t, lut: this.luts[m.p.look], mask: mt.t, rect, amt: ((m.opacity / 100) * (m.p.lookAmt ?? 100)) / 100 };
+        const F = this.run('maskLook', u, this.get(w, h));
+        this.put(D);
+        D = F;
+      }
+      const held = this.snap?.C === C;
+      if (box) {
+        gl.disable(gl.SCISSOR_TEST);
+        if (held) {
+          const F = this.get(w, h);
+          this.blit(C, F);
+          C = F;
+        }
+        this.blit(D, C, box);
+        this.put(D);
+      } else {
+        if (!held) this.put(C);
+        C = D;
+      }
     }
     if (p.lbAmount > 0 && s.bmpTex.depth) {
       const R = this.bokehR(s) * sc;
@@ -732,93 +803,54 @@ export class Engine {
         },
         this.get(w, h),
       );
-      this.put(C);
+      if (this.snap?.C !== C) this.put(C);
       C = D;
     }
-    this.put(T, B);
+    if (this.snap?.T !== T) this.put(T, B);
+    if (this.snap?.C === C) {
+      // every mask was outside this tile
+      const D = this.get(w, h);
+      this.blit(C, D);
+      C = D;
+    }
     return C;
+  }
+  stageKeys(s, p, rect, w, h, masks, tex) {
+    const { masks: _, heals, guides, crop, ...rest } = p;
+    return [
+      JSON.stringify([s.id, s.ver, s.lensKey, !!s.lens, rect, w, h, rest]),
+      ...masks.map((m, i) => JSON.stringify([m.id, tex[i]?.sig, m.opacity, m.blend, m.p, !!this.luts[m.p.look]])),
+    ];
+  }
+  resume(keys, masks, p) {
+    const n = this.snap;
+    if (!n || n.i >= masks.length || n.keys.some((k, i) => k !== keys[i])) return null;
+    const need = (q) => q.texture || q.clarity || q.sharp || q.moire;
+    return n.B || !(need(p) || masks.some((m) => need(m.p))) ? n : null;
+  }
+  dropSnap() {
+    const n = this.snap;
+    this.snap = null;
+    if (n) this.put(n.T, n.B, n.C);
   }
   bokehR(s) {
     return Math.max(s.w, s.h) * 0.022;
   }
-  maskTex(s, m) {
-    const key = s.id + ':' + m.id,
-      sig = hash(
-        JSON.stringify(m.comps) +
-          (m.feather || 0) +
-          ',' +
-          (m.edge || 0) +
-          m.invert +
-          m.comps.map((c) => (c.bmp ? (s.bitmaps[c.bmp] ? 1 : 0) + (s.bitmaps[c.bmp]?.v || 0) : '')).join(),
-      );
-    const hit = this.maskCache.get(key);
-    if (hit?.sig === sig) return hit.t;
-    const k = Math.min(1, 1600 / Math.max(s.w, s.h)),
-      w = Math.round(s.w * k),
-      h = Math.round(s.h * k),
-      d = [s.w / Math.max(s.w, s.h), s.h / Math.max(s.w, s.h)];
-    let A = this.get(w, h, 'b');
-    this.gl.bindFramebuffer(this.gl.FRAMEBUFFER, A.fb);
-    this.gl.clearColor(0, 0, 0, 1);
-    this.gl.clear(this.gl.COLOR_BUFFER_BIT);
-    let first = true;
-    for (const c of m.comps) {
-      if (c.hide) continue;
-      const kind = { linear: 1, radial: 2, color: 3, lum: 4, depth: 5, all: 6 }[c.type] ?? 0;
-      const tx = kind === 0 ? s.bmpTex[c.bmp] : null;
-      if (kind === 0 && !tx) continue;
-      if (kind === 5 && !s.bmpTex.depth) continue;
-      const op = first ? 0 : { add: 0, sub: 1, int: 2 }[c.op || 'add'];
-      const B = this.run(
-        'maskComp',
-        {
-          acc: A.t,
-          bmp: tx || this.black,
-          src: s.t,
-          dpt: s.bmpTex.depth || this.black,
-          kind,
-          op,
-          inv: !!c.inv,
-          a: c.a || [0, 0, 0, 0],
-          b: c.b || [0, 0, 0, 0],
-          dims: d,
-          srgb: true,
-        },
-        this.get(w, h, 'b'),
-      );
-      this.put(A);
-      A = B;
-      first = false;
-    }
-    if (m.feather > 0) {
-      const sg = (m.feather / 100) * Math.max(w, h) * 0.05 + 0.5;
-      for (const dir of [
-        [1 / w, 0],
-        [0, 1 / h],
-      ]) {
-        const B = this.run('gauss', { t: A.t, dir, sg }, this.get(w, h, 'b'));
-        this.put(A);
-        A = B;
-      }
-    }
-    const E = this.run('maskEdge', { t: A.t, ed: (m.edge || 0) / 100, soft: 0.3, inv: !!m.invert }, this.get(w, h, 'b'));
-    this.put(A);
-    this.pool.splice(this.pool.indexOf(E), 1);
-    if (hit) {
-      this.gl.deleteTexture(hit.t);
-      this.gl.deleteFramebuffer(hit.fb);
-    }
-    this.maskCache.set(key, { sig, t: E.t, fb: E.fb, w, h });
-    return E.t;
+  maskTex(s, m, count = 1) {
+    return buildMask(this, s, m, count)?.t || null;
   }
-  maskPixels(s, m) {
-    if (!this.maskTex(s, m)) return null;
-    const c = this.maskCache.get(s.id + ':' + m.id),
+  // A mask as 8-bit pixels, top row first. The value is in every colour channel.
+  maskPixels(s, m, w, h, count) {
+    const c = buildMask(this, s, m, count);
+    if (!c) return null;
+    w ||= c.w;
+    h ||= c.h;
+    const x = this.run('maskShow', { t: c.t }, this.get(w, h, 'b')),
       gl = this.gl,
-      d = new Uint8Array(c.w * c.h * 4);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, c.fb);
-    gl.readPixels(0, 0, c.w, c.h, gl.RGBA, gl.UNSIGNED_BYTE, d);
-    return { w: c.w, h: c.h, d };
+      d = new Uint8Array(w * h * 4);
+    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, d);
+    this.put(x);
+    return { w, h, d };
   }
   /* Draw to the internal canvas (or a target).
      view: window of the cropped result (0..1, top-left origin). W,H: output pixels. */
@@ -865,8 +897,9 @@ export class Engine {
     }
     tw = Math.max(2, tw);
     th = Math.max(2, th);
+    if (!fast && !target) this.dropSnap();
     const rect = [x0, y0, x1 - x0, y1 - y0],
-      T = this.stage(s, p, rect, tw, th, { fast });
+      T = this.stage(s, p, rect, tw, th, { fast, live: fast && !target });
     let ga = null,
       gb = null;
     if (p.bloom || p.halation || p.diffusion) {
@@ -895,7 +928,7 @@ export class Engine {
     }
     const l = m.lens,
       mk = maskId && (p.masks || []).find((x) => x.id === maskId),
-      mt = mk && this.maskTex(s, mk),
+      mt = mk && this.maskTex(s, mk, p.masks.length),
       lut = p.look && this.luts[p.look],
       cr = p.crop;
     if (!target) {
