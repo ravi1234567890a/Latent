@@ -236,8 +236,25 @@ export const FX = {
       ['c', 'Softness', 0, 100, 20],
       ['d', 'Spill removal', 0, 100, 70],
       ['e', 'Show matte (0 or 1)', 0, 1, 0],
+      ['f', 'Key saturation', 10, 100, 100],
+      ['g', 'Key brightness', 10, 100, 100],
+      ['choke', 'Shrink edge', -20, 20, 0],
+      ['soft', 'Smooth edge', 0, 20, 0],
+      ['lo', 'Clean background', 0, 100, 0],
+      ['hi', 'Fill subject', 0, 100, 0],
     ],
-    `vec4 s=texture(t,uv); vec3 v=s.a>0.?s.rgb/s.a:vec3(0.); vec3 k=hsv2rgb(vec3(a/360.,1.,1.)); mat3 Y=mat3(.299,-.169,.5,.587,-.331,-.419,.114,.5,-.081); vec2 q=(Y*v).yz,kk=(Y*k).yz; vec2 n=normalize(kk); float al=dot(q,n)/length(kk); float side=abs(dot(q,vec2(-n.y,n.x)))/length(kk); float th=(1.-b/100.)*.55+.02; float A=1.-smoothstep(th,th+.02+c/220.,al-side*1.1); float sp=max(0.,al-side*.6)*d/100.; v=clamp(v-k*sp*.9+sp*.35,0.,1.); o=e>.5?vec4(vec3(A),1.)*s.a:vec4(v,1.)*A*s.a;`,
+    // the matte is measured in the color plane, against the picked color, so dull and dark screens key as well as pure ones
+    `mat3 Y=mat3(.299,-.169,.5,.587,-.331,-.419,.114,.5,-.081); vec3 k=hsv2rgb(vec3(a/360.,1.,1.)); vec2 kk=(Y*hsv2rgb(vec3(a/360.,f/100.,g/100.))).yz; float kl=length(kk); vec2 n=kk/kl;
+     #define AL(C) dot((Y*(C)).yz,n)/kl
+     #define SD(C) abs(dot((Y*(C)).yz,vec2(-n.y,n.x)))/kl
+     #define UN(C) ((C).a>0.?(C).rgb/(C).a:vec3(0.))
+     float th=(1.-b/100.)*.55+.02;
+     #define MT(C) (1.-smoothstep(th,th+.02+c/220.,AL(C)-SD(C)*1.1))
+     vec4 s=texture(t,uv); vec3 v=UN(s); float A=MT(v);
+     if(abs(choke)>.01){ for(int i=0;i<16;i++){ float z=float(i)*.3927; vec3 w=UN(texture(t,uv+vec2(cos(z),sin(z))*abs(choke)*K*px)); float m=MT(w); A=choke>0.?min(A,m):max(A,m); } }
+     if(soft>.01){ float m=A,W=1.; for(int i=1;i<24;i++){ float z=float(i),r=sqrt(z/24.)*soft*K; m+=MT(UN(texture(t,uv+vec2(cos(z*2.4),sin(z*2.4))*r*px))); W++; } A=choke>0.?min(A,m/W):m/W; }
+     A=clamp((A-lo/200.)/max(.01,1.-lo/200.-hi/200.),0.,1.);
+     float al=AL(v),sp=max(0.,al-SD(v)*.6)*d/100.*min(1.,kl/length((Y*k).yz)); v=clamp(v-k*sp*.9+sp*.35,0.,1.); o=e>.5?vec4(vec3(A),1.)*s.a:vec4(v,1.)*A*s.a;`,
   ],
   lkey: [
     'Luma key',

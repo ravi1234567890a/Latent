@@ -16,21 +16,52 @@ const T = {
         out = { fx: [], tr: [] };
       C.setTransitions(A.trans);
       C.size(96, 54);
-      const img = async s => { const i = new Image(); i.src = s; await i.decode(); return i; },
+      const img = async s => {
+          const i = new Image();
+          i.src = s;
+          await i.decode();
+          return i;
+        },
         tex = [C.upload(null, await img('media/sintel.jpg')), C.upload(null, await img('media/flower.jpg'))],
         q = { w: 960, h: 540, fps: 30 },
-        put = t => { const f = C.fbo(true); C.draw(C.srcProg(), f, { t, seq: [960, 540], size: [960, 540], scl: [1, 1], pos: [0, 0], anchor: [0, 0], crop: [0, 0, 0, 0] }); return f; },
-        lum = o => { C.last = o; const d = C.read(16, 9).px; let s = 0; for (let i = 0; i < d.length; i += 4) s += d[i] + d[i + 1] + d[i + 2]; return s / d.length; };
+        put = t => {
+          const f = C.fbo(true);
+          C.draw(C.srcProg(), f, {
+            t,
+            seq: [960, 540],
+            size: [960, 540],
+            scl: [1, 1],
+            pos: [0, 0],
+            anchor: [0, 0],
+            crop: [0, 0, 0, 0],
+          });
+          return f;
+        },
+        lum = o => {
+          C.last = o;
+          const d = C.read(16, 9).px;
+          let s = 0;
+          for (let i = 0; i < d.length; i += 4) s += d[i] + d[i + 1] + d[i + 2];
+          return s / d.length;
+        };
       for (const k of Object.keys(FX)) {
         for (const f of C.pool) f.used = false;
-        try { if (!(lum(C.effect({ type: k, p: {} }, 0.3, put(tex[0]), q, {}, {})) > 1)) out.fx.push(k); } catch (e) { out.fx.push(k + ' ' + e.message); }
+        try {
+          if (!(lum(C.effect({ type: k, p: {} }, 0.3, put(tex[0]), q, {}, {})) > 1)) out.fx.push(k);
+        } catch (e) {
+          out.fx.push(k + ' ' + e.message);
+        }
       }
       const warn = console.warn;
       console.warn = m => out.tr.push(String(m).slice(0, 120));
       for (let i = 0; i < A.trans.length; i += 12) {
         for (const f of C.pool) f.used = false;
-        const a = put(tex[0]), b = put(tex[1]), n = A.trans[i].name;
-        const e = [lum(a), lum(b)], u0 = lum(C.transition({ type: n }, a, b, 0, q)), u1 = lum(C.transition({ type: n }, a, b, 1, q));
+        const a = put(tex[0]),
+          b = put(tex[1]),
+          n = A.trans[i].name;
+        const e = [lum(a), lum(b)],
+          u0 = lum(C.transition({ type: n }, a, b, 0, q)),
+          u1 = lum(C.transition({ type: n }, a, b, 1, q));
         if (Math.abs(u0 - e[0]) > 6 || Math.abs(u1 - e[1]) > 6) out.tr.push(n + ' does not start or end on the clip');
       }
       console.warn = warn;
@@ -41,12 +72,24 @@ const T = {
   },
   async previews({ p }) {
     await p.evaluate(() => latentVideo.panels.show('trans'));
-    const snap = () => p.evaluate(() => [...document.querySelectorAll('#left .pvc canvas')].slice(0, 6).map(c => { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let s = 0; for (let i = 0; i < d.length; i += 40) s = (s * 31 + d[i]) >>> 0; return s; }));
+    const snap = () =>
+      p.evaluate(() =>
+        [...document.querySelectorAll('#left .pvc canvas')].slice(0, 6).map(c => {
+          const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+          let s = 0;
+          for (let i = 0; i < d.length; i += 40) s = (s * 31 + d[i]) >>> 0;
+          return s;
+        }),
+      );
     await p.waitForTimeout(4000);
     const a = await snap();
     await p.waitForTimeout(900);
     const b = await snap();
-    ok('transition previews move', a.length === 6 && a.filter((v, i) => v !== b[i]).length >= 4, a.filter((v, i) => v !== b[i]).length + ' of 6');
+    ok(
+      'transition previews move',
+      a.length === 6 && a.filter((v, i) => v !== b[i]).length >= 4,
+      a.filter((v, i) => v !== b[i]).length + ' of 6',
+    );
   },
   async keyframes({ p }) {
     const r = await p.evaluate(async () => {
@@ -55,10 +98,36 @@ const T = {
         c = A.q.clips.find(c => c.type === 'av' && M.track(A.q, c.tr).kind === 'video'),
         out = {};
       A.select([c.id]);
-      A.edit('t', () => (c.k = { scale: [{ t: 0, v: 100, e: 'linear' }, { t: 1, v: 200, e: 'linear' }, { t: 2, v: 100, e: 'linear' }] }));
+      A.edit(
+        't',
+        () =>
+          (c.k = {
+            scale: [
+              { t: 0, v: 100, e: 'linear' },
+              { t: 1, v: 200, e: 'linear' },
+              { t: 2, v: 100, e: 'linear' },
+            ],
+          }),
+      );
       A.panels.show('clip');
-      out.line = M.evalKeys([{ t: 0, v: 0, e: 'bez', b: [0.33, 0.33, 0.67, 0.67] }, { t: 1, v: 1 }], 0.3);
-      out.over = Math.max(...[...Array(50)].map((_, i) => M.evalKeys([{ t: 0, v: 0, e: 'bez', b: [0.34, 1.5, 0.64, 1] }, { t: 1, v: 1 }], i / 50)));
+      out.line = M.evalKeys(
+        [
+          { t: 0, v: 0, e: 'bez', b: [0.33, 0.33, 0.67, 0.67] },
+          { t: 1, v: 1 },
+        ],
+        0.3,
+      );
+      out.over = Math.max(
+        ...[...Array(50)].map((_, i) =>
+          M.evalKeys(
+            [
+              { t: 0, v: 0, e: 'bez', b: [0.34, 1.5, 0.64, 1] },
+              { t: 1, v: 1 },
+            ],
+            i / 50,
+          ),
+        ),
+      );
       return out;
     });
     ok('a straight custom curve is straight', Math.abs(r.line - 0.3) < 1e-3, r.line);
@@ -66,7 +135,10 @@ const T = {
     await p.waitForTimeout(600);
     const keys = () => p.evaluate(() => latentVideo.vclip.k),
       box = await p.locator('.kl').first().boundingBox(),
-      at = async t => { const D = await p.evaluate(() => latentVideo.vclip.d / latentVideo.q.fps); return box.x + 9 + (t / D) * (box.width - 18); };
+      at = async t => {
+        const D = await p.evaluate(() => latentVideo.vclip.d / latentVideo.q.fps);
+        return box.x + 9 + (t / D) * (box.width - 18);
+      };
     await p.mouse.click(await at(0), box.y + 14);
     await p.waitForTimeout(500);
     const g = await p.locator('.kg').boundingBox();
@@ -76,7 +148,11 @@ const T = {
     await p.mouse.move(g.x + 14 + 0.6 * (g.width - 28), g.y + 14 + ((1.6 - 0) / 2.2) * (g.height - 28), { steps: 4 });
     await p.mouse.up();
     let k = (await keys()).scale[0];
-    ok('dragging a handle shapes the curve', k.e === 'bez' && Math.abs(k.b[0] - 0.6) < 0.03 && Math.abs(k.b[1]) < 0.05, JSON.stringify(k));
+    ok(
+      'dragging a handle shapes the curve',
+      k.e === 'bez' && Math.abs(k.b[0] - 0.6) < 0.03 && Math.abs(k.b[1]) < 0.05,
+      JSON.stringify(k),
+    );
     await p.evaluate(() => latentVideo.undo());
     k = (await keys()).scale[0];
     ok('undo puts the easing back', k.e === 'linear' && !k.b);
@@ -89,15 +165,92 @@ const T = {
     k = (await keys()).scale[1];
     ok('dragging a keyframe moves it in time', Math.abs(k.t - 1.5) < 0.06, k.t);
     const s = await p.evaluate(async () => {
-      const A = latentVideo, M = await import('/video/js/model.js'), f = A.q.fps, c0 = A.vclip, span = M.srcSpan(c0, f);
+      const A = latentVideo,
+        M = await import('/video/js/model.js'),
+        f = A.q.fps,
+        c0 = A.vclip,
+        span = M.srcSpan(c0, f);
       A.ramp('Hero');
-      const c = A.vclip, d = c.d;
+      const c = A.vclip,
+        d = c.d;
       c.k.sp[0].v = 0.5;
       M.refitSpeed(A.q, c, span);
       const o = A.q.clips.find(o => o !== c && o.link === c.link);
       return { span, now: M.srcSpan(c, f), longer: c.d > d, pair: !o || o.d === c.d };
     });
-    ok('editing the speed curve keeps the same footage', Math.abs(s.span - s.now) < 0.1 && s.longer && s.pair, JSON.stringify(s));
+    ok(
+      'editing the speed curve keeps the same footage',
+      Math.abs(s.span - s.now) < 0.1 && s.longer && s.pair,
+      JSON.stringify(s),
+    );
+  },
+  async greenscreen({ p }) {
+    const r = await p.evaluate(async () => {
+      const A = latentVideo,
+        q = A.q,
+        // a dull, uneven green screen with a skin-colored disc in front of it
+        cv = Object.assign(document.createElement('canvas'), { width: 640, height: 360 }),
+        x = cv.getContext('2d'),
+        g = x.createLinearGradient(0, 0, 640, 0);
+      g.addColorStop(0, 'rgb(52,128,66)');
+      g.addColorStop(1, 'rgb(70,158,84)');
+      x.fillStyle = g;
+      x.fillRect(0, 0, 640, 360);
+      x.fillStyle = 'rgb(205,150,120)';
+      x.beginPath();
+      x.arc(320, 180, 90, 0, 7);
+      x.fill();
+      window.tex = A.C.upload(null, cv);
+      const c = q.clips.find(c => c.type === 'av' && c.s === 0),
+        old = A.env.frame;
+      A.env.frame = o => (o.id === c.id ? { tex: window.tex, w: 640, h: 360 } : old(o));
+      A.edit('t', () => {
+        c.fx = [{ id: 'k1', type: 'ckey', p: {} }];
+        c.p = {};
+        c.lut = null;
+        c.k = {};
+        delete c.curves;
+      });
+      A.select([c.id]);
+      A.panels.show('clip', 'fx');
+      return c.id;
+    });
+    await p.waitForTimeout(600);
+    const matte = () =>
+      p.evaluate(id => {
+        const A = latentVideo,
+          c = A.q.clips.find(c => c.id === id),
+          fx = structuredClone(c.fx);
+        fx[0].p.e = 1;
+        A.C.render({ ...A.q, clips: [{ ...c, fx }], caps: { items: [] } }, 0, A.env, 640, 360);
+        const d = A.C.read(64, 36).px,
+          at = (x, y) => d[(y * 64 + x) * 4];
+        A.request();
+        return { left: at(3, 18), right: at(60, 18), subject: at(32, 18), p: c.fx[0].p };
+      }, r);
+    const m0 = await matte();
+    await p.getByRole('button', { name: 'Find the screen' }).click();
+    await p.waitForTimeout(400);
+    const m1 = await matte();
+    ok(
+      'finding the screen keys a dull green',
+      m1.left < 4 && m1.right < 4 && m1.subject > 250,
+      JSON.stringify([m0, m1]),
+    );
+    await p.evaluate(() => latentVideo.undo());
+    await p.waitForTimeout(400);
+    await p.getByRole('button', { name: 'Pick color' }).click();
+    const s = await p.locator('#view').boundingBox();
+    await p.mouse.click(s.x + s.width * 0.1, s.y + s.height / 2);
+    await p.waitForTimeout(400);
+    const m2 = await matte();
+    ok(
+      'picking the color from the picture keys it',
+      m2.p.a > 110 && m2.p.a < 150 && m2.left < 4 && m2.right < 4 && m2.subject > 250,
+      JSON.stringify(m2),
+    );
+    ok('the clip stays selected after picking', (await p.evaluate(() => latentVideo.vclip?.id)) === r);
+    await p.screenshot({ path: '/tmp/key.png' });
   },
 };
 await Promise.all(

@@ -4,9 +4,6 @@
 import * as workspace from './workspace.js';
 import * as previews from './previews.js';
 import * as keys from './keys.js';
+import * as keyer from './keyer.js';
 
-export const MODS = [
-  workspace.mount,
-  previews.mount,
-  keys.mount,
-];
+export const MODS = [workspace.mount, previews.mount, keys.mount, keyer.mount];

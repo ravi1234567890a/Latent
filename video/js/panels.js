@@ -1909,8 +1909,7 @@ export function buildPanels(A) {
                   },
                   'Speed ramp',
                 ),
-                ramp &&
-                  h('button', { class: 'b', onclick: () => P.show('clip', 'keys') }, 'Edit the speed curve'),
+                ramp && h('button', { class: 'b', onclick: () => P.show('clip', 'keys') }, 'Edit the speed curve'),
                 h(
                   'button',
                   {
@@ -2175,17 +2174,22 @@ export function buildPanels(A) {
           ),
         ),
       ),
+      P.fxTools?.(c, e),
       d[2].map(([n, l, a, z, df]) =>
-        slider(
-          l.replace(' (0 or 1)', ''),
-          () => val(live(), n, A.local(c), df),
-          v => setParam(live(), n, v, A.local(c)),
-          a,
-          z,
-          z - a <= 1 ? 1 : z - a <= 12 ? 0.1 : 1,
-          df,
-          { key: keyBtn(e, n, c, l, df) },
-        ),
+        l.endsWith(' (0 or 1)')
+          ? check(l.slice(0, -9), val(live(), n, A.local(c), df) > 0.5, v =>
+              A.edit(l.slice(0, -9), () => setParam(live(), n, v ? 1 : 0, A.local(c))),
+            )
+          : slider(
+              l,
+              () => val(live(), n, A.local(c), df),
+              v => setParam(live(), n, v, A.local(c)),
+              a,
+              z,
+              z - a <= 1 ? 1 : z - a <= 12 ? 0.1 : 1,
+              df,
+              { key: keyBtn(e, n, c, l, df) },
+            ),
       ),
       e.type === 'person'
         ? h('p', { class: 'note' }, 'Runs on this device for each frame, so preview is slower. Export is exact.')
