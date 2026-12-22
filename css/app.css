@@ -120,6 +120,7 @@ small {
   height: 100dvh;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr); /* a long photo title must never widen the page */
 }
 .view {
   min-height: 0;
