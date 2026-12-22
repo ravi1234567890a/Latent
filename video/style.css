@@ -1719,6 +1719,9 @@ body.big #stage {
   margin-top: 10px;
   border-radius: 6px;
 }
+#xpill[hidden] {
+  display: none;
+}
 #xpill {
   position: fixed;
   z-index: 40;
