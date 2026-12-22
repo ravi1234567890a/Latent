@@ -78,7 +78,9 @@ const maskAt = (q, m, t) => {
 export function presetRecipe(base, pr, t = 1) {
   let p = clone(base);
   if (pr.p)
-    p = complete(mixRecipe(p, { ...stamp(pr, pr.p), ...(pr.p.curves ? { curves: { ...defaults().curves, ...clone(pr.p.curves) } } : {}) }, t));
+    p = complete(
+      mixRecipe(p, { ...stamp(pr, pr.p), ...(pr.p.curves ? { curves: { ...defaults().curves, ...clone(pr.p.curves) } } : {}) }, t),
+    );
   if (pr.masks) p.masks = [...p.masks, ...pr.masks.map((m, i) => maskOf(pr, m, i, t))];
   return p;
 }
