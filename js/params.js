@@ -259,6 +259,8 @@ export const defaults = () => ({
   hdr: false,
   mixV: 2,
   grainV: 2,
+  lbV: 2,
+  lbPaint: [], // strokes that keep a part sharp or blur it, whatever its depth
   vigStyle: 'light',
 });
 export const maskDefaults = () => ({
@@ -330,7 +332,7 @@ GROUPS.hdr.keys.push('hdr');
 GROUPS.mixer.keys.push('mixV');
 GROUPS.effects.keys.push('grainV', 'vigStyle');
 GROUPS.mixer.keys.push('points');
-GROUPS.blur.keys.push('bokeh');
+GROUPS.blur.keys.push('bokeh', 'lbV', 'lbPaint');
 GROUPS.optics.keys.push('lens', 'lensOn');
 GROUPS.geometry.keys.push('guides');
 GROUPS.detail.keys.push('deepNR');
@@ -358,7 +360,7 @@ export const isEdited = (p) => !!p && changedGroups(p).length > 0;
 export function mixRecipe(a, b, t) {
   const o = clone(a);
   for (const k in b) {
-    if (k === 'lightV' || k === 'curveV' || k === 'mixV' || k === 'grainV' || k === 'dv') o[k] = b[k];
+    if (k === 'lightV' || k === 'curveV' || k === 'mixV' || k === 'grainV' || k === 'lbV' || k === 'dv') o[k] = b[k];
     else if (typeof b[k] === 'number' && typeof a[k] === 'number' && k !== 'orient') {
       let v = lerp(a[k], b[k], t);
       if (/^g[smhg]H$/.test(k)) v = b[k];

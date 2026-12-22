@@ -36,6 +36,8 @@ export const D = {
   lights: 0,
   faces: false,
   focus: false,
+  lbMap: false, // show what a lens blur leaves sharp
+  lbBrush: null, // 'sharp' or 'blur' while touching up a lens blur
 };
 const phone = () => innerWidth < 900;
 const dprOf = () => Math.min(devicePixelRatio || 1, phone() ? 2 : 2);
@@ -88,6 +90,8 @@ export async function openPhoto(rec) {
   D.mask = D.comp = D.heal = D.found = null;
   D.pick = null;
   D.viz = null;
+  D.lbMap = false;
+  D.lbBrush = null;
   D.zoom = 0;
   D.cx = D.cy = 0.5;
   svg.replaceChildren();
@@ -250,8 +254,9 @@ function paint() {
     }
     const vz = !D.before && D.viz,
       mk = D.tool === 'masks' && D.mask && D.showMask && !D.hideOv && !D.before && !vz;
-    E.render(D.s, D.before ? { ...bp, crop: g.p.crop } : vz ? plain(g.p) : g.p, {
+    E.render(D.s, D.before ? { ...bp, crop: g.p.crop } : vz ? plain(g.p) : D.lbMap ? { ...plain(g.p), masks: [] } : g.p, {
       viz: vz || null,
+      lbMap: D.lbMap && !D.before && !vz,
       view,
       W,
       H,
@@ -845,7 +850,8 @@ export function bumpBrush(k) {
   emit('brush');
 }
 const brushR = () => ((D.tool === 'retouch' ? D.retouch.size : D.brush.size) / 100) * 0.5;
-const brushing = () => !D.pick && (D.tool === 'retouch' || (D.tool === 'masks' && D.comp && (D.comp.type === 'brush' || D.refine)));
+const brushing = () =>
+  !D.pick && (D.tool === 'retouch' || (D.tool === 'masks' && D.comp && (D.comp.type === 'brush' || D.refine)) || !!D.lbBrush);
 function hover(x, y, e) {
   const on = brushing() && e.pointerType !== 'touch' && !e.target.closest?.('[data-h]');
   cur.hidden = !on;
@@ -898,6 +904,36 @@ const pan = (x, y) => {
   };
 };
 const done = (t, o) => commit(D.rec, t, o);
+// Paints a stroke into a list. The photo itself updates under the brush. Pen pressure sets the width.
+function paintStroke(list, live, S, e, erase, name) {
+  const b = D.brush,
+    E = engine(),
+    pt = (v, e) => (e?.pointerType === 'pen' && e.pressure ? [...v, Math.min(1, 0.25 + e.pressure)] : v).map((x) => +x.toFixed(4)),
+    st = { r: brushR(), soft: b.soft, flow: b.flow, erase: erase !== !!e?.altKey, auto: b.auto ? 2 : false, pts: [pt(S, e)] },
+    gap = Math.max(0.0006, Math.min(0.004, st.r * 0.08));
+  list.push(st);
+  E.liveBrush = live;
+  draw(true);
+  return {
+    cancel() {
+      list.pop();
+      E.liveBrush = null;
+    },
+    move(a, b2, e) {
+      const t = srcAt(a, b2),
+        l = st.pts.at(-1);
+      if (Math.hypot(t[0] - l[0], t[1] - l[1]) > gap) {
+        st.pts.push(pt(t, e));
+        draw(true);
+      }
+    },
+    up() {
+      E.liveBrush = null;
+      draw();
+      done(name);
+    },
+  };
+}
 
 function tool(x, y, hd, e) {
   const rec = D.rec,
@@ -977,6 +1013,10 @@ function tool(x, y, hd, e) {
       up: (_, __, m) => m && done('Crop'),
     };
   }
+  if (D.lbBrush && !D.pick) {
+    D.rec.p.lbPaint = [...(D.rec.p.lbPaint || [])];
+    return paintStroke(D.rec.p.lbPaint, D.rec.p.lbPaint, S, e, D.lbBrush === 'sharp', 'Lens blur brush');
+  }
   if (D.tool === 'masks' && D.mask) {
     const q = D.comp;
     if (hd && q) {
@@ -1015,34 +1055,7 @@ function tool(x, y, hd, e) {
       };
     }
     if (q && q.type === 'brush') {
-      // The photo itself updates under the brush. Pen pressure sets the width.
-      const b = D.brush,
-        E = engine(),
-        pt = (v, e) => (e?.pointerType === 'pen' && e.pressure ? [...v, Math.min(1, 0.25 + e.pressure)] : v).map((x) => +x.toFixed(4)),
-        st = { r: brushR(), soft: b.soft, flow: b.flow, erase: b.erase !== !!e?.altKey, auto: b.auto ? 2 : false, pts: [pt(S, e)] },
-        gap = Math.max(0.0006, Math.min(0.004, st.r * 0.08));
-      q.strokes.push(st);
-      E.liveBrush = q;
-      draw(true);
-      return {
-        cancel() {
-          q.strokes.pop();
-          E.liveBrush = null;
-        },
-        move(a, b2, e) {
-          const t = srcAt(a, b2),
-            l = st.pts.at(-1);
-          if (Math.hypot(t[0] - l[0], t[1] - l[1]) > gap) {
-            st.pts.push(pt(t, e));
-            draw(true);
-          }
-        },
-        up() {
-          E.liveBrush = null;
-          draw();
-          done('Brush');
-        },
-      };
+      return paintStroke(q.strokes, q, S, e, D.brush.erase, 'Brush');
     }
     if (q?.fresh && (q.type === 'linear' || q.type === 'radial')) {
       return {

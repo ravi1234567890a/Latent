@@ -6,7 +6,7 @@ import { grainNoise, random } from './grain.js';
 import { mapping } from './geometry.js';
 import { canvas, clamp } from './util.js';
 import { buildMask, changesPhoto, tileBox, sweepMasks } from './mask-build.js';
-import { freeBrushes } from './mask-brush.js';
+import { freeBrushes, lensPaint } from './mask-brush.js';
 
 const f16 = new Float32Array(1),
   i32 = new Int32Array(f16.buffer);
@@ -866,7 +866,11 @@ export class Engine {
         C = D;
       }
     }
-    if (p.lbAmount > 0 && s.bmpTex.depth) {
+    if (s.bmpTex.depth && (o.lbMap || (p.lbAmount > 0 && p.lbV > 1))) {
+      const D = this.lensBlur(s, p, C, rect, w, h, sc, o.lbMap);
+      if (this.snap?.C !== C) this.put(C);
+      C = D;
+    } else if (p.lbAmount > 0 && s.bmpTex.depth) {
       const R = this.bokehR(s) * sc;
       const D = this.run(
         'bokeh',
@@ -913,7 +917,9 @@ export class Engine {
   stageKeys(s, p, rect, w, h, masks, tex) {
     const { masks: _, heals, guides, crop, ...rest } = p;
     // Noise and moiré inside masks are removed before the color step, so they are part of the base.
-    const clean = masks.map((m, i) => (m.p.nr || m.p.cnr || m.p.moire ? [tex[i]?.sig, m.opacity, m.p.nr, m.p.nrD, m.p.cnr, m.p.moire] : 0)).filter(Boolean);
+    const clean = masks
+      .map((m, i) => (m.p.nr || m.p.cnr || m.p.moire ? [tex[i]?.sig, m.opacity, m.p.nr, m.p.nrD, m.p.cnr, m.p.moire] : 0))
+      .filter(Boolean);
     return [
       JSON.stringify([s.id, s.ver, s.lensKey, !!s.lens, rect, w, h, rest, !!s.dn && !s.dirty?.length, clean]),
       ...masks.map((m, i) => JSON.stringify([m.id, tex[i]?.sig, m.opacity, m.blend, m.p, !!this.luts[m.p.look]])),
@@ -930,8 +936,53 @@ export class Engine {
     this.snap = null;
     if (n) this.put(n.T, n.B, n.C);
   }
-  bokehR(s) {
-    return Math.max(s.w, s.h) * 0.022;
+  bokehR(s, v = 1) {
+    return Math.max(s.w, s.h) * (v > 1 ? 0.03 : 0.022);
+  }
+  // Lens blur, version 2. map: show what is sharp, in front and behind instead of blurring.
+  lensBlur(s, p, C, rect, w, h, sc, map) {
+    const paint = lensPaint(this, s, p.lbPaint),
+      coc = this.run('lbCoc', { dpt: s.bmpTex.depth, ...paint, rect, focus: p.lbFocus / 100, range: p.lbRange / 100 }, this.get(w, h)),
+      out = (u) => {
+        const D = this.run('lbMix', { t: C.t, coc: coc.t, map: !!map, rf: 0, ...u }, this.get(w, h));
+        this.put(coc);
+        return D;
+      };
+    if (map) return out({});
+    const rf = (this.bokehR(s, 2) * sc * p.lbAmount) / 100, // widest blur, in pixels here
+      f = Math.max(1, rf / 26), // work small enough for the samples to lie close together
+      W = Math.ceil(w / f),
+      H = Math.ceil(h / f),
+      px = [1 / W, 1 / H],
+      rp = rf / f,
+      shape = Math.max(0, ['round', 'blades', 'ring', 'anamorphic'].indexOf(p.bokeh || 'round')),
+      layer = (side) => {
+        const pre = this.run('lbPre', { t: C.t, coc: coc.t, px, side, rp, boost: p.lbBoost / 100 }, this.get(W, H));
+        let reach = null;
+        if (side > 0) {
+          // how far the foreground around each spot can spread
+          const a = this.run('lbSide', { coc: coc.t, side }, this.get(W, H)),
+            b = this.run('lbMax', { t: a.t, dir: [(rp / 8) * px[0], 0] }, this.get(W, H)),
+            c = this.run('lbMax', { t: b.t, dir: [0, (rp / 8) * px[1]] }, this.get(W, H)),
+            d = this.run('gauss', { t: c.t, dir: [px[0], 0], sg: Math.max(1, rp / 4) }, this.get(W, H));
+          reach = this.run('gauss', { t: d.t, dir: [0, px[1]], sg: Math.max(1, rp / 4) }, this.get(W, H));
+          this.put(a, b, c, d);
+        }
+        const g = this.run(
+            'lbGather',
+            { t: pre.t, coc: coc.t, reach: reach?.t || this.black, px, side, rp, cat: p.lbCat / 100, shape, rect },
+            this.get(W, H),
+          ),
+          r = this.run('lbFill', { t: g.t, px }, this.get(W, H));
+        this.put(pre, g);
+        if (reach) this.put(reach);
+        return r;
+      },
+      far = layer(-1),
+      near = layer(1),
+      D = out({ farT: far.t, nearT: near.t, rf });
+    this.put(far, near);
+    return D;
   }
   maskTex(s, m, count = 1) {
     return buildMask(this, s, m, count)?.t || null;
@@ -968,6 +1019,7 @@ export class Engine {
       edges = false,
       viz = null,
       snap = false,
+      lbMap = false,
     } = {},
   ) {
     if (edges) p = { ...p, look: null, grain: 0, vig: 0, bloom: 0, halation: 0, diffusion: 0, lbAmount: 0 }; // the sharpening mask on its own
@@ -988,7 +1040,7 @@ export class Engine {
       }
     const q = (W / (view[2] * m.outW)) * (p.gScale > 100 ? p.gScale / 100 : 1);
     let sc = Math.min(q, s.tw / s.w);
-    const pad = (14 + (p.lbAmount > 0 ? (this.bokehR(s) * sc * p.lbAmount) / 100 : 0) + Math.max(s.w, s.h) * 0.004 * sc) / sc,
+    const pad = (14 + (p.lbAmount > 0 ? (this.bokehR(s, p.lbV) * sc * p.lbAmount) / 100 : 0) + Math.max(s.w, s.h) * 0.004 * sc) / sc,
       ex = (x1 - x0) * 0.02,
       ey = (y1 - y0) * 0.02;
     x0 = clamp(x0 - pad / s.w - ex);
@@ -1018,7 +1070,7 @@ export class Engine {
     th = Math.max(2, th);
     if (!fast && !target) this.dropSnap();
     const rect = [x0, y0, x1 - x0, y1 - y0],
-      T = this.stage(s, p, rect, tw, th, { fast, edges, viz, live: fast && !target && !viz && !edges });
+      T = this.stage(s, p, rect, tw, th, { fast, edges, viz, lbMap, live: fast && !target && !viz && !edges });
     let ga = null,
       gb = null;
     if (p.bloom || p.halation || p.diffusion) {
