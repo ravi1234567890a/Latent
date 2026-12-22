@@ -632,6 +632,7 @@ export function buildPanels(A) {
     render(box, (V[key] || '').toLowerCase());
   };
   V.left.effects = b => {
+    P.freshPreviews();
     b.append(
       h(
         'div',
@@ -672,6 +673,25 @@ export function buildPanels(A) {
         ['Vertical version with auto reframe', 'crosshair', () => P.vertical(A.q)],
       ].filter(t => t[0].toLowerCase().includes(q));
       box.replaceChildren(
+        ...Object.entries(g).map(([n, l]) =>
+          h(
+            'div',
+            { class: 'sec' },
+            h('h3', null, n),
+            h(
+              'div',
+              { class: 'pvg' },
+              l.map(([k, d]) =>
+                h(
+                  'button',
+                  { class: 'pvc', title: d[0], onclick: () => A.applyFx(k), ...drag({ fx: k }) },
+                  P.preview('fx', k),
+                  h('b', null, d[0]),
+                ),
+              ),
+            ),
+          ),
+        ),
         T.length
           ? h(
               'div',
@@ -680,21 +700,6 @@ export function buildPanels(A) {
               T.map(([l, i, f]) => h('button', { class: 'li', onclick: f }, icon(i), h('span', null, h('b', null, l)))),
             )
           : '',
-        ...Object.entries(g).map(([n, l]) =>
-          h(
-            'div',
-            { class: 'sec' },
-            h('h3', null, n),
-            l.map(([k, d]) =>
-              h(
-                'button',
-                { class: 'li', onclick: () => A.applyFx(k), ...drag({ fx: k }) },
-                icon(k === 'person' ? 'users' : k === 'ckey' ? 'scan-face' : 'wand-sparkles'),
-                h('span', null, h('b', null, d[0])),
-              ),
-            ),
-          ),
-        ),
         !T.length && !Object.keys(g).length ? h('p', { class: 'empty' }, 'No effect matches that.') : '',
       );
     });
@@ -705,6 +710,7 @@ export function buildPanels(A) {
       .replace(/^./, c => c.toUpperCase())
       .replace(/ [A-Z]/g, c => c.toLowerCase());
   V.left.trans = b => {
+    P.freshPreviews();
     b.append(
       h('p', { class: 'note' }, 'Choose one to add it to the cut nearest the playhead, or drag it onto a clip edge.'),
     );
@@ -772,21 +778,23 @@ export function buildPanels(A) {
         let n = 60;
         const show = () => {
           box.replaceChildren(
-            ...l
-              .slice(0, n)
-              .map(t =>
+            h(
+              'div',
+              { class: 'pvg' },
+              l.slice(0, n).map(t =>
                 h(
                   'button',
                   {
-                    class: 'li',
-                    title: `${t.description}\nBy ${t.author}`,
+                    class: 'pvc',
+                    title: `${nice(t.name)}: ${t.description}\nBy ${t.author}`,
                     onclick: () => A.applyTrans(t.name),
                     ...drag({ trans: t.name }),
                   },
-                  icon('blend'),
-                  h('span', null, h('b', null, nice(t.name)), h('small', null, t.description)),
+                  P.preview('trans', t.name),
+                  h('b', null, nice(t.name)),
                 ),
               ),
+            ),
             l.length > n
               ? h(
                   'button',
