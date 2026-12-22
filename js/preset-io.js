@@ -1,6 +1,7 @@
 // Lightroom preset files: .xmp, .lrtemplate, and presets shared as a .dng or .jpg. Reading and writing, masks included.
 import { clamp, uid } from './util.js';
 import { defaults, HUES, SLIDER, lin } from './params.js';
+import { stampPreset } from './light-tone.js';
 
 const X = {
   exposure: 'Exposure2012',
@@ -17,6 +18,10 @@ const X = {
   temp: 'IncrementalTemperature',
   tint: 'IncrementalTint',
   pSh: 'ParametricShadows',
+  pS1: 'ParametricShadowSplit',
+  pS2: 'ParametricMidtoneSplit',
+  pS3: 'ParametricHighlightSplit',
+  cSat: 'CurveRefineSaturation',
   pDa: 'ParametricDarks',
   pLi: 'ParametricLights',
   pHi: 'ParametricHighlights',
@@ -193,7 +198,7 @@ function masksFrom(e) {
       if (q.length > 1) (p.curves ||= { l: lin(), r: lin(), g: lin(), b: lin(), y: lin() })[k] = q;
     }
     if (!Object.keys(p).length) lost++;
-    else out.push({ name: v.CorrectionName || 'Mask', comps, p, opacity: 100, feather: 0, edge: 0, invert: false });
+    else out.push({ name: v.CorrectionName || 'Mask', comps, p: stampPreset(p, true), opacity: 100, feather: 0, edge: 0, invert: false });
   }
   return { out, lost };
 }
@@ -277,7 +282,7 @@ export function parsePreset(text, file, { photo = false } = {}) {
   if (yes(v.RequiresRGBTables) || (v.CameraProfile && !/^(Adobe|Embedded|ACR)/.test(v.CameraProfile)))
     notes.push('uses a camera profile that is not in the file');
   if (!Object.keys(p).length && !masks.length) throw new Error(`${file} has no settings this editor can use.`);
-  const o = { id: uid(), group: group || 'Imported', name, p };
+  const o = { id: uid(), group: group || 'Imported', name, p: stampPreset(p, true) };
   if (masks.length) Object.assign(o, { masks, adaptive: true });
   if (!group) o.loose = true;
   if (notes.length) o.notes = notes;

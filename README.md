@@ -1,6 +1,6 @@
 # Latent
 
-A free photo editor and library that runs entirely in the browser. It covers the jobs people use Lightroom for: importing, sorting, editing, masking, merging, exporting and sharing.
+A free photo and video studio that runs entirely in the browser. The Photo side covers the jobs people use Lightroom for. The Video side is a timeline editor for the jobs people use Premiere Pro for, and has its own [README](video/README.md).
 
 There is no build step and no server code. It is plain JavaScript modules, WebGL shaders and AI models that run on your own device.
 
@@ -16,7 +16,7 @@ python3 -m http.server 8000
 
 Then open http://localhost:8000. Any static web host works too.
 
-## What it does
+## What the photo side does
 
 - **Edit:** light, color, curves, HSL, point color, grading, profiles, detail, optics, crop, geometry, lens blur, grain and vignette, with undo history and before/after.
 - **On-device AI:** subject, sky, people and depth masks, object removal, enlarging, face grouping and plain-word search.
@@ -35,7 +35,6 @@ Under Settings > AI you can add your own Google, OpenAI or Anthropic key for gen
 - Some RAW files cannot be decoded and fall back to the preview embedded in the file.
 - Cloud sync and shared albums only work in the version hosted on Claude, because they use its storage.
 - HEIC import, the "open closed eyes" tool and real phones have not been tested yet.
-- The Video tab needs the video editor in `video/`, which is being added separately.
 
 ## Layout
 

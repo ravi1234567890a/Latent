@@ -72,7 +72,7 @@ const out = await pg.evaluate(async (jobs) => {
   return jobs.map((j) => {
     const q = parsePreset(j.text, j.file),
       p = {};
-    for (const [k, v] of Object.entries(q.p)) if (k !== 'curves' && v !== DEF[k] && v !== false) p[k] = round(v);
+    for (const [k, v] of Object.entries(q.p)) if (k !== 'curves' && !/V$/.test(k) && v !== DEF[k] && v !== false) p[k] = round(v);
     if (q.p.curves) {
       const c = Object.fromEntries(
         Object.entries(q.p.curves)
@@ -89,6 +89,7 @@ const out = await pg.evaluate(async (jobs) => {
       ['nr', ['nrD']],
     ])
       if (!p[main]) for (const k of rest) delete p[k];
+    if (!p.pSh && !p.pDa && !p.pLi && !p.pHi) for (const k of ['pS1', 'pS2', 'pS3']) delete p[k];
     for (const w of ['gs', 'gm', 'gh', 'gg']) if (!p[w + 'S']) delete p[w + 'H'];
     if (!['gs', 'gm', 'gh'].some((w) => p[w + 'S'] || p[w + 'L'])) (delete p.gBlend, delete p.gBal);
     return {
@@ -96,7 +97,15 @@ const out = await pg.evaluate(async (jobs) => {
       g: j.group,
       n: j.name,
       ...(Object.keys(p).length ? { p } : {}),
-      ...(q.masks ? { m: q.masks.map(({ name, comps, p }) => ({ name, comps, p })) } : {}),
+      ...(q.masks
+        ? {
+            m: q.masks.map(({ name, comps, p }) => ({
+              name,
+              comps,
+              p: Object.fromEntries(Object.entries(p).filter(([k]) => !/V$/.test(k))),
+            })),
+          }
+        : {}),
       notes: q.notes,
     };
   });

@@ -1,0 +1,23 @@
+/* Handles drawn over the photo. The overlay itself lets touches through; the handles must not. */
+svg.ov [data-h] {
+  pointer-events: all;
+}
+svg.ov [data-h='move'] {
+  cursor: move;
+}
+svg.ov [data-h='n'],
+svg.ov [data-h='s'] {
+  cursor: ns-resize;
+}
+svg.ov [data-h='e'],
+svg.ov [data-h='w'] {
+  cursor: ew-resize;
+}
+svg.ov [data-h='nw'],
+svg.ov [data-h='se'] {
+  cursor: nwse-resize;
+}
+svg.ov [data-h='ne'],
+svg.ov [data-h='sw'] {
+  cursor: nesw-resize;
+}

@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Latent video editor</title>
+    <meta
+      name="claude:search"
+      content="A free video editor that runs in the browser, in the style of Premiere Pro. Cut on a multi-track timeline, grade color, mix sound, add titles, transitions and word-by-word captions, then export a video. Dark neutral grey workspace that works on a phone or a desktop."
+    />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content"
+    />
+    <link rel="stylesheet" href="style.css" />
+    <script type="importmap">
+      { "imports": { "mediabunny": "./lib/mediabunny.min.mjs" } }
+    </script>
+  </head>
+  <body>
+    <div id="app">
+      <header id="top"></header>
+      <aside id="left" aria-label="Library"></aside>
+      <section id="src" aria-label="Source"></section>
+      <main id="mon">
+        <div id="stage">
+          <canvas id="view"></canvas><canvas id="over"></canvas>
+          <p id="boot">Opening the video editor…</p>
+        </div>
+        <div id="transport"></div>
+      </main>
+      <aside id="right" aria-label="Inspector"></aside>
+      <div id="msplit" role="separator" aria-label="Resize the picture"></div>
+      <div class="split" id="hsplit" role="separator" aria-label="Resize timeline"></div>
+      <section id="time" aria-label="Timeline">
+        <div id="tools"></div>
+        <div id="tl"><canvas id="tlc" tabindex="0" aria-label="Timeline tracks"></canvas></div>
+        <canvas id="meters" aria-hidden="true"></canvas>
+      </section>
+      <nav id="nav" aria-label="Panels"></nav>
+    </div>
+    <div id="layer"></div>
+    <div id="toasts" role="status"></div>
+    <input type="file" id="file" multiple hidden />
+    <script type="module" src="js/app.js"></script>
+  </body>
+</html>

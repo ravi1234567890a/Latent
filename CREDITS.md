@@ -57,3 +57,7 @@ Nothing in Latent was generated. Every photo, look, model and icon comes from th
 - **Typeface:** Geist by Vercel (OFL 1.1)
 
 Models are converted to base64 JSON, and some are quantized. The LGPL libraries are kept as separate, replaceable files: [LibRaw](https://github.com/LibRaw/LibRaw) in `vendor/libraw/`, and [libheif](https://github.com/strukturag/libheif) with [libde265](https://github.com/strukturag/libde265) in `vendor/heif/`. Their source code is at those links.
+
+## Video editor
+
+The clips, music, sounds, models and software used by the video editor are credited in [video/CREDITS.md](video/CREDITS.md).

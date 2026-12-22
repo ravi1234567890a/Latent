@@ -1,6 +1,7 @@
 // WebGL2 editing engine. Works in tiles, so phones can zoom to 1:1 and export full size without running out of memory.
 import { VS, FS } from './shaders.js';
 import { HUE_DEG, isLin } from './params.js';
+import { regionCurve } from './light-tone.js';
 import { mapping } from './geometry.js';
 import { canvas, clamp, hash } from './util.js';
 
@@ -131,6 +132,7 @@ export function spline(pts) {
   };
 }
 export const paramCurve = (p) => {
+  if ((p.curveV ?? 1) > 1) return regionCurve(p);
   const g = (x, c, w) => Math.exp(-(((x - c) / w) ** 2));
   return (x) =>
     clamp(
@@ -464,12 +466,8 @@ export class Engine {
     const gl = this.gl;
     gl.activeTexture(gl.TEXTURE15);
     gl.bindTexture(gl.TEXTURE_2D, s.t);
-    if (s.lin) {
-      const d = cvs.data,
-        o = new Uint16Array(d.length);
-      for (let i = 0; i < d.length; i++) o[i] = i % 4 === 3 ? 0x3c00 : toHalf(decS(d[i] / 255));
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, cvs.width, cvs.height, gl.RGBA, gl.HALF_FLOAT, o);
-    } else gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, gl.RGBA, gl.UNSIGNED_BYTE, cvs);
+    if (s.lin) gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, cvs.w, cvs.h, gl.RGBA, gl.HALF_FLOAT, cvs.half);
+    else gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, gl.RGBA, gl.UNSIGNED_BYTE, cvs);
   }
   mips(s) {
     const gl = this.gl;
@@ -561,7 +559,8 @@ export class Engine {
         pts.forEach((q, i) => a.set(f(q), i * 4));
         return a;
       };
-    const W = Math.max(1, 2 ** p.exposure * (mask ? 1 : s.headroom) * (p.shadows > 0 ? 1.15 : 1));
+    const lightV = p.lightV ?? 1;
+    const W = Math.max(1, 2 ** p.exposure * (mask ? 1 : s.headroom) * (lightV < 2 && p.shadows > 0 ? 1.15 : 1));
     const td = p.tintS ? hueDir(p.tintH) : [0, 0];
     return {
       wb: mm(calMatrix(p), wbMatrix(p.temp, p.tint)),
@@ -603,10 +602,12 @@ export class Engine {
       tint: [0, td[0] * 0.14, td[1] * 0.14, (p.tintS || 0) / 100],
       moire: p.moire / 100,
       shTint: p.cSh / 100,
+      lightV,
+      cSat: (p.cSat ?? 100) / 100,
     };
   }
   setCurves(p) {
-    const key = JSON.stringify([p.curves, p.pHi, p.pLi, p.pDa, p.pSh]);
+    const key = JSON.stringify([p.curves, p.pHi, p.pLi, p.pDa, p.pSh, p.curveV, p.pS1, p.pS2, p.pS3]);
     if (this.crvKey === key) return;
     this.crvKey = key;
     const c = p.curves,

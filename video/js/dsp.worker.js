@@ -1,0 +1,269 @@
+// Sound processing away from the main thread: time-stretch that keeps pitch, reverse, noise reduction, loudness, sync.
+const RATE = 48000;
+function fft(re, im, inv) {
+  const n = re.length;
+  for (let i = 1, j = 0; i < n; i++) {
+    let b = n >> 1;
+    for (; j & b; b >>= 1) j ^= b;
+    j ^= b;
+    if (i < j) {
+      [re[i], re[j]] = [re[j], re[i]];
+      [im[i], im[j]] = [im[j], im[i]];
+    }
+  }
+  for (let l = 2; l <= n; l <<= 1) {
+    const a = ((2 * Math.PI) / l) * (inv ? 1 : -1),
+      wr = Math.cos(a),
+      wi = Math.sin(a),
+      h = l >> 1;
+    for (let i = 0; i < n; i += l) {
+      let r = 1,
+        m = 0;
+      for (let k = i; k < i + h; k++) {
+        const x = re[k + h] * r - im[k + h] * m,
+          y = re[k + h] * m + im[k + h] * r;
+        re[k + h] = re[k] - x;
+        im[k + h] = im[k] - y;
+        re[k] += x;
+        im[k] += y;
+        const t = r * wr - m * wi;
+        m = r * wi + m * wr;
+        r = t;
+      }
+    }
+  }
+  if (inv)
+    for (let i = 0; i < n; i++) {
+      re[i] /= n;
+      im[i] /= n;
+    }
+}
+// WSOLA driven by a map from output time to source time, so ramps work as well as fixed speeds
+function stretch(ch, map, n) {
+  const W = 1536,
+    H = W / 2,
+    S = 480,
+    win = new Float32Array(W);
+  for (let i = 0; i < W; i++) win[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / W);
+  const N = ch[0].length,
+    out = ch.map(() => new Float32Array(n + W)),
+    mono = new Float32Array(N);
+  for (let i = 0; i < N; i++) mono[i] = (ch[0][i] + ch[1][i]) * 0.5;
+  const at = o => {
+    const p = (o / RATE) * map.rate,
+      i = Math.min(map.t.length - 2, Math.floor(p));
+    return (map.t[i] + (map.t[i + 1] - map.t[i]) * (p - i)) * RATE;
+  };
+  let prev = -1;
+  for (let o = 0; o < n; o += H) {
+    let p = Math.round(at(o));
+    if (prev >= 0) {
+      const want = prev + H;
+      if (Math.abs(p - want) > 2) {
+        let best = -1e9,
+          bp = p;
+        const go = (a, z, st) => {
+          for (let d = a; d <= z; d += st) {
+            const q = p + d;
+            if (q < 0 || q + H >= N) continue;
+            let s = 0,
+              e = 1e-6;
+            for (let i = 0; i < H; i += 6) {
+              const x = mono[q + i],
+                y = want + i < N ? mono[want + i] : 0;
+              s += x * y;
+              e += x * x;
+            }
+            s /= Math.sqrt(e);
+            if (s > best) {
+              best = s;
+              bp = q;
+            }
+          }
+        };
+        go(-S, S, 8);
+        const c = bp - p;
+        go(c - 7, c + 7, 1);
+        p = bp;
+      } else p = want;
+    }
+    for (let c = 0; c < ch.length; c++) {
+      const x = ch[c],
+        y = out[c];
+      for (let i = 0; i < W; i++) {
+        const k = p + i;
+        if (k >= 0 && k < N) y[o + i] += x[k] * win[i] * (o === 0 && i < H ? 1 / Math.max(win[i], 1e-3) : 1);
+      }
+    }
+    prev = p;
+  }
+  return out.map(o => o.slice(0, n));
+}
+function denoise(ch, amt) {
+  // spectral gate using the quietest frames as the noise print
+  const N = 1024,
+    H = 256,
+    len = ch[0].length,
+    win = new Float32Array(N);
+  for (let i = 0; i < N; i++) win[i] = Math.sin((Math.PI * (i + 0.5)) / N);
+  const F = Math.floor(len / H) + 1,
+    B = N / 2 + 1;
+  return ch.map(x => {
+    const out = new Float32Array(len),
+      en = new Float32Array(F),
+      re = new Float32Array(N),
+      im = new Float32Array(N);
+    const load = f => {
+      for (let i = 0; i < N; i++) {
+        const k = f * H + i - N / 2;
+        re[i] = k >= 0 && k < len ? x[k] * win[i] : 0;
+        im[i] = 0;
+      }
+    };
+    for (let f = 0; f < F; f++) {
+      let e = 0;
+      for (let i = 0; i < H; i++) {
+        const v = x[f * H + i] || 0;
+        e += v * v;
+      }
+      en[f] = e;
+    }
+    const nz = [...en]
+        .map((e, i) => [e, i])
+        .filter(a => a[0] > 1e-9)
+        .sort((a, b) => a[0] - b[0])
+        .slice(0, Math.max(6, Math.min(400, (F * 0.1) | 0)))
+        .map(a => a[1]),
+      P = new Float32Array(B);
+    if (!nz.length) return x.slice();
+    for (const f of nz) {
+      load(f);
+      fft(re, im);
+      for (let k = 0; k < B; k++) P[k] += Math.hypot(re[k], im[k]) / nz.length;
+    }
+    const g0 = new Float32Array(B).fill(1),
+      floor = 10 ** (-(amt * 30) / 20),
+      th = 1 + amt * 2.2;
+    for (let f = 0; f < F; f++) {
+      load(f);
+      fft(re, im);
+      const g = new Float32Array(B);
+      for (let k = 0; k < B; k++) {
+        const m = Math.hypot(re[k], im[k]);
+        g[k] = Math.max(floor, Math.min(1, 1 - ((P[k] * th) / (m + 1e-9)) ** 2));
+      }
+      for (let k = 0; k < B; k++) {
+        const s = (g[Math.max(0, k - 1)] + g[k] * 2 + g[Math.min(B - 1, k + 1)]) / 4;
+        g0[k] = s > g0[k] ? s * 0.7 + g0[k] * 0.3 : s * 0.25 + g0[k] * 0.75;
+        re[k] *= g0[k];
+        im[k] *= g0[k];
+        if (k && k < N / 2) {
+          re[N - k] = re[k];
+          im[N - k] = -im[k];
+        }
+      }
+      fft(re, im, true);
+      for (let i = 0; i < N; i++) {
+        const k = f * H + i - N / 2;
+        if (k >= 0 && k < len) out[k] += re[i] * win[i] * 0.5;
+      }
+    }
+    return out;
+  });
+}
+function loud(ch) {
+  // integrated loudness, ITU-R BS.1770
+  const bq = (x, b0, b1, b2, a1, a2) => {
+    const y = new Float32Array(x.length);
+    let x1 = 0,
+      x2 = 0,
+      y1 = 0,
+      y2 = 0;
+    for (let i = 0; i < x.length; i++) {
+      const v = b0 * x[i] + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+      x2 = x1;
+      x1 = x[i];
+      y2 = y1;
+      y1 = v;
+      y[i] = v;
+    }
+    return y;
+  };
+  const k = ch.map(x =>
+      bq(
+        bq(x, 1.53512485958697, -2.69169618940638, 1.19839281085285, -1.69065929318241, 0.73248077421585),
+        1,
+        -2,
+        1,
+        -1.99004745483398,
+        0.99007225036621,
+      ),
+    ),
+    W = RATE * 0.4,
+    S = RATE * 0.1,
+    z = [];
+  for (let i = 0; i + W <= k[0].length; i += S) {
+    let s = 0;
+    for (const x of k) {
+      let e = 0;
+      for (let j = 0; j < W; j++) e += x[i + j] ** 2;
+      s += e / W;
+    }
+    z.push(s);
+  }
+  const L = v => -0.691 + 10 * Math.log10(v),
+    m = a => a.reduce((x, y) => x + y, 0) / a.length;
+  let g = z.filter(v => v > 0 && L(v) > -70);
+  if (!g.length) return -Infinity;
+  const r = L(m(g)) - 10;
+  g = g.filter(v => L(v) > r);
+  let pk = 0;
+  for (const x of ch) for (let i = 0; i < x.length; i++) pk = Math.max(pk, Math.abs(x[i]));
+  return { lufs: L(m(g)), peak: 20 * Math.log10(pk || 1e-9) };
+}
+function xcorr(a, b) {
+  // offset (in peaks) that best lines b up with a
+  const n = 1 << Math.ceil(Math.log2(a.length + b.length)),
+    f = x => {
+      const r = new Float32Array(n),
+        i = new Float32Array(n);
+      let m = 0;
+      for (const v of x) m += v / x.length;
+      for (let k = 1; k < x.length; k++) r[k] = Math.max(0, x[k] - x[k - 1]) + (x[k] - m) * 0.3;
+      fft(r, i);
+      return [r, i];
+    };
+  const [ar, ai] = f(a),
+    [br, bi] = f(b),
+    r = new Float32Array(n),
+    i = new Float32Array(n);
+  for (let k = 0; k < n; k++) {
+    r[k] = ar[k] * br[k] + ai[k] * bi[k];
+    i[k] = ai[k] * br[k] - ar[k] * bi[k];
+  }
+  fft(r, i, true);
+  let B = 0,
+    s = 0;
+  for (let k = 0; k < n; k++) {
+    s += Math.abs(r[k]) / n;
+    if (r[k] > r[B]) B = k;
+  }
+  return { offset: B > n / 2 ? B - n : B, score: r[B] / (s || 1) };
+}
+onmessage = ({ data: d }) => {
+  try {
+    let r,
+      t = [];
+    if (d.op === 'clip') {
+      let ch = d.ch;
+      if (d.dn) ch = denoise(ch, d.dn);
+      if (d.reverse) ch.forEach(c => c.reverse());
+      r = d.map ? stretch(ch, d.map, d.n) : ch;
+      t = r.map(c => c.buffer);
+    } else if (d.op === 'loud') r = loud(d.ch);
+    else if (d.op === 'xcorr') r = xcorr(d.a, d.b);
+    postMessage({ id: d.id, r }, t);
+  } catch (e) {
+    postMessage({ id: d.id, e: String(e.stack || e) });
+  }
+};

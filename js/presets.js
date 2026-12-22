@@ -4,6 +4,7 @@ import { D, draw, refresh } from './stage.js';
 import { SECTIONS, SLIDER, defaults, maskDefaults, complete, effective, pick, changedGroups, mixRecipe } from './params.js';
 import { BUILTIN, ADAPTIVE, parsePreset, parseCube, toCube, toXMP } from './recipes.js';
 import { xmpInside } from './preset-io.js';
+import { stampPreset } from './light-tone.js';
 import {
   h,
   icon,
@@ -45,6 +46,7 @@ const builtinReady = loadJSON('data/presets.json').then(
 const looks = async () => (lib.looks ||= await loadJSON('data/luts.json'));
 
 // ---------- applying ----------
+const stamp = (pr, p) => stampPreset(clone(p), pr.builtin || ADAPTIVE.includes(pr));
 const maskOf = (pr, m, i, t) => {
   const q = {
     on: true,
@@ -62,7 +64,7 @@ const maskOf = (pr, m, i, t) => {
       ...c,
       bmp: c.type === 'brush' || c.type === 'object' ? c.bmp : bmpKey(c) || undefined,
     })),
-    p: { ...maskDefaults(), ...clone(m.p), curves: { ...maskDefaults().curves, ...clone(m.p.curves || {}) } },
+    p: { ...maskDefaults(), ...stamp(pr, m.p), curves: { ...maskDefaults().curves, ...clone(m.p.curves || {}) } },
   };
   return maskAt(q, m, t);
 };
@@ -76,7 +78,7 @@ const maskAt = (q, m, t) => {
 export function presetRecipe(base, pr, t = 1) {
   let p = clone(base);
   if (pr.p)
-    p = complete(mixRecipe(p, { ...clone(pr.p), ...(pr.p.curves ? { curves: { ...defaults().curves, ...clone(pr.p.curves) } } : {}) }, t));
+    p = complete(mixRecipe(p, { ...stamp(pr, pr.p), ...(pr.p.curves ? { curves: { ...defaults().curves, ...clone(pr.p.curves) } } : {}) }, t));
   if (pr.masks) p.masks = [...p.masks, ...pr.masks.map((m, i) => maskOf(pr, m, i, t))];
   return p;
 }
@@ -113,7 +115,7 @@ function put(pr, base, t) {
   const q = presetRecipe(base, pr, t),
     from = {},
     to = {};
-  for (const k in pr.p || {}) {
+  for (const k in stamp(pr, pr.p || {})) {
     if (t === 0) q[k] = clone(base[k]);
     from[k] = clone(base[k]);
     to[k] = clone(q[k]);
