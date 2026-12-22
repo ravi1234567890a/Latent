@@ -1,6 +1,6 @@
 // Lightroom preset files: .xmp, .lrtemplate, and presets shared as a .dng or .jpg. Reading and writing, masks included.
 import { clamp, uid } from './util.js';
-import { defaults, HUES, SLIDER, lin } from './params.js';
+import { defaults, HUES, SLIDER, VIG_STYLES, lin } from './params.js';
 import { stampPreset } from './light-tone.js';
 
 const X = {
@@ -243,6 +243,7 @@ export function parsePreset(text, file, { photo = false } = {}) {
     const n = num(v[x]) ?? num(v[ALIAS[k]]);
     if (n !== undefined) p[k] = clamp(n, SLIDER[k].min, SLIDER[k].max);
   }
+  if (p.vig && num(v.PostCropVignetteStyle)) p.vigStyle = VIG_STYLES[clamp(num(v.PostCropVignetteStyle), 1, 3) - 1];
   for (const k of ['bloom', 'glowSize']) if (num(v[ALIAS[k]]) !== undefined) p[k] = clamp(num(v[ALIAS[k]]), 0, 100);
   if (!p.bloom) delete p.glowSize;
   // Presets written before 2012 use other names and scales for the basic sliders.
@@ -394,6 +395,7 @@ export function toXMP(p, name, preset) {
         .map(([k, n]) => seqOf('ToneCurvePV2012' + n, p.curves[k], '   ')),
       preset?.masks && masksXMP(preset.masks),
     ].filter(Boolean);
+  if (p.vig) at.push(`   crs:PostCropVignetteStyle="${VIG_STYLES.indexOf(p.vigStyle ?? 'light') + 1}"`);
   if (preset)
     at.push(
       '   crs:SupportsAmount="True" crs:SupportsColor="True" crs:SupportsMonochrome="True" crs:SupportsHighDynamicRange="True" crs:SupportsNormalDynamicRange="True" crs:SupportsSceneReferred="True" crs:SupportsOutputReferred="True"',

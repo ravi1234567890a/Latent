@@ -31,13 +31,17 @@ import {
   merge,
   changedGroups,
   lin,
+  setVigCenter,
 } from './params.js';
+import { mapping } from './geometry.js';
 import { autoWB, matchLook, ADAPTIVE } from './recipes.js';
+import { connectRetouch, retouchTool } from './retouch-ui.js';
 import { connectColor, mixerUI, gradeUI, clearViz } from './color-panels.js';
 import { isOldLight, updateLight } from './light-tone.js';
 import { autoLight, AUTO_KEYS } from './light-auto.js';
 import { curveEditor } from './light-curve.js';
 import { peekFor } from './light-peek.js';
+import { hdrPanel } from './light-hdr.js';
 import { h, icon, btn, tbtn, toast, dialog, promptDlg, confirmDlg, menu, clamp, clone, uid, loadJSON, canvas, $ } from './util.js';
 import { lib, saveKV, emit, on } from './store.js';
 import { presetTool, previews, applyPreset } from './presets.js';
@@ -65,8 +69,9 @@ export function mountPanels(el) {
     if (app.view !== 'develop') return;
     if (t === 'recipe' && d === D.rec) {
       if (D.mask) {
+        const at = D.mask.comps.indexOf(D.comp); // keep the same part selected
         D.mask = d.p.masks.find((m) => m.id === D.mask.id) || null;
-        D.comp = null;
+        D.comp = D.mask?.comps[at] || null;
       }
       build();
       refresh();
@@ -233,7 +238,7 @@ const BODY = {
     SECTIONS.light.sliders.map((s) => sl(s.key, { auto: () => autoOne(s.key), peek: peekFor(s.key) })),
     !inMask() &&
       (D.s?.headroom > 1.05
-        ? hint('This photo holds highlight detail beyond normal white. Export it as an HDR JPEG to show it on HDR screens.')
+        ? hint('This photo holds highlight detail beyond normal white. Turn on HDR to edit it and show it on HDR screens.')
         : null),
   ],
   color: () => [
@@ -278,6 +283,7 @@ const BODY = {
     lookRow(),
   ],
   curve: () => [curveUI(), sl('cSat'), sub('Regions'), ['pHi', 'pLi', 'pDa', 'pSh'].map((k) => sl(k))],
+  hdr: () => hdrPanel({ P, changed, sl, toggle, hint, sub, build }),
   mixer: mixerUI,
   grade: gradeUI,
   effects: () => {
@@ -287,9 +293,53 @@ const BODY = {
       : [
           k.slice(0, 3).map((x) => sl(x)),
           sub('Vignette'),
-          k.slice(3, 8).map((x) => sl(x)),
+          chips(
+            [
+              ['light', 'Light'],
+              ['color', 'Rich color'],
+              ['paint', 'Paint'],
+            ],
+            () => P().vigStyle || 'light',
+            (v) => {
+              P().vigStyle = v;
+              if (!P().vig) P().vig = -40;
+              sync();
+              draw();
+              changed('Vignette style', ['effects']);
+            },
+          ),
+          k.filter((x) => /^vig(?![XY])/.test(x)).map((x) => sl(x)),
+          row(
+            tbtn(
+              'Tap to center',
+              () => {
+                if (!P().vig) P().vig = -40;
+                sync();
+                draw();
+                startPick({ type: 'vigCenter' }, 'Tap where the vignette should be centered');
+              },
+              D.pick?.type === 'vigCenter' ? '.pri' : '',
+              'focus',
+            ),
+            tbtn('Center on subject', vignetteSubject, '', 'user'),
+          ),
+          ['vigX', 'vigY'].map((x) => sl(x)),
           sub('Film grain'),
-          k.slice(8).map((x) => sl(x)),
+          k.filter((x) => /^grain/.test(x)).map((x) => sl(x)),
+          P().grain > 0 &&
+            P().grainV < 2 && [
+              hint(
+                'This photo uses the earlier film grain and still looks the same. The new grain looks right at every zoom level and in every export.',
+              ),
+              row(
+                tbtn('Update grain', () => {
+                  P().grainV = 2;
+                  draw();
+                  changed('Update grain', ['effects']);
+                  build();
+                }),
+              ),
+            ],
         ];
   },
   glow: () => [SECTIONS.glow.sliders.map((s) => sl(s.key))],
@@ -547,6 +597,7 @@ export const looks = async () => (lib.looks ||= await loadJSON('data/luts.json')
 // --- curve
 const curveUI = () => curveEditor({ P, changed, chips, row, bind: (f) => binds.push(f) });
 // Color mixer, point color and grading live in color-panels.js.
+connectRetouch({ slider, chips, row, sub, hint, changed, build });
 connectColor({ slider, chips, row, sub, P, inMask, changed, build: () => build(), sync, bind: (f) => (binds.push(f), f()) });
 
 // ---------- geometry, optics, blur ----------
@@ -581,6 +632,35 @@ async function pickLens() {
   f();
   const d = dialog('Choose a lens profile', [q, l]);
   q.focus();
+}
+async function vignetteSubject() {
+  setBusy('Finding the subject');
+  try {
+    const p = D.rec.p,
+      s = D.s,
+      m = await AI.subject(engine(), s);
+    let sum = 0,
+      x = 0,
+      y = 0;
+    for (let j = 0; j < m.h; j += 2)
+      for (let i = 0; i < m.w; i += 2) {
+        const v = m.data[j * m.w + i];
+        if (v < 128) continue;
+        sum += v;
+        x += v * i;
+        y += v * j;
+      }
+    if (!sum) return toast('No clear subject in this photo. Use Tap to center.');
+    setVigCenter(p, ...mapping(p, s.w, s.h, s.lens).toOut(x / sum / m.w, y / sum / m.h));
+    if (!p.vig) p.vig = -40;
+    changed('Vignette center', ['effects']);
+    sync();
+    draw();
+  } catch (e) {
+    toast(e.message);
+  } finally {
+    setBusy('');
+  }
 }
 export async function focusSubject() {
   setBusy('Finding the subject');
@@ -655,6 +735,7 @@ function section(k) {
       h(
         'div.sb',
         ed &&
+          k !== 'hdr' &&
           slider({ key: k, label: 'Amount', min: 0, max: 200, step: 1, def: 100 }, () => (p.amt ||= {}), {
             done: () => changed(S.label + ' amount', [k]),
           }),
@@ -695,7 +776,7 @@ export function build() {
         edit: editTool,
         presets: presetTool,
         crop: cropTool,
-        retouch: retouchTool,
+        retouch: () => retouchTool({ spots, redEyes }),
         masks: maskTool,
         quick: quickTool,
         history: histTool,
@@ -885,119 +966,7 @@ function cropTool() {
   ];
 }
 // --- retouch
-const RM = [
-  ['remove', 'Remove', 'eraser'],
-  ['heal', 'Heal', 'bandage'],
-  ['clone', 'Clone', 'stamp'],
-  ['redeye', 'Red eye', 'eye'],
-  ['gen', 'Generative', 'sparkles'],
-];
-const RT = {
-  remove: 'Paint over anything you want gone. It is rebuilt from the rest of the photo, on your device.',
-  heal: 'Copies texture from nearby and matches color and light.',
-  clone: 'Copies pixels exactly from another spot. Drag the dashed circle to choose where.',
-  redeye: 'Tap the red pupil.',
-  gen: 'Paint an area and describe what should be there. Needs your own API key in Settings.',
-};
-function retouchTool() {
-  const p = D.rec.p,
-    R = () => D.retouch,
-    q = D.heal != null ? p.heals[D.heal] : null;
-  return [
-    h('div.hd', h('h3', 'Retouch'), p.heals.length ? h('span.dim', p.heals.length + (p.heals.length > 1 ? ' spots' : ' spot')) : null),
-    chips(
-      RM,
-      () => D.retouch.mode,
-      (v) => {
-        D.retouch.mode = v;
-        D.heal = null;
-        build();
-        overlay();
-      },
-      '.scroll',
-    ),
-    hint(RT[D.retouch.mode]),
-    slider({ key: 'size', label: 'Brush size', min: 0.3, max: 30, step: 0.1, def: 3 }, R, { live: false, done() {} }),
-    ['heal', 'clone'].includes(D.retouch.mode) && [
-      slider({ key: 'feather', label: 'Feather', min: 0, max: 100, step: 1, def: 40 }, R, { live: false, done() {} }),
-      slider({ key: 'opacity', label: 'Opacity', min: 0, max: 100, step: 1, def: 100 }, R, { live: false, done() {} }),
-    ],
-    q &&
-      h(
-        'div.card',
-        h('b', (q.label || RM.find((r) => r[0] === q.mode)?.[1] || 'Spot') + ' ' + (D.heal + 1)),
-        q.mode !== 'remove' &&
-          slider({ key: 'opacity', label: 'Opacity', min: 0, max: 100, step: 1, def: 100 }, () => q, {
-            live: false,
-            done: () => {
-              refresh();
-              changed('Spot opacity', ['heals']);
-            },
-          }),
-        row(
-          q.dx != null &&
-            tbtn(
-              'New source',
-              () => {
-                q.dx = q.dx > 0 ? -q.dx * 0.8 : -q.dx * 1.2;
-                q.dy = -q.dy * 0.9 + 0.01;
-                refresh();
-                changed('Move source', ['heals']);
-              },
-              '',
-              'refresh-cw',
-            ),
-          tbtn(
-            'Delete',
-            () => {
-              p.heals.splice(D.heal, 1);
-              D.heal = null;
-              refresh();
-              changed('Delete spot', ['heals']);
-              build();
-            },
-            '',
-            'trash-2',
-          ),
-        ),
-      ),
-    sub('Automatic'),
-    row(
-      tbtn('Dust spots', () => spots('dust'), '', 'scan-search'),
-      tbtn('Blemishes', () => spots('blemish'), '', 'smile'),
-      tbtn('Red eyes', redEyes, '', 'eye'),
-    ),
-    row(tbtn('Open closed eyes', () => emit('openeyes'), '', 'scan-eye')),
-    p.heals.length > 0 &&
-      row(
-        tbtn(
-          p.off.heals ? 'Show retouching' : 'Hide retouching',
-          () => {
-            p.off.heals = !p.off.heals;
-            refresh();
-            changed('Toggle retouching', ['heals']);
-            build();
-          },
-          '',
-          p.off.heals ? 'eye' : 'eye-off',
-        ),
-        tbtn(
-          'Clear all',
-          async () => {
-            if (await confirmDlg('Clear retouching?', 'All spots on this photo will be removed. You can undo this.', 'Clear')) {
-              p.heals = [];
-              D.heal = null;
-              refresh();
-              changed('Clear retouching', ['heals']);
-              build();
-            }
-          },
-          '',
-          'trash-2',
-        ),
-      ),
-  ];
-}
+// The panel lives in retouch-ui.js, painting on the photo in retouch-stage.js.
 async function spots(kind) {
   setBusy(kind === 'dust' ? 'Looking for dust' : 'Looking for blemishes');
   try {

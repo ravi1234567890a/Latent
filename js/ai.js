@@ -384,7 +384,29 @@ const IDX = {
   browR: [70, 63, 105, 66, 107, 55, 65, 52, 53, 46],
   browL: [300, 293, 334, 296, 336, 285, 295, 282, 283, 276],
 };
-export { IDX };
+export { IDX, run as runModel };
+// Gaussian blur of the red channel. Safari has no canvas blur, so this is done by hand.
+function blurred(rgba, W, H, sg) {
+  const n = Math.ceil(sg * 2.6),
+    k = Array.from({ length: n + 1 }, (_, i) => Math.exp((-i * i) / (2 * sg * sg))),
+    sum = k.reduce((a, b, i) => a + b * (i ? 2 : 1), 0);
+  let a = new Float32Array(W * H);
+  for (let i = 0; i < a.length; i++) a[i] = rgba[i * 4];
+  for (const step of [1, W]) {
+    const o = new Float32Array(W * H),
+      len = step === 1 ? W : H;
+    for (let y = 0; y < H; y++)
+      for (let x = 0; x < W; x++) {
+        const i = y * W + x,
+          at = step === 1 ? x : y;
+        let s = a[i] * k[0];
+        for (let j = 1; j <= n; j++) s += (a[i - Math.min(j, at) * step] + a[i + Math.min(j, len - 1 - at) * step]) * k[j];
+        o[i] = s / sum;
+      }
+    a = o;
+  }
+  return Uint8Array.from(a, (v) => v + 0.5);
+}
 async function facePart(E, s, pl, part) {
   const fs = await faces(E, s),
     k = Math.min(3, 2048 / pl.W),
@@ -438,11 +460,8 @@ async function facePart(E, s, pl, part) {
       x.fill();
     }
   }
-  const t = canvas(c.width, c.height),
-    y = t.getContext('2d', { willReadFrequently: true });
-  y.filter = `blur(${Math.max(0.6, fw * 0.006)}px)`;
-  y.drawImage(c, 0, 0);
-  const d = y.getImageData(0, 0, t.width, t.height).data,
+  const t = c,
+    d = blurred(x.getImageData(0, 0, c.width, c.height).data, c.width, c.height, Math.max(0.6, fw * 0.006)),
     o = new Uint8Array(t.width * t.height);
   if (part === 'teeth') {
     const z = canvas(t.width, t.height),
@@ -450,15 +469,15 @@ async function facePart(E, s, pl, part) {
     q.drawImage(pl.c, 0, 0, t.width, t.height);
     const g = q.getImageData(0, 0, t.width, t.height).data;
     for (let i = 0; i < o.length; i++)
-      if (d[i * 4]) {
+      if (d[i]) {
         const r = g[i * 4],
           gg = g[i * 4 + 1],
           b = g[i * 4 + 2],
           mx = Math.max(r, gg, b),
           sa = (mx - Math.min(r, gg, b)) / (mx || 1);
-        o[i] = d[i * 4] * clamp((mx / 255 - 0.28) * 5) * clamp((0.62 - sa) * 5);
+        o[i] = d[i] * clamp((mx / 255 - 0.28) * 5) * clamp((0.62 - sa) * 5);
       }
-  } else for (let i = 0; i < o.length; i++) o[i] = d[i * 4];
+  } else o.set(d);
   return { data: o, w: t.width, h: t.height };
 }
 export const samePerson = (a, b) => {

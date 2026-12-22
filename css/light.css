@@ -65,3 +65,32 @@
     margin: -6px auto 0;
   }
 }
+.wrap canvas.hdrv {
+  position: absolute;
+  pointer-events: none;
+}
+.hdrkey {
+  display: flex;
+  gap: 12px;
+  padding: 2px 0 8px;
+  color: var(--dim);
+  font-size: 12px;
+}
+.hdrkey span::before {
+  content: '';
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 5px;
+  border-radius: 2px;
+  background: #ffd940;
+}
+.hdrkey span:nth-child(2)::before {
+  background: #ff8026;
+}
+.hdrkey span:nth-child(3)::before {
+  background: #f23359;
+}
+.hdrkey span:nth-child(4)::before {
+  background: #b340f2;
+}

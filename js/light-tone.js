@@ -3,16 +3,22 @@
 export const LIGHT_KEYS = ['contrast', 'highlights', 'shadows', 'whites', 'blacks'];
 export const REGION_KEYS = ['pHi', 'pLi', 'pDa', 'pSh'];
 const uses = (p, keys) => keys.some((k) => p?.[k]);
+// Color mixer version 2 chooses colors from smoothed color, so JPEG blocks and noise do not show. See mixSmooth in engine.js.
+const usesMix = (p) => !!p?.points?.length || ['hue', 'sat', 'lum', 'bw'].some((k) => [0, 1, 2, 3, 4, 5, 6, 7].some((i) => p?.[k + i]));
 // A recipe without a version was made with version 1 if it uses these controls. Otherwise it can start on version 2.
 export const versionsOf = (p) => ({
   lightV: p?.lightV ?? (uses(p, LIGHT_KEYS) ? 1 : 2),
   curveV: p?.curveV ?? (uses(p, REGION_KEYS) ? 1 : 2),
+  mixV: p?.mixV ?? (usesMix(p) ? 1 : 2),
+  grainV: p?.grainV ?? (p?.grain ? 1 : 2),
 });
 // Presets store only some settings. Add a version only where the preset sets something that depends on it.
 export function stampPreset(p, builtin) {
   const o = { ...p };
   if (o.lightV == null && uses(o, LIGHT_KEYS)) o.lightV = builtin ? 2 : 1;
   if (o.curveV == null && uses(o, REGION_KEYS)) o.curveV = builtin ? 2 : 1;
+  if (o.mixV == null && usesMix(o)) o.mixV = builtin ? 2 : 1;
+  if (o.grainV == null && o.grain) o.grainV = builtin ? 2 : 1;
   return o;
 }
 const old = (p) => ((p.lightV ?? 1) < 2 && uses(p, LIGHT_KEYS)) || ((p.curveV ?? 1) < 2 && uses(p, REGION_KEYS));
@@ -55,7 +61,7 @@ export const LIGHT_GLSL = `
   float lightMap(float y,float Wx){
    if(sh!=0.){ float t=sat(1.-y); y+=(sh>0.?1.7:.75)*sh*y*t*t*t*t; }
    if(hi<0.){ float h=-hi, u=max(y-.35,0.)/.65, uw=(Wx-.35)/.65, a=max(mix(1.,.9,h)-(Wx-h*.455*uw*uw/(1.+uw)),0.); y+=a*pow(sat(y/Wx),6.)-h*.455*u*u/(1.+u); }
-   else if(hi>0.){ float z=min(y,1.); y+=hi*.9*z*z*z*(1.-z); }
+   else if(hi>0.){ float z=min(y,1.); y+=hi*.9*z*z*z*(1.-z); if(hdrW>1.) y*=1.+hi*.45*smoothstep(.5,1.,y); }
    return y; }
   float lightGain(float x,float Wx){ if(hi==0.&&sh==0.) return 0.; x=max(x,1e-3); return log2(max(dec(vec3(lightMap(x,Wx))).x,1e-7)/dec(vec3(x)).x); }
   // Move a color from brightness y to y2. Lifting near black adds light instead of multiplying, so black does not band.
@@ -65,6 +71,16 @@ export const LIGHT_GLSL = `
    if(contrast>0.) cc=mix(z,mix(.5*pow(2.*z,vec3(k)),1.-.5*pow(2.-2.*z,vec3(k)),step(.5,z)),.62); else cc=z-contrast*.9*z*(1.-z)*(1.-2.*z);
    cc+=v-z; float y=dot(v,LW); return mix(setY(v,y,dot(cc,LW)),cc,.7); }
 `;
+// GLSL for the last pass. HDR photos carry light above 1. This folds it into a normal screen's range.
+// peak: brightest light in the photo. sd: brightness, highlights and contrast of the standard version, -1 to 1.
+export const SDR_GLSL = `
+  vec3 toSdr(vec3 v,float peak,vec3 sd){ vec3 c=dec(v)*exp2(sd.x*1.5); float P=enc1(peak*exp2(sd.x*1.5)), m=max(max(c.r,c.g),c.b), x=enc1(m), k=.6+.28*sd.y;
+   if(P>1.001&&x>k){ float r=((P-k)/(1.-k)-1.)/(P-k), l=dec(vec3(k+(x-k)/(1.+(x-k)*r))).x; c=mix(c*l/m,vec3(l),smoothstep(1.,P*1.1,x)*.4); }
+   v=enc(c); if(sd.z!=0.){ vec3 z=clamp(v,0.,1.); v+=sd.z*.9*z*(1.-z)*(2.*z-1.); } return v; }
+  // One color per stop above white, over a gray picture.
+  vec3 hdrMapColor(vec3 v){ float l=dec(vec3(max(max(v.r,v.g),v.b))).x; if(l<=1.002) return vec3(clamp(dot(v,LW),0.,1.)*.6); float s=log2(l); return s<1.?vec3(1.,.85,.25):s<2.?vec3(1.,.5,.15):s<3.?vec3(.95,.2,.35):vec3(.7,.25,.95); }
+`;
+
 // The same recipe with everything from the curve onward switched off, to read what goes into the curve.
 export const beforeCurve = (p) => {
   const q = { ...p, off: { ...p.off, curve: true, mixer: true, grade: true, glow: true }, masks: [] };

@@ -269,21 +269,28 @@ async function hdrJpeg(s, p, c, rec, q, mode, stops = 2.3) {
         ].map((k) => [k, p[k]]),
       ),
     };
-  const a = E.floats(s, p, gw, gh, { out: 2 }),
-    scene = sceneLuma(E, s, flat, gw, gh),
+  if (p.hdr) stops = p.hdrMax;
+  const a = E.floats(s, p, gw, gh, { out: p.hdr ? 4 : 2 }),
+    bright = p.hdr && E.floats(s, p, gw, gh, { out: 2 }), // an HDR edit says exactly how bright each spot is
+    scene = p.hdr ? null : sceneLuma(E, s, flat, gw, gh),
     g = new Uint8ClampedArray(gw * gh * 4);
-  let mx = 0;
+  let mx = 0,
+    mn = 0;
   const lv = new Float32Array(gw * gh);
   for (let i = 0; i < lv.length; i++) {
-    const l = 0.2126 * a[i * 4] + 0.7152 * a[i * 4 + 1] + 0.0722 * a[i * 4 + 2],
-      h = scene[i] * 2 ** p.exposure;
-    const v = clamp(Math.log2((Math.max(h, l) + 0.015) / (l + 0.015)) * clamp((l - 0.35) / 0.4), 0, stops);
+    const luma = (f) => 0.2126 * f[i * 4] + 0.7152 * f[i * 4 + 1] + 0.0722 * f[i * 4 + 2],
+      l = luma(a),
+      h = bright ? luma(bright) : scene[i] * 2 ** p.exposure;
+    const v = bright
+      ? clamp(Math.log2((h + 0.015) / (l + 0.015)), -2, stops)
+      : clamp(Math.log2((Math.max(h, l) + 0.015) / (l + 0.015)) * clamp((l - 0.35) / 0.4), 0, stops);
     lv[i] = v;
     if (v > mx) mx = v;
+    if (v < mn) mn = v;
   }
   mx = Math.max(mx, 0.01);
   for (let i = 0; i < lv.length; i++) {
-    const v = (lv[i] / mx) * 255;
+    const v = ((lv[i] - mn) / (mx - mn)) * 255;
     g[i * 4] = g[i * 4 + 1] = g[i * 4 + 2] = v;
     g[i * 4 + 3] = 255;
   }
@@ -291,7 +298,7 @@ async function hdrJpeg(s, p, c, rec, q, mode, stops = 2.3) {
   gc.getContext('2d').putImageData(new ImageData(g, gw, gh), 0, 0);
   const gj = new Uint8Array(await (await toBlob(gc, 'image/jpeg', 0.85)).arrayBuffer());
   const hx = te.encode(
-    `http://ns.adobe.com/xap/1.0/\0<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:hdrgm="http://ns.adobe.com/hdr-gain-map/1.0/" hdrgm:Version="1.0" hdrgm:GainMapMin="0" hdrgm:GainMapMax="${mx.toFixed(4)}" hdrgm:Gamma="1" hdrgm:OffsetSDR="0.015" hdrgm:OffsetHDR="0.015" hdrgm:HDRCapacityMin="0" hdrgm:HDRCapacityMax="${mx.toFixed(4)}" hdrgm:BaseRenditionIsHDR="False"/></rdf:RDF></x:xmpmeta>`,
+    `http://ns.adobe.com/xap/1.0/\0<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:hdrgm="http://ns.adobe.com/hdr-gain-map/1.0/" hdrgm:Version="1.0" hdrgm:GainMapMin="${mn.toFixed(4)}" hdrgm:GainMapMax="${mx.toFixed(4)}" hdrgm:Gamma="1" hdrgm:OffsetSDR="0.015" hdrgm:OffsetHDR="0.015" hdrgm:HDRCapacityMin="0" hdrgm:HDRCapacityMax="${mx.toFixed(4)}" hdrgm:BaseRenditionIsHDR="False"/></rdf:RDF></x:xmpmeta>`,
   );
   const gain = cat(gj.subarray(0, 2), seg(0xe1, hx), gj.subarray(2));
   const base = await tagJpeg(
@@ -518,7 +525,7 @@ export async function exportOne(rec, o, i = 0, onp, signal) {
       const f = E.floats(s, p, Math.min(W, 4096), Math.round(H * Math.min(1, 4096 / W)), { out: 2 }),
         ww = Math.min(W, 4096),
         hh = Math.round(H * Math.min(1, 4096 / W)),
-        sc = sceneLuma(E, s, p, ww, hh);
+        sc = p.hdr ? [] : sceneLuma(E, s, p, ww, hh);
       for (let i2 = 0; i2 < sc.length; i2++) {
         const l = 0.2126 * f[i2 * 4] + 0.7152 * f[i2 * 4 + 1] + 0.0722 * f[i2 * 4 + 2],
           g = Math.max(1, Math.min(16, (sc[i2] * 2 ** p.exposure + 0.01) / (l + 0.01))) ** clamp((l - 0.35) / 0.4);
@@ -527,7 +534,7 @@ export async function exportOne(rec, o, i = 0, onp, signal) {
       return [[nm + '.hdr', encodeHdr(f, ww, hh)]];
     }
     if (o.fmt === 'tiff' || o.fmt === 'dng') {
-      const f = await fullFloats(s, p, W, H, o.fmt === 'dng' ? 2 : 0),
+      const f = await fullFloats(s, p, W, H, o.fmt === 'dng' ? 4 : 0),
         u = new Uint16Array(f.length);
       for (let i2 = 0; i2 < f.length; i2++) u[i2] = clamp(f[i2]) * 65535 + 0.5;
       return [[nm + (o.fmt === 'dng' ? '.dng' : '.tif'), tiff(u, W, H, o.fmt === 'dng', rec)]];
