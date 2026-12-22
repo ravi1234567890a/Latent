@@ -2266,7 +2266,7 @@ async function boot() {
   A.cubes = {};
   A.setup = async (C, F) => {
     C.setTransitions(trans);
-    for (const id in A.cubes) C.setLut(id, A.cubes[id].n, A.cubes[id].d);
+    for (const id in A.cubes) C.setLut(id, A.cubes[id].n, A.cubes[id].d, A.cubes[id]);
     F.hook = hook(F);
   };
   A.C.onrestore = () => {

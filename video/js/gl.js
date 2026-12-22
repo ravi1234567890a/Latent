@@ -1,5 +1,6 @@
 // WebGL2 compositor. Preview, scopes, thumbnails and export all go through render(), so they always match.
 import { val, srcTime, end, videoTracks, clipsOn, prevClip, nextClip, seqEnd, clamp } from './model.js';
+import { LOGS, LOGN, logTable } from './color.js';
 
 const VS = `#version 300 es
 in vec2 p; out vec2 uv; void main(){ uv=p; gl_Position=vec4(p*2.-1.,0.,1.); }`;
@@ -22,26 +23,29 @@ void main(){ vec2 q=(vec2(uv.x,1.-uv.y)-.5)*seq-pos; float c=cos(-rot),s=sin(-ro
  if(flipY)w.y=1.-w.y; vec4 x=texture(t,clamp(w,0.,1.)); o=x*a; }`;
 const COLOR =
   HEAD +
-  `uniform sampler2D t,curve; uniform sampler3D lut; uniform bool hasLut,hasCurve,hasHsl; uniform vec2 px; uniform float seed;
+  `uniform sampler2D t,curve,logT; uniform sampler3D lut; uniform bool hasLut,hasCurve,hasHsl,hasLog; uniform vec3 logM[3],lutLo,lutHi; uniform vec2 px; uniform float seed;
 uniform float temp,tint,ex,con,hi,sh,wh,bl,sat,vib,fade,sharp,clar,lutAmt,lutN,vig,vigMid,vigF,grain; uniform vec3 lift,gam,gain; uniform vec3 hsl[8];
-vec3 un(vec4 c){return c.a>0.?c.rgb/c.a:vec3(0.);}
+float lg(float v){return texture(logT,vec2(v*(1.-1./LOGN)+.5/LOGN,.5)).r;}
+// Camera log goes to scene light, takes the exposure there, then the Rec.709 colors, and rolls bright light off toward white.
+vec3 un(vec4 s){ vec3 c=s.a>0.?s.rgb/s.a:vec3(0.); if(!hasLog)return c; c=clamp(c,0.,1.); c=vec3(lg(c.r),lg(c.g),lg(c.b))*exp2(ex); c=vec3(dot(logM[0],c),dot(logM[1],c),dot(logM[2],c));
+ float y=max(luma(c),0.), m=min(c.r,min(c.g,c.b)); if(m<0.) c=y+(c-y)*(y/max(y-m,1e-6)); c=mix(c,.25+.75*(1.-exp(-(c-.25)/.75)),step(.25,c)); return pow(max(c,0.),vec3(1./2.2)); }
 void main(){ vec4 s=texture(t,uv); if(s.a<=0.){o=s;return;} vec3 c=un(s);
  if(sharp!=0.||clar!=0.){ vec3 b=vec3(0.),B=vec3(0.); for(int i=0;i<8;i++){float a=float(i)*.7854; vec2 d=vec2(cos(a),sin(a)); b+=un(texture(t,uv+d*px*1.3)); B+=un(texture(t,uv+d*px*14.))+un(texture(t,uv+d*px*7.));} c+=(c-b/8.)*sharp*1.6; float m=1.-abs(luma(c)*2.-1.); c+=(luma(c)-luma(B/16.))*clar*m*1.2; }
  c*=vec3(1.+temp*.28+tint*.1,1.-tint*.16,1.-temp*.28+tint*.1);
- if(ex!=0.) c=pow(pow(max(c,0.),vec3(2.2))*exp2(ex),vec3(1./2.2));
+ if(ex!=0.&&!hasLog) c=pow(pow(max(c,0.),vec3(2.2))*exp2(ex),vec3(1./2.2));
  float L=luma(c); float mh=smoothstep(.35,.95,L), ms=1.-smoothstep(.05,.6,L);
  c+=c*mh*hi*(hi<0.?.45:.35); c+=ms*sh*(.28*(c+.12)); c+=smoothstep(.55,1.,L)*wh*.25; c+=(1.-smoothstep(0.,.4,L))*bl*.2;
  c=con>=0.?mix(c,smoothstep(vec3(0.),vec3(1.),c),con*.9):mix(c,vec3(.45)+(c-.45)*.35,-con);
  c=max(c+lift*(1.-c),0.); c=pow(c,1./max(vec3(.1),1.+gam)); c*=1.+gain;
- if(hasCurve){ c=clamp(c,0.,1.); c=vec3(texture(curve,vec2(c.r*.99609+.00195,.5)).r,texture(curve,vec2(c.g*.99609+.00195,.5)).g,texture(curve,vec2(c.b*.99609+.00195,.5)).b); }
+ if(hasCurve){ c=clamp(c,0.,1.); c=vec3(texture(curve,vec2(c.r*.99902+.00049,.5)).r,texture(curve,vec2(c.g*.99902+.00049,.5)).g,texture(curve,vec2(c.b*.99902+.00049,.5)).b); }
  L=luma(c); float mx=max(c.r,max(c.g,c.b)), mn=min(c.r,min(c.g,c.b)); float S=mx>0.?(mx-mn)/mx:0.; c=mix(vec3(L),c,sat*(1.+vib*(1.-S)*(vib>0.?1.:.8)));
  if(hasHsl){ vec3 h=rgb2hsv(clamp(c,0.,1.)); float w=0.; vec3 a=vec3(0.); float H=h.x*360.; float ce[8]=float[8](0.,30.,60.,120.,180.,220.,275.,320.); float wd[8]=float[8](28.,28.,38.,52.,42.,42.,42.,36.);
   for(int i=0;i<8;i++){ float d=abs(H-ce[i]); d=min(d,360.-d); float k=max(0.,1.-d/wd[i]); w+=k; a+=hsl[i]*k; } if(w>0.)a/=max(w,1.); float g=smoothstep(.04,.2,h.y); h.x=fract(h.x+a.x*g/12.); h.y=clamp(h.y*(1.+a.y*g),0.,1.); c=hsv2rgb(h); c*=1.+a.z*g*.6; }
- if(hasLut){ vec3 q=clamp(c,0.,1.)*(lutN-1.)/lutN+.5/lutN; c=mix(c,texture(lut,q).rgb,lutAmt); }
+ if(hasLut){ vec3 q=clamp((c-lutLo)/(lutHi-lutLo),0.,1.)*(lutN-1.)/lutN+.5/lutN; c=mix(c,texture(lut,q).rgb,lutAmt); }
  c=mix(c,c*(1.-.18*fade)+.14*fade,step(.001,fade));
  if(vig!=0.){ vec2 d=(uv-.5)*vec2(px.y/px.x,1.); d.x*=mix(px.x/px.y,1.,.35); float r=length(d)*1.35; float v=smoothstep(vigMid*.9,vigMid*.9+.15+vigF*.9,r); c=vig<0.?c*(1.+vig*v):mix(c,vec3(1.),vig*v); }
  if(grain>0.){ float n=noise(uv/px*.7+seed*37.)+noise(uv/px*1.3-seed*91.)-1.; c+=n*grain*.22*(1.-.6*luma(clamp(c,0.,1.))); }
- c=clamp(c,0.,1.); o=vec4(c*s.a,s.a); }`;
+ c=clamp(c,0.,1.); o=vec4(c*s.a,s.a); }`.replaceAll('LOGN', LOGN + '.');
 const BLUR =
   HEAD +
   `uniform sampler2D t; uniform vec2 dir; uniform float r; void main(){ vec4 s=vec4(0.); float w=0.; float n=min(r,24.); float st=max(1.,r/24.); for(float i=-n;i<=n;i++){ float k=exp(-4.5*(i*i)/(n*n+.01)); s+=texture(t,uv+dir*i*st)*k; w+=k; } o=s/w; }`;
@@ -406,6 +410,7 @@ export class Compositor {
     this.pool = [];
     this.luts = {};
     this.curves = new Map();
+    this.logs = {};
     this.trCache = {};
     this.gen = (this.gen || 0) + 1;
     const b = gl.createBuffer();
@@ -535,20 +540,36 @@ export class Compositor {
       this.pool = this.pool.filter(f => f.used || (gl.deleteTexture(f.t), gl.deleteFramebuffer(f.fb), false));
     }
   }
-  setLut(id, n, bytes) {
+  // bytes holds 8 bits a channel, or 10 bits packed in a Uint32Array
+  setLut(id, n, bytes, { lo = [0, 0, 0], hi = [1, 1, 1] } = {}) {
     const gl = this.gl,
       t = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_3D, t);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-    gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGB8, n, n, n, 0, gl.RGB, gl.UNSIGNED_BYTE, bytes);
+    if (bytes instanceof Uint32Array)
+      gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGB10_A2, n, n, n, 0, gl.RGBA, gl.UNSIGNED_INT_2_10_10_10_REV, bytes);
+    else gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGB8, n, n, n, 0, gl.RGB, gl.UNSIGNED_BYTE, bytes);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
     for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T, gl.TEXTURE_WRAP_R])
       gl.texParameteri(gl.TEXTURE_3D, k, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    this.luts[id] = { t, n };
+    if (this.luts[id]) gl.deleteTexture(this.luts[id].t);
+    this.luts[id] = { t, n, lo, hi };
+  }
+  // a table of plain numbers, four to a pixel, read smoothly
+  floatTex(w, h, d) {
+    const gl = this.gl,
+      t = gl.createTexture();
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.FLOAT, d);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    this.params();
+    return t;
   }
   curveTex(cv) {
     const key = JSON.stringify(cv);
@@ -558,21 +579,20 @@ export class Compositor {
       r = curveFn(cv.r),
       g = curveFn(cv.g),
       b = curveFn(cv.b),
-      d = new Uint8Array(1024);
-    for (let i = 0; i < 256; i++) {
-      const x = m(i / 255);
-      d[i * 4] = clamp(r(x), 0, 1) * 255;
-      d[i * 4 + 1] = clamp(g(x), 0, 1) * 255;
-      d[i * 4 + 2] = clamp(b(x), 0, 1) * 255;
-      d[i * 4 + 3] = 255;
+      d = new Float32Array(4096);
+    for (let i = 0; i < 1024; i++) {
+      const x = m(i / 1023);
+      d[i * 4] = clamp(r(x), 0, 1);
+      d[i * 4 + 1] = clamp(g(x), 0, 1);
+      d[i * 4 + 2] = clamp(b(x), 0, 1);
+      d[i * 4 + 3] = 1;
     }
     if (this.curves.size > 60) {
       const [k, o] = this.curves.entries().next().value;
       this.gl.deleteTexture(o);
       this.curves.delete(k);
     }
-    this.gl.activeTexture(this.gl.TEXTURE0);
-    t = this.tex(256, 1, d);
+    t = this.floatTex(1024, 1, d);
     this.curves.set(key, t);
     return t;
   }
@@ -834,6 +854,8 @@ export class Compositor {
     return n;
   }
   color(c, lt, s, f) {
+    const cam = LOGS[c.log?.id];
+    if (c.colorOff && cam) c = { log: c.log }; // turning color off still shows the footage converted
     const p = c.p || {},
       g = c.color2 || {},
       v = n => val(c, n, lt),
@@ -874,7 +896,7 @@ export class Compositor {
       'gy',
       'gl',
     ];
-    if (c.colorOff || (!lut && !cv && !hs && v('sat') === 100 && nm.every(n => !v(n)))) return s;
+    if (c.colorOff || (!cam && !lut && !cv && !hs && v('sat') === 100 && nm.every(n => !v(n)))) return s;
     const o = this.fbo(),
       z = n => v(n) / 100,
       lift = wheel('l').map(x => x * 0.35),
@@ -885,6 +907,11 @@ export class Compositor {
       curve: cv ? this.curveTex(c.curves) : null,
       lut: lut ? lut.t : this.anyLut(),
       hasLut: lut ? 1 : 0,
+      lutLo: lut?.lo,
+      lutHi: lut?.hi || [1, 1, 1],
+      hasLog: cam ? 1 : 0,
+      logT: cam && (this.logs[c.log.id + !!c.log.legal] ??= this.floatTex(LOGN, 1, logTable(c.log.id, c.log.legal))),
+      logM: cam?.m || new Array(9).fill(0),
       hasCurve: cv ? 1 : 0,
       hasHsl: hs ? 1 : 0,
       px: [1 / this.w, 1 / this.h],
