@@ -26,37 +26,7 @@ export function autoTone(s) {
   o.saturation = 2;
   return o;
 }
-export function autoWB(s) {
-  const { px } = s.small,
-    rows = [];
-  for (let i = 0; i < px.length; i += 4) {
-    const r = px[i],
-      g = px[i + 1],
-      b = px[i + 2],
-      m = Math.max(r, g, b);
-    if (m < 0.02 || m > 0.96) continue;
-    const l = rgb2lab(r, g, b);
-    rows.push([Math.hypot(l[1], l[2]), r, g, b]);
-  }
-  if (rows.length < 50) return { temp: 0, tint: 0 };
-  rows.sort((a, b) => a[0] - b[0]);
-  const n = (rows.length * 0.35) | 0;
-  let r = 0,
-    g = 0,
-    b = 0;
-  for (const x of rows.slice(0, n)) {
-    r += x[1];
-    g += x[2];
-    b += x[3];
-  }
-  return wbFrom(r / n, g / n, b / n, 0.8);
-}
-// Temperature and tint that turn this linear colour neutral.
-export function wbFrom(r, g, b, k = 1) {
-  const f = Math.log2(r / b),
-    t = Math.log2(g / Math.sqrt(r * b));
-  return { temp: Math.round(clamp(-f * (f > 0 ? 62 : 78) * k, -100, 100)), tint: Math.round(clamp(t * 210 * k, -100, 100)) };
-}
+export { autoWB, wbFrom } from './color-wb.js';
 
 // Copy the tone and colour of a reference picture onto this one (both as display ImageData).
 export function matchLook(cur, ref) {

@@ -1,0 +1,54 @@
+/* Color mixer, point color and color grading. */
+.csw {
+  display: flex;
+  flex-wrap: wrap;
+  padding: 4px 0;
+  margin: 0 -4px;
+}
+.csw button {
+  position: relative;
+  flex: 1 0 34px;
+  max-width: 52px;
+  min-height: 44px;
+  background: none;
+}
+.csw button::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--c);
+  box-shadow: 0 0 0 1px #fff3;
+}
+.csw button[aria-pressed='true']::before {
+  box-shadow:
+    0 0 0 2px var(--panel),
+    0 0 0 4px var(--ink);
+}
+.csw button.ed::after {
+  content: '';
+  position: absolute;
+  left: calc(50% - 2px);
+  bottom: -1px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--ink);
+}
+.cfine summary {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--dim);
+  font-size: 13px;
+  cursor: pointer;
+}
+/* On a phone the wheel leaves room at both sides for scrolling the panel. */
+@media (max-width: 899px) {
+  .wh1 {
+    max-width: 196px;
+  }
+}
