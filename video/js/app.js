@@ -2257,7 +2257,7 @@ async function boot() {
   A.T = new TextLayer(A.C);
   A.au = new LiveAudio();
   A.env = {
-    frame: c => A.F.peek(c),
+    frame: (c, t) => A.F.peek(c, t),
     text: (c, lt, q, k) => A.T.title(c, lt, q, k),
     caption: (q, t, w, h) => A.T.caption(q, t, w, h),
     seq: A.seqOf,

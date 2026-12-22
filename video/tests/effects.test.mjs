@@ -517,6 +517,104 @@ const T = {
       t.join(', '),
     );
   },
+  async slowmotion({ p }) {
+    const r = await p.evaluate(async () => {
+      const { Compositor } = await import('/video/js/gl.js'),
+        X = await import('/video/js/export.js'),
+        A = latentVideo,
+        img = new Image(),
+        out = {},
+        C = new Compositor(document.createElement('canvas'));
+      C.deep = true;
+      img.src = 'media/flower.jpg';
+      await img.decode();
+      // a photo panning by 46 of 1280 pixels between two frames: the middle must look like the photo at 23
+      const shot = dx => {
+        const c = document.createElement('canvas');
+        c.width = 1280;
+        c.height = 720;
+        c.getContext('2d').drawImage(img, -100 + dx, -60, 1480, 840);
+        return c;
+      };
+      const a = C.upload(null, shot(0)),
+        b = C.upload(null, shot(46)),
+        truth = C.upload(null, shot(23)),
+        other = C.upload(
+          null,
+          await (async () => {
+            const i = new Image();
+            i.src = 'media/sintel.jpg';
+            await i.decode();
+            const c = document.createElement('canvas');
+            c.width = 1280;
+            c.height = 720;
+            const x = c.getContext('2d');
+            x.filter = 'brightness(.25)';
+            x.drawImage(i, 0, 0, 1280, 720);
+            return c;
+          })(),
+        );
+      const px = fr => {
+        C.render(
+          {
+            w: 1280,
+            h: 720,
+            fps: 30,
+            tracks: [{ id: 'v', kind: 'video' }],
+            clips: [{ id: 'a', tr: 'v', s: 0, d: 9, type: 'av', in: 0, p: { ip: fr.ip } }],
+            caps: { items: [] },
+          },
+          0,
+          { frame: () => ({ w: 1280, h: 720, ...fr }) },
+          1280,
+          720,
+        );
+        return C.read(640, 360).px.slice();
+      };
+      const diff = (m, n) => {
+        let s = 0,
+          k = 0;
+        for (let y = 30; y < 330; y++)
+          for (let x = 40; x < 600; x++)
+            for (let c = 0; c < 3; c++) {
+              s += Math.abs(m[(y * 640 + x) * 4 + c] - n[(y * 640 + x) * 4 + c]);
+              k++;
+            }
+        return +(s / k).toFixed(2);
+      };
+      const T = px({ tex: truth }),
+        A0 = px({ tex: a });
+      out.err = [
+        diff(A0, T),
+        diff(px({ ip: 1, tex: a, next: b, mix: 0.5 }), T),
+        diff(px({ ip: 2, tex: a, next: b, mix: 0.5 }), T),
+      ];
+      const pair = {};
+      out.cut = [diff(px({ ip: 2, tex: a, next: other, mix: 0.5, pair }), A0), pair.cut];
+      // the real path: a slowed demo clip shows a different picture on every frame, in export too
+      const c = A.q.clips.find(c => c.type === 'av' && A.media(c.m)?.kind === 'video' && c.s > 0 && c.d < 120);
+      const same = async ip => {
+        const q = structuredClone({ ...A.q, clips: [{ ...c, s: 0, d: 60, k: {}, fx: [], tin: null, tout: null, p: { sp: 0.25, ip } }], caps: { items: [] } }),
+          h = [];
+        for (let f = 20; f < 26; f++) {
+          const i = await createImageBitmap(await X.still(A.p, q, f, A.setup, 320, 180)),
+            o = new OffscreenCanvas(320, 180).getContext('2d');
+          o.drawImage(i, 0, 0);
+          h.push(
+            o.getImageData(0, 0, 320, 180).data.join().length +
+              ':' +
+              o.getImageData(0, 0, 320, 180).data.reduce((s, v) => (s * 31 + v) >>> 0, 0),
+          );
+        }
+        return new Set(h).size;
+      };
+      out.frames = [await same(0), await same(1), await same(2)];
+      return out;
+    });
+    ok('optical flow lands close to the true in-between frame', r.err[2] < r.err[1] * 0.4, r.err.join(' / '));
+    ok('a cut inside the clip is not blended', r.cut[0] < 1 && r.cut[1] === true, r.cut);
+    ok('slowed clips get new in-between frames', r.frames[0] < 4 && r.frames[1] === 6 && r.frames[2] === 6, r.frames);
+  },
 };
 await Promise.all(
   Object.entries(T)

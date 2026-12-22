@@ -1479,6 +1479,24 @@ export function buildPanels(A) {
           true,
         ),
       );
+      if (c.type === 'av' && A.media(c.m)?.kind === 'video')
+        b.querySelector('[data-k="c-speed"]').append(
+          field(
+            'Slow motion',
+            select(
+              [
+                [0, 'Repeat frames'],
+                [1, 'Blend frames'],
+                [2, 'Optical flow'],
+              ],
+              c.p?.ip | 0,
+              v =>
+                A.edit('Slow motion', () => {
+                  for (const x of kindSel(false)) if (x.type === 'av') (x.p ??= {}).ip = +v;
+                }),
+            ),
+          ),
+        );
       const sl = b.querySelector('[data-k="c-speed"] input[type=range]'),
         nm = b.querySelector('[data-k="c-speed"] input[type=number]');
       sl.oninput = () => {

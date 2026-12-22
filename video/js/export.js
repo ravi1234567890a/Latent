@@ -149,7 +149,7 @@ async function rig(p, q, setup, burn) {
   F.max = 14;
   await setup?.(C, F);
   const env = {
-    frame: c => F.peek(c),
+    frame: (c, t) => F.peek(c, t),
     text: (c, lt, q, k) => T.title(c, lt, q, k),
     caption: (q, t, w, h) => T.caption(q, t, w, h),
     seq: seqOf,

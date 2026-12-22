@@ -23,6 +23,7 @@ export const DEF = {
   cb: 0,
   round: 0,
   mb: 0,
+  ip: 0,
   sp: 1,
   temp: 0,
   tint: 0,

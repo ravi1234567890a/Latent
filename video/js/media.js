@@ -490,12 +490,15 @@ export class Frames {
     if (m.kind === 'image') return this.image(m).catch(() => {});
     return this.cursor(c).want(t);
   }
-  peek(c) {
+  peek(c, t) {
     const m = this.mediaOf(c.m);
     if (!m) return null;
     if (m.kind === 'image') return this.images.get(m.id) || null;
     const k = this.map.get(c.id);
-    return k?.cur ? { tex: k.cur.tex, w: k.cur.w, h: k.cur.h, turn: k.turn, mask: k.cur.mask } : null;
+    if (!k?.cur) return null;
+    const f = { tex: k.cur.tex, w: k.cur.w, h: k.cur.h, turn: k.turn, mask: k.cur.mask };
+    if (c.p?.ip && t != null) k.between(f, t);
+    return f;
   }
 }
 class Cursor {
@@ -628,6 +631,28 @@ class Cursor {
   show(f) {
     this.cur = f;
   }
+  // For smooth slow motion: the frame after this one, and how far the moment lies between the two.
+  between(f, t) {
+    const a = this.cur;
+    let b = null;
+    if (this.c.reverse && this.rev?.includes(a)) {
+      const n = this.rev.filter(r => r.ts > a.ts).sort((x, y) => x.ts - y.ts)[0];
+      b = n && { ts: n.ts, tex: n.tex };
+    } else if (this.nx) {
+      if (this.after?.ts !== this.nx.timestamp || this.after.tex.gen !== this.F.comp.gen) {
+        const vf = this.nx.toVideoFrame();
+        this.after = { ts: this.nx.timestamp, tex: this.F.comp.upload(this.after?.tex, vf) };
+        vf.close();
+      }
+      b = this.after;
+    }
+    // a long gap is a held frame in the file, not movement
+    if (!b || b.ts - a.ts > 0.2) return;
+    f.next = b.tex;
+    f.mix = Math.min(1, Math.max(0, (t - a.ts) / (b.ts - a.ts)));
+    if (this.pair?.a !== a.ts || this.pair.b !== b.ts) this.pair = { a: a.ts, b: b.ts };
+    f.pair = this.pair;
+  }
   async chunk(o, t) {
     for (const r of this.rev || []) if (r !== this.cur) this.F.comp.free(r.tex);
     const keep = this.cur;
@@ -657,6 +682,7 @@ class Cursor {
     if (this.running) return;
     this.stop();
     this.F.comp.free(this.own);
+    this.F.comp.free(this.after?.tex);
     this.F.comp.free(this.maskTex);
     for (const r of this.rev || []) this.F.comp.free(r.tex);
     this.own = this.rev = null;
