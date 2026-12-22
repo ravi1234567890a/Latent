@@ -1057,7 +1057,7 @@ export class Timeline {
         x.fillStyle = mix(base, '#ffffff', 0.35);
         const i0 = Math.max(0, Math.floor(this.hw - a)),
           i1 = Math.min(W, this.w - a),
-          vk = c.k?.vol?.length,
+          vk = c.k?.vol?.length || c.k?.dk?.length,
           ramp = c.k?.sp?.length;
         let per = (sp / (this.ppf * q.fps)) * PPS;
         for (let i = i0; i < i1; i++) {
@@ -1067,7 +1067,7 @@ export class Timeline {
           let v = 0;
           const e = Math.max(1, Math.ceil(per));
           for (let k = 0, stp = Math.max(1, e >> 4); k < e; k += stp) v = Math.max(v, P.d[Math.floor(t0) + k] || 0);
-          let G = vk ? 10 ** (M.val(c, 'vol', i / this.ppf / q.fps) / 20) : g;
+          let G = vk ? 10 ** (M.volAt(c, i / this.ppf / q.fps) / 20) : g;
           const lt = i / this.ppf / q.fps,
             D = c.d / q.fps,
             fi = c.p?.fadeIn || 0,
@@ -1078,15 +1078,15 @@ export class Timeline {
           x.fillRect(a + i, mid - hh, 1, hh * 2);
         }
       }
-      if (c.k?.vol?.length) {
+      if (c.k?.vol?.length || c.k?.dk?.length) {
         x.strokeStyle = '#ffffffc0';
         x.fillStyle = '#fff';
         x.lineWidth = 1;
         x.beginPath();
         const Y = v => y + 13 + (H - 16) * (1 - (clamp(v, -36, 12) + 36) / 48);
-        for (let i = 0; i <= W; i += 3) x.lineTo(a + i, Y(M.val(c, 'vol', i / this.ppf / q.fps)));
+        for (let i = 0; i <= W; i += 3) x.lineTo(a + i, Y(M.volAt(c, i / this.ppf / q.fps)));
         x.stroke();
-        for (const k of c.k.vol) x.fillRect(a + k.t * q.fps * this.ppf - 1.5, Y(k.v) - 1.5, 3, 3);
+        for (const k of c.k.vol || []) x.fillRect(a + k.t * q.fps * this.ppf - 1.5, Y(k.v) - 1.5, 3, 3);
       }
     }
     if (c.k?.sp?.length) {

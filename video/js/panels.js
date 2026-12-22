@@ -3243,20 +3243,7 @@ export function buildPanels(A) {
               'button',
               {
                 class: 'b',
-                onclick: async () => {
-                  const pr = progress('Listening for speech');
-                  try {
-                    const before = A.view(),
-                      n = await AI.duck(A.p, q);
-                    if (n) {
-                      A.commit('Duck music', before);
-                      toast(`Music now dips under ${n} stretch${n > 1 ? 'es' : ''} of speech`);
-                    } else toast('Set one clip to Dialogue and one to Music first.');
-                  } catch (e) {
-                    toast(e.message);
-                  }
-                  pr.close();
-                },
+                onclick: () => P.duck(),
               },
               'Duck music under speech',
             ),
@@ -3471,112 +3458,13 @@ export function buildPanels(A) {
               },
               'Add audio track',
             ),
-            recBtn(),
+            h('button', { class: 'b', onclick: () => P.record() }, icon('mic'), 'Voiceover'),
           ),
         ],
         null,
         true,
       ),
     );
-  };
-  P.duck = async () => {
-    const pr = progress('Listening for speech');
-    try {
-      const before = A.view(),
-        n = await AI.duck(A.p, A.q);
-      if (n) {
-        A.commit('Duck music', before);
-        toast(`Music now dips under ${n} stretch${n > 1 ? 'es' : ''} of speech`);
-      } else toast('Set one clip to Dialogue and one to Music first.');
-    } catch (e) {
-      toast(e.message);
-    }
-    pr.close();
-  };
-  // Voiceover: records from the playhead while the video plays, then places the take there.
-  let take = null;
-  P.recording = () => !!take;
-  P.record = async () => {
-    if (take) return take.stop();
-    let mic;
-    try {
-      mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false } });
-    } catch {
-      return toast('The microphone is not available. Check that this site is allowed to use it.');
-    }
-    const at = S.f,
-      parts = [],
-      rec = new MediaRecorder(mic);
-    rec.ondataavailable = e => parts.push(e.data);
-    rec.onstop = async () => {
-      take = null;
-      A.S.recording = false;
-      mic.getTracks().forEach(t => t.stop());
-      A.pause();
-      nav();
-      const type = parts[0]?.type || 'audio/webm',
-        ext = type.includes('mp4') ? 'm4a' : 'webm',
-        name = `Voiceover ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.${ext}`,
-        [m] = await A.importFiles([new File(parts, name, { type })]);
-      if (!m) return;
-      m.role = 'dialogue';
-      A.seek(at);
-      A.addSound(m, 'dialogue');
-    };
-    take = rec;
-    A.S.recording = true;
-    rec.start();
-    A.play();
-    nav();
-  };
-  const recBtn = () => {
-    let rec;
-    const b = h(
-      'button',
-      {
-        class: 'b',
-        onclick: async () => {
-          if (rec) return rec.stop();
-          let st;
-          try {
-            st = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false } });
-          } catch {
-            return toast('The microphone is not available here.');
-          }
-          const at = S.f,
-            ch = [];
-          rec = new MediaRecorder(st);
-          rec.ondataavailable = e => ch.push(e.data);
-          rec.onstop = async () => {
-            rec = null;
-            b.replaceChildren(icon('mic'), 'Voiceover');
-            b.classList.remove('on');
-            st.getTracks().forEach(t => t.stop());
-            A.pause();
-            const bl = new Blob(ch, { type: ch[0]?.type || 'audio/webm' }),
-              f = new File(
-                [bl],
-                `Voiceover ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.webm`,
-                { type: bl.type },
-              );
-            const [m] = await A.importFiles([f]);
-            if (m) {
-              m.role = 'dialogue';
-              S.f = at;
-              A.addMedia(m);
-              for (const c of A.sel) c.role = 'dialogue';
-            }
-          };
-          rec.start();
-          b.replaceChildren(icon('square'), 'Stop recording');
-          b.classList.add('on');
-          A.play();
-        },
-      },
-      icon('mic'),
-      'Voiceover',
-    );
-    return b;
   };
   P.meters = L2 => {
     for (const c of R.querySelectorAll('canvas[data-vu]')) {
@@ -4305,10 +4193,7 @@ export function buildPanels(A) {
       ({
         transcribe: P.transcribe,
         pauses: P.pauses,
-        duck: async () => {
-          const b = A.view();
-          if (await AI.duck(A.p, A.q)) A.commit('Duck music', b);
-        },
+        duck: () => P.duckNow(),
         scene_cuts: () => A.scenes(),
         auto_color: () => {
           P.show('color');
