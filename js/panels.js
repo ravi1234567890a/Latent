@@ -38,6 +38,7 @@ import { isOldLight, updateLight } from './light-tone.js';
 import { autoLight, AUTO_KEYS } from './light-auto.js';
 import { curveEditor } from './light-curve.js';
 import { peekFor } from './light-peek.js';
+import { hdrPanel } from './light-hdr.js';
 import { h, icon, btn, tbtn, toast, dialog, promptDlg, confirmDlg, menu, clamp, clone, uid, loadJSON, canvas, $ } from './util.js';
 import { lib, saveKV, emit, on } from './store.js';
 import { presetTool, previews, applyPreset } from './presets.js';
@@ -233,7 +234,7 @@ const BODY = {
     SECTIONS.light.sliders.map((s) => sl(s.key, { auto: () => autoOne(s.key), peek: peekFor(s.key) })),
     !inMask() &&
       (D.s?.headroom > 1.05
-        ? hint('This photo holds highlight detail beyond normal white. Export it as an HDR JPEG to show it on HDR screens.')
+        ? hint('This photo holds highlight detail beyond normal white. Turn on HDR to edit it and show it on HDR screens.')
         : null),
   ],
   color: () => [
@@ -278,6 +279,7 @@ const BODY = {
     lookRow(),
   ],
   curve: () => [curveUI(), sl('cSat'), sub('Regions'), ['pHi', 'pLi', 'pDa', 'pSh'].map((k) => sl(k))],
+  hdr: () => hdrPanel({ P, changed, sl, toggle, hint, sub, build }),
   mixer: mixerUI,
   grade: gradeUI,
   effects: () => {
@@ -655,6 +657,7 @@ function section(k) {
       h(
         'div.sb',
         ed &&
+          k !== 'hdr' &&
           slider({ key: k, label: 'Amount', min: 0, max: 200, step: 1, def: 100 }, () => (p.amt ||= {}), {
             done: () => changed(S.label + ' amount', [k]),
           }),

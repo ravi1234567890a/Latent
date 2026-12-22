@@ -544,7 +544,7 @@ export class Engine {
       df: [(p?.dfP || 0) / 100, (p?.dfG || 0) / 100],
     };
   }
-  colorU(p, s, mask, evBase) {
+  colorU(p, s, mask, evBase, hdrW = p.hdr ? 2 ** p.hdrMax : 1) {
     const c = Array.from({ length: 8 }, (_, i) => i),
       dir = (H, S, Lk) => {
         const [a, b] = hueDir(H),
@@ -560,7 +560,7 @@ export class Engine {
         return a;
       };
     const lightV = p.lightV ?? 1;
-    const W = Math.max(1, 2 ** p.exposure * (mask ? 1 : s.headroom) * (lightV < 2 && p.shadows > 0 ? 1.15 : 1));
+    const W = Math.max(1, 2 ** p.exposure * (mask ? hdrW : s.headroom) * (lightV < 2 && p.shadows > 0 ? 1.15 : 1));
     const td = p.tintS ? hueDir(p.tintH) : [0, 0];
     return {
       wb: mm(calMatrix(p), wbMatrix(p.temp, p.tint)),
@@ -606,6 +606,7 @@ export class Engine {
       shTint: p.cSh / 100,
       lightV,
       cSat: (p.cSat ?? 100) / 100,
+      hdrW,
     };
   }
   setCurves(p) {
@@ -702,7 +703,7 @@ export class Engine {
       const D = this.run(
         'color',
         {
-          ...this.colorU({ ...m.p, sharpD: p.sharpD, sharpM: p.sharpM }, s, true, p.exposure),
+          ...this.colorU({ ...m.p, sharpD: p.sharpD, sharpM: p.sharpM }, s, true, p.exposure, p.hdr ? 2 ** p.hdrMax : 1),
           viz: viz?.mask === m.id ? viz.n : 0,
           t: C.t,
           orig: T.t,
@@ -960,6 +961,9 @@ export class Engine {
         seed: 1.7,
         opx: [1 / W, 1 / H],
         gScale: Math.max(s.w, s.h) / 2400,
+        hdrW: p.hdr ? 2 ** p.hdrMax : 1,
+        peak: p.hdr && [0, 1, 4].includes(out) ? this.hdrPeak(s, p) : 1,
+        sdr: [p.sdrEv / 100 || 0, p.sdrHi / 100 || 0, p.sdrCon / 100 || 0],
         srcMask: false,
       },
       target,
@@ -981,6 +985,24 @@ export class Engine {
     this.put(t);
     for (let y = 0; y < H; y++) r.set(d.subarray((H - 1 - y) * W * 4, (H - y) * W * 4), y * W * 4);
     return new ImageData(r, W, H);
+  }
+  // Brightest light in an HDR edit, 1 = normal white. Measured on the whole photo so every tile and size agrees.
+  hdrPeak(s, p) {
+    const key = JSON.stringify([p, Object.keys(s.bitmaps)]);
+    if (s.peakKey === key) return s.peak;
+    const w = 96,
+      h = 96,
+      gl = this.gl,
+      T = this.stage(s, { ...p, lbAmount: 0, nr: 0, cnr: 0 }, [0, 0, 1, 1], w, h, { fast: true }),
+      d = new Float32Array(w * h * 4),
+      M = new Float32Array(w * h);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, T.fb);
+    gl.readPixels(0, 0, w, h, gl.RGBA, gl.FLOAT, d);
+    this.put(T);
+    for (let i = 0; i < M.length; i++) M[i] = Math.max(d[i * 4], d[i * 4 + 1], d[i * 4 + 2]);
+    M.sort();
+    s.peakKey = key;
+    return (s.peak = clamp(1 + (M[(M.length * 0.999) | 0] - 1) * 1.05, 1, 2 ** p.hdrMax));
   }
   floats(s, p, W, H, o = {}) {
     const t = this.get(W, H, 'f'),

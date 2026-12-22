@@ -1,5 +1,5 @@
 // GLSL for the editing engine. Working space: scene-linear sRGB primaries, half float.
-import { LIGHT_GLSL } from './light-tone.js';
+import { LIGHT_GLSL, SDR_GLSL } from './light-tone.js';
 export const VS = `#version 300 es
 in vec2 p; out vec2 uv; void main(){ uv=p*.5+.5; gl_Position=vec4(p,0.,1.); }`;
 const H = `#version 300 es
@@ -67,7 +67,7 @@ export const FS = {
   uniform sampler2D t,orig,bl,guide,crv,mask; uniform vec4 rect; uniform bool useMask; uniform float opac; uniform int blend;
   uniform mat3 wb; uniform float ev,evBase,W; uniform float contrast,hi,sh,wh,bk,vib,satu,texa,cla,deh,sharp,sharpD,sharpM; uniform vec3 air;
   uniform float hue[8],sa[8],lu[8],bw[8]; uniform bool mono,mixOn,curveOn; uniform float hd[8];
-  uniform vec4 gS,gM,gH,gG; uniform float gBlend,gBal; uniform int nP; uniform vec4 pc[8],pa[8]; uniform vec4 tint; uniform float moire,shTint; uniform int lightV; uniform float cSat;
+  uniform vec4 gS,gM,gH,gG; uniform float gBlend,gBal; uniform int nP; uniform vec4 pc[8],pa[8]; uniform vec4 tint; uniform float moire,shTint; uniform int lightV; uniform float cSat,hdrW;
   uniform vec4 pr[8]; uniform int viz; // pr: per point range for hue, chroma, lightness. viz: 0 off, 1-8 point, 11-13 grading zone, 21-28 mixer band
   ${LIGHT_GLSL}
   float cv(float x,int k){ float u=(clamp(x,0.,1.)*1023.+.5)/1024.; vec4 a=texture(crv,vec2(u,.25)); return k==0?a.r:k==1?a.g:k==2?a.b:k==3?a.a:texture(crv,vec2(u,.75)).r; }
@@ -94,7 +94,7 @@ export const FS = {
    c*=exp2(dl);
    // Shoulder: anything pushed past white rolls off instead of clipping. White follows the local light moves, so lifting shadows never dims it.
    float Wl=lightV>1?max(W*exp2(dl),1.):W;
-   if(Wl>1.001){ float m=max(max(c.r,c.g),c.b); float k=.62; float v=enc1(m); float We=enc1(Wl); if(v>k){ float r=((We-k)/(1.-k)-1.)/(We-k); float v2=k+(v-k)/(1.+(v-k)*r); float sc=dec(vec3(v2)).x/m; vec3 q=c*sc; float over=smoothstep(1.,We*1.1,v); c=mix(q,vec3(dec(vec3(v2)).x),over*.55); } }
+   if(Wl>1.001){ float m=max(max(c.r,c.g),c.b); float M=hdrW>1.?enc1(hdrW):1., k=hdrW>1.?.8*M:.62; float v=enc1(m); float We=enc1(Wl); if(v>k&&We>M){ float r=((We-k)/(M-k)-1.)/(We-k); float v2=k+(v-k)/(1.+(v-k)*r); float sc=dec(vec3(v2)).x/m; vec3 q=c*sc; float over=smoothstep(M,We*1.1,v); c=mix(q,vec3(dec(vec3(v2)).x),over*.55); } }
    vec3 v=enc(c);
    if(lightV>1){ if(wh!=0.||bk!=0.) v=lightEnds(v); if(contrast!=0.) v=lightContrast(v); } else {
    if(wh!=0.||bk!=0.){ float y=dot(v,LW); float y2=y+wh*.22*pow(sat(y),2.2)+bk*.16*pow(sat(1.-y),3.2); v*=max(y2,0.)/max(y,1e-4); if(bk>0.) v+=bk*.05*pow(sat(1.-y),6.); }
@@ -142,6 +142,8 @@ export const FS = {
     LAB +
     `uniform sampler2D t,glowA,glowB,maskT,grainT; uniform sampler3D lut; uniform vec4 rect,view; uniform mat3 hm; uniform vec4 crop; uniform vec2 dims; uniform float ang; uniform float proj; uniform vec4 pl; uniform int lm; uniform float ls; uniform float man; uniform mat2 ori; uniform vec2 odims;
   uniform float lutAmt; uniform float vig,vMid,vRound,vFea,vHi; uniform float gr,gSize,gRough; uniform vec3 glow; uniform int out_; uniform int show; uniform vec3 ovc; uniform float seed; uniform vec2 opx; uniform float gScale; uniform bool srcMask;
+  uniform float hdrW,peak; uniform vec3 sdr;
+  ${SDR_GLSL}
   vec2 lens(vec2 p){ float r=length(p); if(proj>0.){ float R=1.2; float a=atan(r/R)/max(r/R,1e-5); float f=2.*tan(.5*atan(r/R))/max(r/R,1e-5); p*=mix(1.,1./f/(1./(2.*tan(.5*atan(1./R))*R)),proj); r=length(p);} 
     float k=1.; if(lm==1) { float d=1.-pl.x-pl.y-pl.z; float q=r*pl.w; k=pl.x*q*q*q+pl.y*q*q+pl.z*q+d; } else if(lm==2){ float q=r*pl.w; k=1.+pl.x*q*q+pl.y*q*q*q*q; } k*=ls; k*=1.+man*(r*r-.35); return p*k; }
   void main(){ vec2 u=view.xy+vec2(uv.x,1.-uv.y)*view.zw; vec2 q=(u-.5)*crop.zw*odims; float ca=cos(ang),sa=sin(ang); q=vec2(ca*q.x-sa*q.y,sa*q.x+ca*q.y); vec2 p=q+(crop.xy-.5)*odims; float Lh=.5*max(odims.x,odims.y); p/=Lh; vec3 h=hm*vec3(p,1.); if(h.z<=.02){o=vec4(0.);return;} p=h.xy/h.z; p=lens(p); vec2 s=ori*p*Lh/dims+.5;
@@ -153,13 +155,15 @@ export const FS = {
    if(vig!=0.){ vec2 a=vec2(crop.z*odims.x,crop.w*odims.y); a/=max(a.x,a.y); vec2 z=vRound>=0.?mix(e,e*a/min(a.x,a.y)*.86,vRound):e; float n=vRound<0.?mix(2.,7.,-vRound):2.; float r=pow(pow(abs(z.x),n)+pow(abs(z.y),n),1./n); float m0=mix(.25,1.15,vMid), f=mix(.04,1.1,vFea); float k=smoothstep(m0-f*.35,m0+f,r); float y=dot(v,LW); float am=vig; if(am<0.) { am*=1.-vHi*smoothstep(.5,.95,y); v=enc(dec(v)*exp2(am*3.2*k)); } else v=mix(v,vec3(1.),am*k); }
    if(lutAmt>0.){ vec3 z=clamp(v,0.,1.); vec3 l=texture(lut,z*31./32.+.5/32.).rgb; v=mix(v,l+(v-z),lutAmt); }
    if(gr>0.){ vec2 gp=u*crop.zw*odims/gScale; float sz=mix(.7,3.4,gSize); vec2 g1=gp/(256.*sz); float n=texture(grainT,g1).r*(1.-gRough*.5)+texture(grainT,g1*.43+.31).g*gRough*.9+texture(grainT,g1*2.3+.7).b*.25; float y=sat(dot(v,LW)); n=(n-(.5*(1.-gRough*.5)+.45*gRough+.125)); v+=n*gr*.62*(.35+1.3*y*(1.-y)*2.)*(1.-smoothstep(.85,1.,y)*.6); }
+   if(hdrW>1.){ float m=max(max(v.r,v.g),v.b), M=enc1(hdrW); if(m>M) v*=M/m; if(show==8) v=hdrMapColor(v); else if(show==3||show==6) v/=M; else if(out_==0||out_==1||out_==4) v=toSdr(v,peak,sdr); }
    if(show==1){ float mk=texture(maskT,s).r; v=mix(v,ovc,mk*.55); } else if(show==2){ float mk=texture(maskT,s).r; v=vec3(mk); } else if(show==5){ float mk=texture(maskT,s).r; v=mix(vec3(dot(v,LW)),v,mk); }
    else if(show==3){ if(max(max(v.r,v.g),v.b)>=.997) v=vec3(1.,.12,.12); else if(min(min(v.r,v.g),v.b)<=.003) v=vec3(.15,.35,1.); }
    else if(show==6) v=step(.997,v); else if(show==7) v=step(.003,v);
    else if(show==4){ vec3 l=toLab(dec(clamp(v,0.,1.))); float ch=length(l.yz); float lim=.045+.20*sin(3.14159*sat(l.x))*(.75+.25*cos(atan(l.z,l.y)-1.1)); if(ch>lim) v=vec3(.55); }
    if(out_==1){ // Display P3
      vec3 l=dec(v); l=vec3(dot(l,vec3(.8224621,.1775380,0.)),dot(l,vec3(.0331941,.9668058,0.)),dot(l,vec3(.0170827,.0723974,.9105199))); v=enc(l); }
-   if(out_==2) { o=vec4(dec(max(v,0.)),1.); return; }
+   if(out_==3) { o=vec4(max(v,0.),1.); return; } // display encoded, may pass 1
+   if(out_==2||out_==4) { o=vec4(dec(max(v,0.)),1.); return; }
    float dn=fract(sin(dot(gl_FragCoord.xy+seed,vec2(12.9898,78.233)))*43758.5453)-.5; v+=dn/255.*.9; o=vec4(clamp(v,0.,1.)*cov,cov); }`,
 
   // Mask building. acc = running coverage, op: 0 add, 1 subtract, 2 intersect.
