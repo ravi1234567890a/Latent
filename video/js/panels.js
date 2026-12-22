@@ -1479,6 +1479,24 @@ export function buildPanels(A) {
           true,
         ),
       );
+      if (c.type === 'av' && A.media(c.m)?.kind === 'video')
+        b.querySelector('[data-k="c-speed"]').append(
+          field(
+            'Slow motion',
+            select(
+              [
+                [0, 'Repeat frames'],
+                [1, 'Blend frames'],
+                [2, 'Optical flow'],
+              ],
+              c.p?.ip | 0,
+              v =>
+                A.edit('Slow motion', () => {
+                  for (const x of kindSel(false)) if (x.type === 'av') (x.p ??= {}).ip = +v;
+                }),
+            ),
+          ),
+        );
       const sl = b.querySelector('[data-k="c-speed"] input[type=range]'),
         nm = b.querySelector('[data-k="c-speed"] input[type=number]');
       sl.oninput = () => {
@@ -1839,32 +1857,62 @@ export function buildPanels(A) {
           m.inv = v;
         }),
       ),
-      c.type === 'av' &&
-        h(
-          'button',
-          {
-            class: 'b',
-            onclick: async () => {
-              const p = progress('Tracking');
-              const work = structuredClone(m);
-              try {
-                const n = await AI.trackMask(A.q, A.media(c.m), c, work, A.local(c), f =>
-                  p.set('Following the picture', f),
-                );
-                const lm = live();
-                A.edit('Track mask', () => {
-                  lm.k = work.k;
-                });
-                toast(`Tracked, ${n} keyframes`);
-              } catch (e) {
-                toast(e.message);
-              }
-              p.close();
-            },
-          },
-          icon('crosshair'),
-          'Track forward',
+      m.shape === 'path' &&
+        !m.draw &&
+        check('Smooth curves', m.smooth, v =>
+          A.edit('Smooth mask', () => {
+            m.smooth = v;
+          }),
         ),
+      c.type === 'av' &&
+        A.media(c.m)?.kind === 'video' &&
+        !m.draw && [
+          h(
+            'div',
+            { class: 'bar' },
+            [
+              ['Track back', true],
+              ['Track forward', false],
+            ].map(([l, back]) =>
+              h(
+                'button',
+                {
+                  class: 'b',
+                  onclick: async () => {
+                    const p = progress('Tracking'),
+                      work = structuredClone(m);
+                    try {
+                      const r = await AI.trackMask(
+                        A.q,
+                        A.media(c.m),
+                        c,
+                        work,
+                        A.local(c),
+                        f => p.set('Following the picture', f),
+                        { back, rigid: V.rigid !== false },
+                      );
+                      const lm = live();
+                      A.edit('Track mask', () => {
+                        lm.k = work.k;
+                      });
+                      toast(
+                        r.all
+                          ? `Tracked, ${r.n} keyframes`
+                          : `Followed it until ${r.to.toFixed(1)} s into the clip, then lost it. Fix the mask there and track again.`,
+                      );
+                    } catch (e) {
+                      toast(e.message);
+                    }
+                    p.close();
+                  },
+                },
+                icon('crosshair'),
+                l,
+              ),
+            ),
+          ),
+          check('Follow size and rotation too', V.rigid !== false, v => (V.rigid = v)),
+        ],
     );
   };
   const titleSec = c => {

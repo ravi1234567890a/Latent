@@ -66,13 +66,36 @@ vec3 B(vec3 b,vec3 s){ if(mode==1)return b*s; if(mode==2)return 1.-(1.-b)*(1.-s)
  if(mode==25)return LUM(SAT(s,mx(b)-mn(b)),luma(b)); if(mode==26)return LUM(SAT(b,mx(s)-mn(s)),luma(b)); return s; }
 void main(){ vec4 s=texture(t,uv), b=texture(d,uv); float k=op*(hasMask?texture(m,uv).r:1.); s*=k; if(mode==0){ o=s+b*(1.-s.a); return; } if(mode==15){ o=hash(gl_FragCoord.xy*.0173)<s.a?vec4(s.rgb/s.a,1.):b; return; }
  vec3 cs=s.a>0.?s.rgb/s.a:vec3(0.), cb=b.a>0.?b.rgb/b.a:vec3(0.); vec3 c=mix(cs,B(cb,cs),b.a); o=vec4(c*s.a+b.rgb*(1.-s.a), s.a+b.a*(1.-s.a)); }`;
+// Optical flow, worked out for the moment being drawn: where must each point have been in frame A and be in frame B?
+const PACK =
+  HEAD +
+  `uniform sampler2D t,d; uniform vec2 px; void main(){ float a=0.,b=0.; for(int j=0;j<4;j++)for(int i=0;i<4;i++){ vec2 u=uv+(vec2(i,j)-1.5)*.25*px; a+=luma(texture(t,u).rgb); b+=luma(texture(d,u).rgb); } o=vec4(a/16.,b/16.,0.,1.); }`;
+const HALVE = HEAD + `uniform sampler2D t; void main(){ o=texture(t,uv); }`;
+const FLOW =
+  HEAD +
+  `uniform sampler2D t,flow; uniform bool first; uniform vec2 px,fpx; uniform float u,fine;
+float E(vec2 v){ float e=0.; vec2 a=uv-v*u,b=uv+v*(1.-u); for(int j=-2;j<=2;j++)for(int i=-2;i<=2;i++){ vec2 q=vec2(i,j)*px; e+=abs(texture(t,a+q).r-texture(t,b+q).g); } return e/25.+length(v)*.02; }
+void main(){ vec2 v=vec2(0.); float e=E(v);
+ if(first){ for(int j=-4;j<=4;j++)for(int i=-4;i<=4;i++){ vec2 c=vec2(i,j)*px; float k=E(c); if(k<e){e=k;v=c;} } }
+ else for(int i=0;i<5;i++){ vec2 q=i==0?vec2(0.):i==1?vec2(fpx.x,0.):i==2?vec2(-fpx.x,0.):i==3?vec2(0.,fpx.y):vec2(0.,-fpx.y); vec2 c=texture(flow,uv+q).rg; float k=E(c); if(k<e){e=k;v=c;} }
+ float s=1.; for(int n=0;n<4;n++){ if(s<fine)break; vec2 z=v; for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){ if(i==0&&j==0)continue; vec2 c=z+vec2(i,j)*px*s; float k=E(c); if(k<e){e=k;v=c;} } s*=.5; }
+ o=vec4(v,0.,1.); }`;
+const SMOOTHF =
+  HEAD +
+  `uniform sampler2D t; uniform vec2 px; void main(){ vec2 m=texture(t,uv).rg,s=m; float w=1.; for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){ vec2 v=texture(t,uv+vec2(i,j)*px).rg; float k=exp(-length((v-m)/px)*.7); s+=v*k; w+=k; } o=vec4(s/w,0.,1.); }`;
+const WARP =
+  HEAD +
+  `uniform sampler2D t,d,flow; uniform float u; uniform bool hasFlow; void main(){ vec4 A=texture(t,uv),B=texture(d,uv); if(!hasFlow){ o=mix(A,B,u); return; }
+ vec2 v=texture(flow,uv).rg,p=uv-v*u,q=uv+v*(1.-u); vec4 a=texture(t,p),b=texture(d,q); vec2 z=step(vec2(0.),p)*step(p,vec2(1.)),y=step(vec2(0.),q)*step(q,vec2(1.)); float ia=z.x*z.y,ib=y.x*y.y; vec4 m=mix(a,b,u); if(ia<.5&&ib>.5)m=b; if(ib<.5&&ia>.5)m=a;
+ // where the two disagree something was uncovered: lean on the nearer frame instead of showing both
+ float e=smoothstep(.12,.4,length(a.rgb-b.rgb)); o=mix(m,u<.5?a:b,e*.85); }`;
 const MIXM = HEAD + `uniform sampler2D t,d,m; void main(){ o=mix(texture(d,uv),texture(t,uv),texture(m,uv).r); }`;
 const MASK =
   HEAD +
-  `uniform sampler2D prev; uniform bool first; uniform vec2 seq,c,hs; uniform float rot,feather,expand; uniform int shape; uniform bool inv; uniform int n; uniform vec2 pt[32]; uniform int op;
+  `uniform sampler2D prev; uniform bool first; uniform vec2 seq,c,hs; uniform float rot,feather,expand; uniform int shape; uniform bool inv; uniform int n; uniform vec2 pt[96]; uniform int op;
 void main(){ vec2 q=(vec2(uv.x,1.-uv.y)-.5)*seq; float sd; vec2 z=q-c; float a=-rot; z=mat2(cos(a),sin(a),-sin(a),cos(a))*z;
  if(shape==0){ vec2 h=max(hs,1.); float k=length(z/h); float kk=length(z/(h*h)); sd=k*(k-1.)/max(kk,1e-6); } else if(shape==1){ vec2 d=abs(z)-hs; sd=length(max(d,0.))+min(max(d.x,d.y),0.); }
- else { z=q-c; float d=1e18, s=1.; for(int i=0,j=n-1;i<n;j=i,i++){ vec2 e=pt[j]-pt[i], w=z-pt[i]; vec2 b=w-e*clamp(dot(w,e)/max(dot(e,e),1e-6),0.,1.); d=min(d,dot(b,b)); bvec3 g=bvec3(z.y>=pt[i].y,z.y<pt[j].y,e.x*w.y>e.y*w.x); if(all(g)||all(not(g)))s=-s; } sd=s*sqrt(d); }
+ else { float d=1e18, s=1.; for(int i=0,j=n-1;i<n;j=i,i++){ vec2 e=pt[j]-pt[i], w=z-pt[i]; vec2 b=w-e*clamp(dot(w,e)/max(dot(e,e),1e-6),0.,1.); d=min(d,dot(b,b)); bvec3 g=bvec3(z.y>=pt[i].y,z.y<pt[j].y,e.x*w.y>e.y*w.x); if(all(g)||all(not(g)))s=-s; } sd=s*sqrt(d); }
  sd-=expand; float v=1.-smoothstep(-feather-.7,feather+.7,sd); if(inv)v=1.-v; float p=first?0.:texture(prev,uv).r; if(!first)v=op==1?p*(1.-v):op==2?p*v:max(p,v); o=vec4(v,v,v,1.); }`;
 
 const U = 'uniform float ';
@@ -382,6 +405,29 @@ export const BLEND_MENU = [
   0, 15, 7, 1, 11, 16, 17, 8, 2, 10, 6, 18, 3, 4, 5, 19, 20, 21, 22, 9, 23, 14, 24, 25, 26, 12, 13,
 ];
 
+// The edge of a drawn mask: its own points, or a curve through them. The shader takes up to 96 points.
+export function outline(m) {
+  const p = m.pts || [],
+    n = p.length;
+  if (!m.smooth || m.draw || n < 3) return p.slice(0, 96);
+  const k = Math.max(1, Math.min(12, Math.floor(96 / n))),
+    out = [];
+  for (let i = 0; i < n && out.length < 96; i++) {
+    const [a, b, c, d] = [-1, 0, 1, 2].map(o => p[(i + o + n) % n]);
+    for (let j = 0; j < k; j++) {
+      const t = j / k,
+        f = z =>
+          0.5 *
+          (2 * b[z] +
+            (c[z] - a[z]) * t +
+            (2 * a[z] - 5 * b[z] + 4 * c[z] - d[z]) * t * t +
+            (3 * b[z] - a[z] - 3 * c[z] + d[z]) * t * t * t);
+      out.push([f(0), f(1)]);
+    }
+  }
+  return out;
+}
+
 export class Compositor {
   constructor(canvas) {
     this.canvas = canvas;
@@ -660,6 +706,79 @@ export class Compositor {
     }
     return acc;
   }
+  // A picture between two source frames. The result reads like an uploaded frame.
+  between(r, k, flow) {
+    const W = this.w,
+      H = this.h,
+      at = (w, fn) => {
+        this.w = Math.max(2, Math.round(w));
+        this.h = Math.max(2, Math.round((w * r.h) / r.w));
+        const f = this.fbo(false, true);
+        fn(f);
+        return f;
+      },
+      px = () => [1 / this.w, 1 / this.h];
+    const pack = at(256, f => this.draw(this.prog('pack', PACK), f, { t: r.tex, d: r.next, px: px() })),
+      p1 = at(128, f => this.draw(this.prog('halve', HALVE), f, { t: pack.t })),
+      p0 = at(64, f => this.draw(this.prog('halve', HALVE), f, { t: p1.t }));
+    if (r.pair && r.pair.cut === undefined) {
+      // a cut inside the clip must not be blended across; checked once for each pair of frames
+      const gl = this.gl,
+        t = (this.cutPx ??= {});
+      if (t.gen !== this.gen)
+        Object.assign(t, {
+          gen: this.gen,
+          w: 32,
+          h: 18,
+          t: this.tex(32, 18),
+          fb: gl.createFramebuffer(),
+          d: new Uint8Array(32 * 18 * 4),
+        });
+      gl.bindFramebuffer(gl.FRAMEBUFFER, t.fb);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t.t, 0);
+      const [w, h] = [this.w, this.h];
+      this.draw(this.prog('halve', HALVE), t, { t: p0.t }, 32, 18);
+      gl.readPixels(0, 0, 32, 18, gl.RGBA, gl.UNSIGNED_BYTE, t.d);
+      this.w = w;
+      this.h = h;
+      let s = 0;
+      for (let i = 0; i < t.d.length; i += 4) s += Math.abs(t.d[i] - t.d[i + 1]);
+      r.pair.cut = s / (32 * 18) > 38;
+    }
+    let F = null;
+    if (!r.pair?.cut && flow && this.half)
+      for (const [w, p] of [
+        [64, p0],
+        [128, p1],
+        [256, pack],
+      ]) {
+        const o = F,
+          n = at(w, f =>
+            this.draw(this.prog('flow', FLOW), f, {
+              t: p.t,
+              flow: o?.t,
+              first: o ? 0 : 1,
+              px: px(),
+              fpx: o ? [1 / o.w, 1 / o.h] : [0, 0],
+              u: r.mix,
+              fine: w === 256 ? 0.12 : 0.5,
+            }),
+          );
+        this.rel(o);
+        F = at(w, f => this.draw(this.prog('smoothf', SMOOTHF), f, { t: n.t, px: px() }));
+        this.rel(n);
+      }
+    for (const p of [pack, p1, p0]) this.rel(p);
+    const out = r.pair?.cut
+      ? null
+      : at(Math.min(r.w, Math.max(16, r.w * k)), f =>
+          this.draw(this.prog('warp', WARP), f, { t: r.tex, d: r.next, flow: F?.t, hasFlow: F ? 1 : 0, u: r.mix }),
+        );
+    this.rel(F);
+    this.w = W;
+    this.h = H;
+    return out;
+  }
   layer(q, c, f, env, depth, withOp) {
     const lt = (f - c.s) / q.fps,
       k = this.w / q.w;
@@ -669,6 +788,7 @@ export class Compositor {
       turn = 0,
       L = this.fbo(true),
       sub = null,
+      mid = null,
       crop = null;
     if (c.type === 'color') {
       const x = hex(c.color || '#000');
@@ -715,6 +835,12 @@ export class Compositor {
         h = r.h;
         turn = r.turn || 0;
         crop = r;
+        if (r.next && r.mix > 0.03 && r.mix < 0.97) {
+          const d = turn & 1 ? [h, w] : [w, h],
+            fill = c.p?.fit === 2 ? 1 : Math[c.p?.fit === 1 ? 'max' : 'min'](q.w / d[0], q.h / d[1]);
+          mid = this.between(r, fill * k * Math.max(1, val(c, 'scale', lt) / 100), c.p.ip === 2);
+          if (mid) tex = mid.t;
+        }
       }
     }
     if (!tex) return L;
@@ -791,6 +917,7 @@ export class Compositor {
       gl.disable(gl.BLEND);
     } else this.draw(this.prog('src', SRC), L, still);
     if (sub) this.rel(sub);
+    this.rel(mid);
     L = this.grade(q, c, f, L, env, { size: [dw * s0, dh * s0], scl: sc, pos: [x, y], rot: r, c });
     if (withOp) {
       const o = v('op') / 100;
@@ -1003,11 +1130,11 @@ export class Compositor {
     for (const m of ms) {
       const v = (n, d) => val(m, n, lt, d),
         n = this.fbo(),
-        pts = m.pts || [];
-      const f = new Array(64).fill(0),
+        pts = outline(m);
+      const f = new Array(192).fill(0),
         sx = v('w', 400) / (m.w0 || v('w', 400) || 1),
         sy = v('h', 300) / (m.h0 || v('h', 300) || 1);
-      pts.slice(0, 32).forEach((p, i) => {
+      pts.forEach((p, i) => {
         f[i * 2] = p[0] * sx;
         f[i * 2 + 1] = p[1] * sy;
       });
@@ -1022,7 +1149,7 @@ export class Compositor {
         expand: v('expand', 0),
         shape: m.shape === 'rect' ? 1 : m.shape === 'path' ? 2 : 0,
         inv: m.inv ? 1 : 0,
-        n: Math.min(32, pts.length),
+        n: pts.length,
         pt: f,
         op: m.op === 'sub' ? 1 : m.op === 'and' ? 2 : 0,
       });

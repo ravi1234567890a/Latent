@@ -17,6 +17,8 @@ Chrome, Edge, or Safari 26 and later. Format with `prettier --print-width 120 --
 | `js/mods.js` | List of feature modules |
 | `js/gl.js` | WebGL2 compositor, grade shader, effects, masks, transitions |
 | `js/color.js` | Camera log conversion, `.cube` import (tests in `tests/color.test.mjs`) |
+| `js/previews.js` | Moving previews in the libraries, green screen color picker |
+| `js/keys.js` | Keyframe lanes and the easing graph |
 | `js/media.js` | Decoding, frame cache, filmstrips, waveforms, storage |
 | `js/projects.js` | Autosave, crash recovery, undo across reloads, versions, clean-up |
 | `js/source.js` | Source viewer, in and out points, subclips, missing files, light copies |
@@ -37,7 +39,7 @@ Wrap every edit in `A.edit('Label', () => {})`, which records undo and autosaves
 
 A section made with `kit.section(key, title, children)` gets `data-k="c-<key>"`. The phone sheets show sections by
 that key, and turn several `.row` sliders in one section into chips with one large slider, so keep the existing keys:
-`basic looks curves wheels hsl finish` (color), `text motion op speed stab crop trans masks fx` (clip), `lvl voice mix` (sound).
+`basic looks curves wheels hsl finish` (color), `text motion op speed stab crop trans masks fx keys` (clip), `lvl voice mix` (sound).
 
 ## Tests
 
@@ -50,7 +52,7 @@ Marker `{ id, f, name, d (length), color, note }`. Clip markers are `clip.marks[
 Sequence `{ id, name, w, h, fps, tracks[], clips[], markers[], caps: { on, style, items[] }, master }`. Times are whole frames.
 Track `{ id, kind: video|audio, name, vol, pan, mute, solo, lock, hide, nosync (stays put when other tracks ripple) }`. Video tracks run bottom to top.
 Clip `{ id, tr, s, d, type: av|title|color|adjust|seq, m, in (seconds in the source), name, link, role, p, k, fx[], masks[], tin, tout, text, curves, hsl, lut, stab, hold, reverse, off }`.
-`p` holds fixed values and `k` keyframes `{ t (seconds from the clip start), v, e }` under the same names; defaults are `DEF` in `model.js`.
+`p` holds fixed values and `k` keyframes `{ t (seconds from the clip start), v, e }` under the same names (`e: 'bez'` adds its own curve, `b: [x1, y1, x2, y2]`); defaults are `DEF` in `model.js`.
 `clip.log = { id, legal }` converts camera log before every other color step, even with `colorOff`; ids are the keys of `LOGS` in `color.js`.
 `cubes[id] = { n, d, b, lo, hi }`: `b: 10` means packed 10-bit entries over the input range `lo` to `hi`, no `b` means 8-bit RGB.
 Media `{ id, name, kind: video|image|audio, src, width, height, duration, fps, vfr, hasAudio, role, thumb, proxy, bin, mi, mo, file, base }`. `mi` and `mo` are the in and out points in seconds and are
