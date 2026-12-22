@@ -60,7 +60,7 @@ try {
   const code = fs.readFileSync(path.join(here, 'pre.js'), 'utf8') + '\n' + fs.readFileSync(script, 'utf8');
   const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
   try {
-    await new AsyncFunction('pg', 'shot', 'w', 'log', 'check', code)(pg, shot, w, log, check);
+    await new AsyncFunction('pg', 'shot', 'w', 'log', 'check', 'require', code)(pg, shot, w, log, check, createRequire(import.meta.url));
   } catch (e) {
     check('script finished: ' + e.message.slice(0, 500), false);
     await shot('failure').catch(() => {});
