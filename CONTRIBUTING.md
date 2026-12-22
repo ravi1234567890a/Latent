@@ -34,6 +34,7 @@ Ask the photo owner before you:
 - change `js/main.js`, `js/params.js`, `js/util.js` or `index.html` in more than a few lines
 - rename or remove an exported function
 - change what is saved in the browser's database, or the meaning of an existing setting. Photos people have already edited must look the same after an update.
+- add more than four files in total. The hosted page allows 256 files, and we are close to that.
 - add a file over 5 MB or a new dependency
 
 Put new code in a new module and import it where it is needed. Two branches adding a block to the same long file is the most common conflict.
