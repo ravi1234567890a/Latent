@@ -7,23 +7,21 @@ ort.env.wasm.numThreads = 1;
 let S, tok;
 async function load(say) {
   if (S) return;
-  // The model is stored as base64 text because the hosted page only serves known file types.
-  const size = 61893146,
-    all = [];
+  // Stored as gzip in base64 text: the hosted page only serves known file types and has a size limit.
+  const size = 25282106;
   let got = 0;
-  for (let i = 0; i < 3; i++) {
-    const r = await fetch(`${base}speech-${i}.json`);
-    if (!r.ok) throw new Error('Could not load the speech model.');
-    const count = new TransformStream({
-      transform(v, c) {
-        got += v.length;
-        say('Loading speech model', Math.min(1, got / size));
-        c.enqueue(v);
-      },
-    });
-    all.push(bytes(await new Response(r.body.pipeThrough(count)).json()));
-  }
-  const model = new Uint8Array(await new Blob(all).arrayBuffer());
+  const r = await fetch(base + 'speech.json');
+  if (!r.ok) throw new Error('Could not load the speech model.');
+  const count = new TransformStream({
+    transform(v, c) {
+      got += v.length;
+      say('Loading speech model', Math.min(1, got / size));
+      c.enqueue(v);
+    },
+  });
+  const packed = bytes(await new Response(r.body.pipeThrough(count)).json()),
+    open = new Blob([packed]).stream().pipeThrough(new DecompressionStream('gzip')),
+    model = new Uint8Array(await new Response(open).arrayBuffer());
   tok = [];
   for (const l of (await (await fetch(base + 'speech-tokens.txt')).text()).split('\n')) {
     const i = l.lastIndexOf(' ');
