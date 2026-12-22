@@ -165,7 +165,7 @@ export const FS = {
     H +
     LAB +
     `uniform sampler2D t,glowA,glowB,maskT,grainT; uniform sampler3D lut; uniform vec4 rect,view; uniform mat3 hm; uniform vec4 crop; uniform vec2 dims; uniform float ang; uniform float proj; uniform vec4 pl; uniform int lm; uniform vec2 ls; uniform bool hq; uniform float man; uniform mat2 ori; uniform vec2 odims;
-  uniform float lutAmt; uniform float vig,vMid,vRound,vFea,vHi; uniform float gr,gSize,gRough,gColor; uniform int grainV,vStyle; uniform vec2 vCen; uniform sampler2D grain2T; uniform vec3 glow; uniform int out_; uniform int show; uniform vec3 ovc; uniform float seed; uniform vec2 opx; uniform float gScale; uniform bool srcMask;
+  uniform float lutAmt; uniform float vig,vMid,vRound,vFea,vHi; uniform float gr,gSize,gRough,gColor; uniform int grainV,vStyle; uniform vec2 vCen; uniform sampler2D grain2T; uniform vec3 glow; uniform bool wide; uniform int out_; uniform int show; uniform vec3 ovc; uniform float seed; uniform vec2 opx; uniform float gScale; uniform bool srcMask;
   uniform float hdrW,peak; uniform vec3 sdr;
   ${SDR_GLSL}
   // Change brightness by the vignette and keep the strength of the color. Falls back toward gray where a color would not fit.
@@ -191,14 +191,17 @@ export const FS = {
     float y=sat(dot(v,LW)); v+=mix(vec3(n.r),n.gba,gColor)*gr*.5*(.35+2.6*y*(1.-y))*(1.-smoothstep(.85,1.,y)*.6); }
    else if(gr>0.){ vec2 gp=u*crop.zw*odims/gScale; float sz=mix(.7,3.4,gSize); vec2 g1=gp/(256.*sz); float n=texture(grainT,g1).r*(1.-gRough*.5)+texture(grainT,g1*.43+.31).g*gRough*.9+texture(grainT,g1*2.3+.7).b*.25; float y=sat(dot(v,LW)); n=(n-(.5*(1.-gRough*.5)+.45*gRough+.125)); v+=n*gr*.62*(.35+1.3*y*(1.-y)*2.)*(1.-smoothstep(.85,1.,y)*.6); }
    if(hdrW>1.){ float m=max(max(v.r,v.g),v.b), M=enc1(hdrW); if(m>M) v*=M/m; if(show==8) v=hdrMapColor(v); else if(show==3||show==6) v/=M; else if(out_==0||out_==1||out_==4) v=toSdr(v,peak,sdr); }
+   if(wide&&out_!=1&&out_!=5){ // Edited in Display P3. Colors outside sRGB move halfway toward gray before they are cut off, which keeps detail in them without looking faded.
+     vec3 l=dec(v); l=vec3(dot(l,vec3(1.2249402,-.2249402,0.)),dot(l,vec3(-.0420570,1.0420571,0.)),dot(l,vec3(-.0196376,-.0786361,1.0982735))); float y=dot(l,LW), mn=min(min(l.r,l.g),l.b); if(mn<0.) l=y>0.?max(mix(vec3(y),l,.5+.5*y/(y-mn)),0.):vec3(0.);
+     float mx=max(max(l.r,l.g),l.b), top=max(1.,max(max(c.r,c.g),c.b)); if(hdrW<=1.&&mx>top&&y<top) l=mix(vec3(y),l,.5+.5*(top-y)/(mx-y)); v=enc(l); }
    if(show==1){ float mk=texture(maskT,s).r; v=mix(v,ovc,mk*.55); } else if(show==2){ float mk=texture(maskT,s).r; v=vec3(mk); } else if(show==5){ float mk=texture(maskT,s).r; v=mix(vec3(dot(v,LW)),v,mk); }
    else if(show==3){ if(max(max(v.r,v.g),v.b)>=.997) v=vec3(1.,.12,.12); else if(min(min(v.r,v.g),v.b)<=.003) v=vec3(.15,.35,1.); }
    else if(show==6) v=step(.997,v); else if(show==7) v=step(.003,v);
    else if(show==4){ vec3 l=toLab(dec(clamp(v,0.,1.))); float ch=length(l.yz); float lim=.045+.20*sin(3.14159*sat(l.x))*(.75+.25*cos(atan(l.z,l.y)-1.1)); if(ch>lim) v=vec3(.55); }
-   if(out_==1){ // Display P3
+   if(out_==1&&!wide){ // Display P3
      vec3 l=dec(v); l=vec3(dot(l,vec3(.8224621,.1775380,0.)),dot(l,vec3(.0331941,.9668058,0.)),dot(l,vec3(.0170827,.0723974,.9105199))); v=enc(l); }
    if(out_==3) { o=vec4(max(v,0.),1.); return; } // display encoded, may pass 1
-   if(out_==2||out_==4) { o=vec4(dec(max(v,0.)),1.); return; }
+   if(out_==2||out_==4||out_==5) { o=vec4(dec(max(v,0.)),1.); return; }
    float dn=fract(sin(dot(gl_FragCoord.xy+seed,vec2(12.9898,78.233)))*43758.5453)-.5; v+=dn/255.*.9; o=vec4(clamp(v,0.,1.)*cov,cov); }`,
 
   // Mask building. acc = running coverage, op: 0 add, 1 subtract, 2 intersect.

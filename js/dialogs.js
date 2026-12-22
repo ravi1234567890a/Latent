@@ -13,7 +13,7 @@ import { h, btn, tbtn, toast, dialog, job, clone, uid, canvas, toBlob, clamp, sl
 const sha = async (b) => [...new Uint8Array(await crypto.subtle.digest('SHA-1', b))].map((x) => x.toString(16).padStart(2, '0')).join('');
 async function quickThumb(blob, name) {
   const k = kindOf(name);
-  let src;
+  let src, wide;
   if (k === 'raw') {
     const t = await rawThumb(blob);
     if (!t) return null;
@@ -23,12 +23,15 @@ async function quickThumb(blob, name) {
     const d = await decode(blob, name, 2048);
     if (d.img.data) return null;
     src = d.img;
+    wide = d.wide;
   }
   const s = Math.min(1, 560 / Math.max(src.width, src.height)),
     c = canvas(src.width * s, src.height * s),
     x = c.getContext('2d', { willReadFrequently: true });
   x.imageSmoothingQuality = 'high';
   x.drawImage(src, 0, 0, c.width, c.height);
+  if (wide)
+    x.putImageData(new ImageData(x.getImageData(0, 0, c.width, c.height).data, c.width, c.height, { colorSpace: 'display-p3' }), 0, 0);
   const r = { blob: await toBlob(c, 'image/jpeg', 0.82), w: src.width, h: src.height, ph: phash(c) };
   src.close?.();
   return r;
@@ -257,6 +260,7 @@ async function doImport(files, o, side = []) {
         name: f.name,
         file: id,
         kind: kindOf(f.name),
+        rv: kindOf(f.name) === 'raw' ? undefined : 3, // read with its color profile
         w: t?.w,
         h: t?.h,
         size: f.size,
@@ -365,6 +369,7 @@ export async function addResult(blob, name, from, extra = {}) {
     name,
     file: id,
     kind: kindOf(name),
+    rv: kindOf(name) === 'raw' ? undefined : 3, // read with its color profile
     size: blob.size,
     added: Date.now(),
     taken: from?.taken || Date.now(),

@@ -24,6 +24,7 @@ Then open http://localhost:8000. Any static web host works too.
 - **Library:** albums, folders, ratings, flags, labels, keywords, duplicates, stacks, virtual copies, batch edits, and one-file backup and restore.
 - **Merge:** HDR, panorama and focus stacking.
 - **Files:** opens JPEG, PNG, WebP, TIFF, HEIC, DNG and camera RAW. Exports JPEG, HDR JPEG, PNG, WebP, TIFF and DNG, plus print PDF, book PDF and web gallery.
+- **Wide color:** RAW photos and pictures with a wide color profile (iPhone HEIC, Display P3, Adobe RGB, 10-bit and HDR HEIF) are edited in Display P3. Everything else stays sRGB.
 
 ## Optional AI key
 
@@ -34,7 +35,7 @@ Under Settings > AI you can add your own Google, OpenAI or Anthropic key for gen
 - No camera tethering, Adobe camera profiles or Adobe plug-ins.
 - Some RAW files cannot be decoded and fall back to the preview embedded in the file.
 - Cloud sync and shared albums only work in the version hosted on Claude, because they use its storage.
-- HEIC import, the "open closed eyes" tool and real phones have not been tested yet.
+- The "open closed eyes" tool and real phones have not been tested yet.
 
 ## Layout
 
