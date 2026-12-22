@@ -3,6 +3,7 @@ import { Engine } from './engine.js';
 import { lib, emit, savePhoto, setThumb, fileBlob, dbGet, dbPut, addPhoto } from './store.js';
 import { decode, MAXDIM } from './decode.js';
 import * as AI from './ai.js';
+import { denoise, denoiseSoon } from './detail-denoise.js';
 import { applyHeals } from './heal.js';
 import { complete, defaults, effective, SECTIONS } from './params.js';
 import { lensModel, constrainCrop, refit } from './geometry.js';
@@ -69,6 +70,7 @@ export async function load(rec, pin) {
       rec.matched = d.curve;
       if (!rec.touched) {
         rec.p.curves = { ...rec.p.curves, l: d.curve };
+        if (rec.kind === 'raw' && !rec.p.sharp && !rec.p.cnr) Object.assign(rec.p, { sharp: 40, cnr: 25 }); // cameras do this to their own JPEGs
       }
       savePhoto(rec, true);
     }
@@ -155,7 +157,8 @@ export async function ensureLook(p) {
   E.lutTex(id, () => o);
 }
 // Everything a recipe needs before it can be drawn. Returns true when something new was computed.
-export async function prepare(s, p, onstep) {
+// full: also wait for AI denoise. The editor shows the photo first and denoises in the background.
+export async function prepare(s, p, onstep, full) {
   const E = engine();
   if (s.lensKey !== p.lens) {
     s.lensKey = p.lens;
@@ -174,12 +177,16 @@ export async function prepare(s, p, onstep) {
       if (need) onstep?.(`Finding ${(m.name || 'mask').toLowerCase()}`);
       await ensureComp(E, s, c);
     }
+  if (p.dn > 0 && !p.off?.detail) {
+    if (full) await denoise(E, s, { name: s.rec.name });
+    else if (onstep) denoiseSoon(E, s, p, s.rec.name);
+  }
 }
 // ---------- output helpers ----------
 export async function renderCanvas(rec, long, { p = rec.p, out = 0 } = {}) {
   return withPhoto(rec, async (s) => {
     const E = engine();
-    await prepare(s, p);
+    await prepare(s, p, null, long > 1200); // noise is not visible in a small preview
     const e = effective(p),
       [w, h] = E.size(s, e),
       k = Math.min(1, long / Math.max(w, h)),

@@ -9,7 +9,7 @@ import { hdrCanvas, showHdr, hdrHistogram } from './light-hdr.js';
 import { sampleColor } from './color-sample.js';
 import { curveInput } from './light-curve.js';
 import { beforeCurve } from './light-tone.js';
-import { emit, lib } from './store.js';
+import { emit, lib, on } from './store.js';
 import { retouchOverlay, retouchPointer } from './retouch-stage.js';
 
 export const D = {
@@ -74,6 +74,7 @@ export function mountStage(el) {
   wrap.append(engine().cv, hdrCanvas, bcv, svg, splitBar, cur, busy, info);
   engine().cv.classList.add('main');
   new ResizeObserver(() => draw()).observe(wrap);
+  on((t, d) => t === 'denoised' && d === D.s && draw());
   gestures();
   engine().onlost = () => toast('The graphics chip was reset by the browser. Your edits are saved. Reload to continue.', 9000);
 }
@@ -258,6 +259,7 @@ function paint() {
       show: D.before ? 0 : D.peek ? D.peek : D.hdrMap ? 8 : D.clip ? 3 : D.proof ? 4 : mk ? [0, 1, 2, 5][D.showMask] : 0,
       maskId: D.mask?.id,
       ov: D.ov,
+      edges: !!D.edges,
     });
     showHdr(D, g.p, { view, W, H, fast: wantFast }, E.cv);
     emit('drawn', g);

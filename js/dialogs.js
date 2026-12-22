@@ -1,4 +1,5 @@
 // Import, export, merges, upscaling, open eyes, look matching and compare.
+import { upscale as enlarge } from './detail-enlarge.js';
 import { app, engine, load, withPhoto, prepare, commit, renderCanvas, refreshThumb, batch, unpin, AI } from './core.js';
 import { D, refresh, setBusy } from './stage.js';
 import { lib, addPhoto, dbPut, dbKeys, thumbURL, saveKV, savePhoto, emit } from './store.js';
@@ -785,7 +786,7 @@ export function upscaleDlg() {
   const r = selected()[0];
   if (!r) return;
   let k = 2,
-    dn = r.p.deepNR;
+    dn = r.p.deepNR || r.p.dn > 0;
   dialog(
     'Enlarge with AI',
     [
@@ -836,11 +837,11 @@ async function upscaleRun(r, k, dn) {
   const j = job(`Enlarging ${r.name}`);
   try {
     const p0 = r.p,
-      p = dn && !p0.nr ? { ...p0, deepNR: true, nr: 45, cnr: 45 } : p0,
+      p = dn && !p0.nr && !p0.dn ? { ...p0, dn: 80, off: { ...p0.off, detail: false } } : p0,
       c = await renderCanvas(r, 4096, { p });
     if (c.width * c.height * k * k > 1.6e8)
       throw new Error('That would be larger than a browser can hold. Try a smaller size or crop first.');
-    const u = await AI.upscale(c, k === 2 ? 2 : 4, (v) => j.set(v), j.signal);
+    const u = await enlarge(c, k === 2 ? 2 : 4, (v) => j.set(v), j.signal);
     let o = u;
     if (k === 3) {
       o = canvas(c.width * 3, c.height * 3);
