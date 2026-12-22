@@ -22,8 +22,6 @@ import {
   KEY_SECTION,
   MASK_SECTIONS,
   MASK_KEYS_SKIP,
-  HUES,
-  HUE_CSS,
   GROUPS,
   defaults,
   maskDefaults,
@@ -33,16 +31,16 @@ import {
   merge,
   changedGroups,
   lin,
-  mixRecipe,
 } from './params.js';
-import { autoWB, matchLook, BUILTIN, ADAPTIVE, parsePreset, parseCube, toXMP, wheelHue } from './recipes.js';
-import { hueDir } from './engine.js';
-import { stampPreset, isOldLight, updateLight } from './light-tone.js';
+import { autoWB, matchLook, ADAPTIVE } from './recipes.js';
+import { connectColor, mixerUI, gradeUI, clearViz } from './color-panels.js';
+import { isOldLight, updateLight } from './light-tone.js';
 import { autoLight, AUTO_KEYS } from './light-auto.js';
 import { curveEditor } from './light-curve.js';
 import { peekFor } from './light-peek.js';
-import { h, icon, btn, tbtn, toast, dialog, promptDlg, confirmDlg, menu, clamp, clone, uid, loadJSON, canvas, sleep, $ } from './util.js';
+import { h, icon, btn, tbtn, toast, dialog, promptDlg, confirmDlg, menu, clamp, clone, uid, loadJSON, canvas, $ } from './util.js';
 import { lib, saveKV, emit, on } from './store.js';
+import { presetTool, previews, applyPreset } from './presets.js';
 import { upright, autoLevel, fitCrop } from './perspective.js';
 import { findSpots } from './heal.js';
 
@@ -262,6 +260,7 @@ const BODY = {
           P().mono ? 'B&W on' : 'B&W',
           () => {
             P().mono = !P().mono;
+            clearViz();
             draw();
             changed('Black and white', ['look']);
             build();
@@ -548,218 +547,8 @@ export const looks = async () => (lib.looks ||= await loadJSON('data/luts.json')
 
 // --- curve
 const curveUI = () => curveEditor({ P, changed, chips, row, bind: (f) => binds.push(f) });
-// --- mixer + point colour
-let mxTab = 'hue',
-  mxBand = 0;
-function mixerUI() {
-  const p = P();
-  if (p.mono) mxTab = 'bw';
-  else if (mxTab === 'bw') mxTab = 'hue';
-  const byColor = lib.settings.mixBy === 'color';
-  const list =
-    byColor && !p.mono
-      ? [
-          h(
-            'div.sw',
-            HUES.map((n, i) =>
-              h('button', {
-                style: { background: HUE_CSS[i] },
-                title: n,
-                'aria-label': n,
-                'aria-pressed': i === mxBand,
-                onclick: () => {
-                  mxBand = i;
-                  build();
-                },
-              }),
-            ),
-          ),
-          ['hue', 'sat', 'lum'].map((k) =>
-            slider({ ...SLIDER[k + mxBand], label: { hue: 'Hue', sat: 'Saturation', lum: 'Luminance' }[k] }, P),
-          ),
-        ]
-      : HUES.map((n, i) => slider({ ...SLIDER[mxTab + i], label: n }, P));
-  const pts = p.points.map((q, i) =>
-    h(
-      'details.pt',
-      { open: i === p.points.length - 1 },
-      h(
-        'summary',
-        h('i', { style: { background: labCss(q.lab) } }),
-        `Point ${i + 1}`,
-        btn('trash-2', 'Delete point', (e) => {
-          e.preventDefault();
-          p.points.splice(i, 1);
-          draw();
-          changed('Delete point color', ['mixer']);
-          build();
-        }),
-      ),
-      [
-        ['h', 'Hue shift', -100],
-        ['s', 'Saturation shift', -100],
-        ['l', 'Luminance shift', -100],
-        ['v', 'Variance', -100],
-        ['r', 'Range', 0],
-      ].map(([k, l, mn]) =>
-        slider({ key: k, label: l, min: mn, max: 100, step: 1, def: k === 'r' ? 35 : 0 }, () => p.points[i] || q, {
-          done: () => changed('Point color', ['mixer']),
-        }),
-      ),
-    ),
-  );
-  return [
-    !p.mono &&
-      chips(
-        byColor
-          ? [
-              ['color', 'By color'],
-              ['type', 'By type'],
-            ]
-          : [
-              ['hue', 'Hue'],
-              ['sat', 'Saturation'],
-              ['lum', 'Luminance'],
-              ['color', 'By color'],
-            ],
-        () => (byColor ? 'color' : mxTab),
-        (v) => {
-          if (v === 'color') lib.settings.mixBy = 'color';
-          else {
-            if (v !== 'type') mxTab = v;
-            lib.settings.mixBy = 'type';
-          }
-          saveKV('settings');
-          endPick();
-          build();
-        },
-      ),
-    list,
-    row(
-      tbtn(
-        'Drag on photo',
-        () => startPick({ type: 'mixer', pre: byColor && !p.mono ? 'sat' : mxTab }, 'Drag on a color to change it'),
-        D.pick?.type === 'mixer' ? '.pri' : '',
-        'move-vertical',
-      ),
-    ),
-    sub('Point color'),
-    pts,
-    row(
-      tbtn(
-        'Pick a color',
-        () => startPick({ type: 'point' }, 'Tap the color you want to change'),
-        D.pick?.type === 'point' ? '.pri' : '',
-        'pipette',
-      ),
-    ),
-  ];
-}
-const labCss = ([L, a, b]) => `oklab(${L} ${a} ${b})`;
-// --- grading
-let gTab = 'all';
-function wheel(k, label) {
-  const c = h('canvas.wheel', { width: 220, height: 220, tabIndex: 0, 'aria-label': label + ' color' }),
-    p = P,
-    R = 104;
-  const paint = () => {
-    const x = c.getContext('2d');
-    x.clearRect(0, 0, 220, 220);
-    if (!wheel.im) {
-      const t = canvas(220, 220),
-        y = t.getContext('2d'),
-        o = y.createImageData(220, 220);
-      for (let j = 0; j < 220; j++)
-        for (let i = 0; i < 220; i++) {
-          const u = i - 110,
-            v = 110 - j,
-            r = Math.hypot(u, v);
-          if (r > R + 1) continue;
-          const a = (u / R) * 0.13,
-            b = (v / R) * 0.13,
-            q = [0.62, a, b],
-            l = (q[0] + 0.3963377774 * a + 0.2158037573 * b) ** 3,
-            m = (q[0] - 0.1055613458 * a - 0.0638541728 * b) ** 3,
-            s = (q[0] - 0.0894841775 * a - 1.291485548 * b) ** 3,
-            e = (v2) => 255 * (v2 <= 0.0031308 ? 12.92 * v2 : 1.055 * v2 ** (1 / 2.4) - 0.055),
-            z = (j * 220 + i) * 4;
-          o.data[z] = e(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s);
-          o.data[z + 1] = e(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s);
-          o.data[z + 2] = e(-0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s);
-          o.data[z + 3] = 255 * clamp(R + 1 - r);
-        }
-      y.putImageData(o, 0, 0);
-      wheel.im = t;
-    }
-    x.drawImage(wheel.im, 0, 0);
-    const [a, b] = hueDir(p()[k + 'H']),
-      s = (p()[k + 'S'] / 100) * R;
-    x.strokeStyle = '#fff';
-    x.fillStyle = '#0006';
-    x.lineWidth = 3;
-    x.beginPath();
-    x.arc(110 + a * s, 110 - b * s, 9, 0, 7);
-    x.fill();
-    x.stroke();
-  };
-  const set = (e) => {
-    const r = c.getBoundingClientRect(),
-      u = ((e.clientX - r.left) / r.width) * 220 - 110,
-      v = 110 - ((e.clientY - r.top) / r.height) * 220;
-    p()[k + 'H'] = wheelHue(u, v);
-    p()[k + 'S'] = Math.round(clamp(Math.hypot(u, v) / R) * 100);
-    paint();
-    sync();
-    draw(true);
-  };
-  c.onpointerdown = (e) => {
-    e.preventDefault();
-    c.setPointerCapture(e.pointerId);
-    c.onpointermove = set;
-    set(e);
-  };
-  c.onpointerup = () => {
-    c.onpointermove = null;
-    draw();
-    changed(label + ' tint', ['grade']);
-  };
-  c.ondblclick = () => {
-    p()[k + 'S'] = p()[k + 'L'] = 0;
-    paint();
-    sync();
-    draw();
-    changed('Reset ' + label, ['grade']);
-  };
-  binds.push(paint);
-  paint();
-  return h('div.wh', h('b', label), c);
-}
-function gradeUI() {
-  const W = { gs: 'Shadows', gm: 'Midtones', gh: 'Highlights', gg: 'Global' };
-  return [
-    chips(
-      [['all', 'All'], ...Object.entries(W)],
-      () => gTab,
-      (v) => {
-        gTab = v;
-        build();
-      },
-    ),
-    gTab === 'all'
-      ? h(
-          'div.whs',
-          Object.entries(W).map(([k, l]) => h('div', wheel(k, l), slider({ ...SLIDER[k + 'L'], label: 'Lum' }, P))),
-        )
-      : [
-          h('div.wh1', wheel(gTab, W[gTab])),
-          ['H', 'S', 'L'].map((x) =>
-            slider({ ...SLIDER[gTab + x], label: { H: 'Hue', S: 'Saturation', L: 'Luminance' }[x], grad: x === 'H' ? RAIN : null }, P),
-          ),
-        ],
-    sl('gBlend'),
-    sl('gBal'),
-  ];
-}
+// Color mixer, point color and grading live in color-panels.js.
+connectColor({ slider, chips, row, sub, P, inMask, changed, build: () => build(), sync, bind: (f) => (binds.push(f), f()) });
 
 // ---------- geometry, optics, blur ----------
 async function removeFringes() {
@@ -816,7 +605,7 @@ async function pickLens() {
   const d = dialog('Choose a lens profile', [q, l]);
   q.focus();
 }
-async function focusSubject() {
+export async function focusSubject() {
   setBusy('Finding the subject');
   try {
     const E = engine(),
@@ -861,6 +650,10 @@ function section(k) {
           onclick: () => {
             openSecs.has(k) ? openSecs.delete(k) : openSecs.add(k);
             D.sec = openSecs.has(k) ? k : D.sec === k ? null : D.sec;
+            if (D.viz) {
+              clearViz();
+              draw();
+            }
             build();
             overlay();
           },
@@ -900,6 +693,7 @@ export function setTool(t) {
     return;
   }
   D.tool = t;
+  clearViz();
   endPick();
   if (t !== 'masks') D.comp = null;
   if (t === 'crop') D.zoom = 0;
@@ -912,6 +706,7 @@ export function setTool(t) {
 }
 export function build() {
   if (!host || !D.rec) return;
+  D.preview = null;
   const st = body?.scrollTop || 0,
     sx = body?.querySelector('.secnav')?.scrollLeft || 0;
   binds = [];
@@ -935,7 +730,6 @@ export function build() {
   const nv = body.querySelector('.secnav');
   if (nv) nv.scrollLeft = sx;
   if (!D.phone) scope();
-  if (D.tool === 'presets') previews();
 }
 export function scopeBox() {
   const c = h('canvas.scope'),
@@ -980,6 +774,8 @@ const editTool = () => {
               'aria-pressed': D.sec === k,
               onclick: () => {
                 D.sec = k;
+                clearViz();
+                draw();
                 body.scrollTop = 0;
                 build();
                 overlay();
@@ -1814,322 +1610,7 @@ const maskMenu = (a, q) =>
   ]);
 
 // --- presets and looks
-let pbase = null;
-export const allPresets = () => [...lib.presets, ...ADAPTIVE, ...BUILTIN];
-export function presetRecipe(base, pr, t = 1) {
-  let p = clone(base);
-  if (pr.p) {
-    const q = stampPreset(clone(pr.p), pr.builtin || ADAPTIVE.includes(pr));
-    if (pr.p.curves) q.curves = { ...defaults().curves, ...q.curves };
-    p = complete(mixRecipe(p, q, t));
-  }
-  if (pr.masks)
-    p.masks = [
-      ...p.masks,
-      ...pr.masks.map((m) => {
-        const q = {
-          id: uid(),
-          on: true,
-          opacity: 100,
-          invert: false,
-          blend: 'normal',
-          feather: 0,
-          edge: 0,
-          ...clone(m),
-          comps: clone(m.comps).map((c) => ({
-            op: 'add',
-            ...c,
-            bmp: c.type === 'brush' || c.type === 'object' ? c.bmp : bmpKey(c) || undefined,
-          })),
-          p: { ...maskDefaults(), ...stampPreset(clone(m.p), pr.builtin || ADAPTIVE.includes(pr)) },
-        };
-        q.id = uid();
-        if (t !== 1)
-          for (const k in q.p)
-            if (typeof q.p[k] === 'number' && SLIDER[k])
-              q.p[k] = clamp(SLIDER[k].def + (q.p[k] - SLIDER[k].def) * t, SLIDER[k].min, SLIDER[k].max);
-        return q;
-      }),
-    ];
-  return p;
-}
-export async function applyPreset(pr) {
-  pbase = clone(D.rec.p);
-  D.pr = pr;
-  D.prT = 100;
-  D.rec.p = presetRecipe(pbase, pr, 1);
-  build();
-  await refresh();
-  if (pr.focus) await focusSubject();
-  changed('Preset: ' + pr.name);
-  build();
-}
-const prThumb = (nm, id, mk, fn, star) =>
-  h(
-    'div.pr' + (star?.on ? '.fav' : ''),
-    { data: { pid: id } },
-    h('button.pv', { onclick: fn, 'aria-label': nm }, h('canvas', { width: 10, height: 10 }), h('span', nm)),
-    star && h('button.st', { 'aria-label': 'Favorite', onclick: star.fn }, icon('star', 14)),
-  );
-let pvMap = new Map();
-function presetTool() {
-  const fav = (lib.settings.favs ||= []),
-    cats = [
-      'Looks',
-      ...(fav.length ? ['Favorites'] : []),
-      ...new Set([...lib.presets.map((p) => p.group), 'Adaptive', ...BUILTIN.map((p) => p.group)]),
-    ];
-  D.pcat ||= 'Adaptive';
-  if (!cats.includes(D.pcat)) D.pcat = 'Adaptive';
-  pvMap = new Map();
-  const star = (p) => ({
-    on: fav.includes(p.id),
-    fn: () => {
-      fav.includes(p.id) ? fav.splice(fav.indexOf(p.id), 1) : fav.push(p.id);
-      saveKV('settings');
-      build();
-    },
-  });
-  const isLook = D.pcat === 'Looks';
-  let grid;
-  if (isLook) {
-    if (!lib.looks) {
-      looks().then(build);
-      return hint('Loading looks');
-    }
-    const groups = ['All', ...new Set(lib.looks.map((l) => l.group)), ...(lib.luts.length ? ['Imported'] : [])];
-    D.lg ||= 'All';
-    const ls = D.lg === 'Imported' ? lib.luts : lib.looks.filter((l) => D.lg === 'All' || l.group === D.lg);
-    grid = [
-      chips(
-        groups.map((g) => [g, g]),
-        () => D.lg,
-        (v) => {
-          D.lg = v;
-          build();
-        },
-        '.scroll',
-      ),
-      h(
-        'div.prs',
-        [{ id: null, name: 'None' }, ...ls].map((l) => {
-          pvMap.set(l.id || 'none', { ...D.rec.p, look: l.id, lookAmt: 100 });
-          const e = prThumb(l.name, l.id || 'none', 0, async () => {
-            D.rec.p.look = l.id;
-            if (l.id) await ensureLook(D.rec.p);
-            draw();
-            changed('Look: ' + l.name, ['look']);
-            build();
-          });
-          e.classList.toggle('on', D.rec.p.look === l.id);
-          return e;
-        }),
-      ),
-    ];
-  } else {
-    const ps = D.pcat === 'Favorites' ? allPresets().filter((p) => fav.includes(p.id)) : allPresets().filter((p) => p.group === D.pcat);
-    grid = h(
-      'div.prs',
-      ps.map((pr) => {
-        if (!pr.adaptive) pvMap.set(pr.id, presetRecipe(D.pr ? pbase || D.rec.p : D.rec.p, pr));
-        else pvMap.set(pr.id, null);
-        const e = prThumb(pr.name, pr.id, 0, () => applyPreset(pr), star(pr));
-        if (!pr.builtin && lib.presets.includes(pr))
-          e.append(
-            btn(
-              'ellipsis',
-              'Preset options',
-              (ev) =>
-                menu(ev.currentTarget, [
-                  {
-                    label: 'Rename',
-                    fn: async () => {
-                      const v = await promptDlg('Preset name', pr.name);
-                      if (v) {
-                        pr.name = v;
-                        saveKV('presets');
-                        build();
-                      }
-                    },
-                  },
-                  {
-                    label: 'Move to collection',
-                    fn: async () => {
-                      const v = await promptDlg('Collection', pr.group);
-                      if (v) {
-                        pr.group = D.pcat = v;
-                        saveKV('presets');
-                        build();
-                      }
-                    },
-                  },
-                  { label: 'Update with current settings', fn: () => savePreset(pr) },
-                  { label: 'Export .xmp', fn: () => exportPreset(pr) },
-                  {
-                    label: 'Delete',
-                    fn: () => {
-                      lib.presets.splice(lib.presets.indexOf(pr), 1);
-                      saveKV('presets');
-                      build();
-                    },
-                  },
-                ]),
-              '.pm',
-            ),
-          );
-        e.classList.toggle('on', D.pr === pr);
-        return e;
-      }),
-    );
-  }
-  return [
-    h(
-      'div.hd',
-      h('h3', 'Presets'),
-      btn('plus', 'Save a preset', () => savePreset()),
-      btn('ellipsis', 'More', (e) =>
-        menu(e.currentTarget, [
-          { label: 'Import presets or LUTs', icon: 'upload', fn: importPresets },
-          { label: 'Export my presets', icon: 'download', disabled: !lib.presets.length, fn: exportAll },
-        ]),
-      ),
-    ),
-    h(
-      'nav.secnav',
-      cats.map((c) =>
-        h(
-          'button',
-          {
-            'aria-pressed': c === D.pcat,
-            onclick: () => {
-              D.pcat = c;
-              D.pr = null;
-              build();
-            },
-          },
-          c,
-        ),
-      ),
-    ),
-    isLook
-      ? D.rec.p.look &&
-        slider({ key: 'lookAmt', label: 'Strength', min: 0, max: 200, step: 1, def: 100 }, () => D.rec.p, {
-          done: () => changed('Look strength', ['look']),
-        })
-      : D.pr &&
-        slider({ key: 'prT', label: D.pr.name, min: 0, max: 200, step: 1, def: 100 }, () => D, {
-          input: (v) => {
-            D.rec.p = presetRecipe(pbase, D.pr, v / 100);
-          },
-          done: () => {
-            refresh();
-            changed('Preset strength');
-          },
-        }),
-    D.pcat === 'Adaptive' && hint('Adaptive presets find the sky, subject or face in each photo first.'),
-    grid,
-  ];
-}
-let pvRun = 0;
-async function previews() {
-  // small live previews, drawn a few at a time
-  if (!D.s || !body) return;
-  const run = ++pvRun,
-    E = engine(),
-    s = D.s;
-  await sleep(30);
-  const els = [...body.querySelectorAll('.pr')];
-  const vis = new Set();
-  const io = new IntersectionObserver(
-    (es) =>
-      es.forEach((e) => {
-        if (e.isIntersecting) vis.add(e.target);
-      }),
-    { root: null, rootMargin: '120px' },
-  );
-  els.forEach((e) => io.observe(e));
-  await sleep(30);
-  let left = els.length;
-  const t0 = Date.now();
-  while (left && run === pvRun && Date.now() - t0 < 90000) {
-    const e = [...vis][0];
-    if (!e) {
-      await sleep(150);
-      if (!body.isConnected && run !== pvRun) break;
-      continue;
-    }
-    vis.delete(e);
-    io.unobserve(e);
-    left--;
-    const q = pvMap.get(e.dataset.pid),
-      p = effective(q || D.rec.p);
-    try {
-      if (p.look) await ensureLook(p);
-      if (run !== pvRun || D.s !== s) break;
-      p.lbAmount = 0;
-      p.nr = p.cnr = 0;
-      if (!q) p.masks = [];
-      const [w, hh] = E.size(s, p),
-        k = 200 / Math.min(w, hh),
-        W = Math.round(w * k),
-        H = Math.round(hh * k),
-        im = E.pixels(s, p, Math.min(W, 360), Math.min(H, 360), { fast: true }),
-        c = e.querySelector('canvas');
-      c.width = im.width;
-      c.height = im.height;
-      c.getContext('2d').putImageData(im, 0, 0);
-    } catch {}
-    await sleep(0);
-  }
-  io.disconnect();
-}
-export async function savePreset(old) {
-  const p = D.rec.p,
-    ed = changedGroups(p).filter((g) => g !== 'heals');
-  const st = new Set(ed.filter((g) => g !== 'crop'));
-  const nm = h('input', { type: 'text', value: old?.name || '', placeholder: 'Name', 'aria-label': 'Preset name' }),
-    gr = h('input', { type: 'text', value: old?.group || 'My presets', 'aria-label': 'Collection' });
-  dialog(
-    old ? 'Update preset' : 'Save preset',
-    [h('label.fl', 'Name', nm), h('label.fl', 'Collection', gr), groupPicker(st)],
-    [
-      { label: 'Cancel' },
-      {
-        label: 'Save',
-        primary: true,
-        fn: () => {
-          if (!nm.value.trim()) {
-            toast('Give it a name.');
-            return false;
-          }
-          const q = pick(
-            p,
-            [...st].filter((g) => g !== 'masks'),
-          );
-          delete q.amt;
-          delete q.off;
-          const e = pick(
-            effective(p),
-            Object.keys(SECTIONS).filter((g) => st.has(g)),
-          );
-          delete e.amt;
-          delete e.off;
-          const o = { id: old?.id || uid(), name: nm.value.trim(), group: gr.value.trim() || 'My presets', p: { ...q, ...e } };
-          if (st.has('masks') && p.masks.length) {
-            o.masks = clone(p.masks);
-            o.adaptive = true;
-          }
-          old ? lib.presets.splice(lib.presets.indexOf(old), 1, o) : lib.presets.push(o);
-          saveKV('presets');
-          D.pcat = o.group;
-          build();
-          toast('Preset saved.');
-        },
-      },
-    ],
-  );
-  nm.focus();
-}
+export { allPresets, presetRecipe, applyPreset, savePreset, importPresets } from './presets.js';
 export const groupPicker = (st) => {
   const el = h('div.gp');
   const f = () =>
@@ -2161,58 +1642,6 @@ export const groupPicker = (st) => {
   f();
   return el;
 };
-export function importPresets() {
-  const i = h('input', { type: 'file', multiple: true, accept: '.xmp,.lrtemplate,.cube,.json,.zip' });
-  i.onchange = async () => {
-    let n = 0;
-    const bad = [];
-    const one = async (name, get) => {
-      try {
-        if (/\.cube$/i.test(name)) {
-          lib.luts.push({ id: 'u-' + uid(), name: name.replace(/.*\/|\.cube$/gi, ''), data: Array.from(parseCube(await get())) });
-          n++;
-        } else if (/\.json$/i.test(name)) {
-          for (const p of [].concat(JSON.parse(await get()).presets || []))
-            if (p.name && (p.p || p.masks)) {
-              lib.presets.push({ ...p, id: uid() });
-              n++;
-            }
-        } else if (/\.(xmp|lrtemplate)$/i.test(name)) {
-          lib.presets.push(parsePreset(await get(), name.replace(/.*\//, '')));
-          n++;
-        }
-      } catch (e) {
-        bad.push(e.message);
-      }
-    };
-    for (const f of i.files) {
-      if (/\.zip$/i.test(f.name)) {
-        const { loadScript } = await import('./util.js');
-        await loadScript('vendor/fflate.js');
-        const z = fflate.unzipSync(new Uint8Array(await f.arrayBuffer()));
-        for (const [k, v] of Object.entries(z)) if (!/__MACOSX|\/$/.test(k)) await one(k, async () => new TextDecoder().decode(v));
-      } else await one(f.name, () => f.text());
-    }
-    saveKV('presets');
-    saveKV('luts');
-    toast(`Imported ${n}${bad.length ? `. ${bad.length} could not be read: ${bad[0]}` : ''}`, 5000);
-    if (n) {
-      D.pcat = lib.presets.some((p) => p.group === 'Imported') ? 'Imported' : 'Looks';
-      if (D.pcat === 'Looks') D.lg = 'Imported';
-    }
-    if (app.view === 'develop') build();
-  };
-  i.click();
-}
-async function exportPreset(pr) {
-  const { saveAll } = await import('./export.js');
-  saveAll([[pr.name + '.xmp', new Blob([toXMP({ ...defaults(), ...pr.p }, pr.name)], { type: 'text/xml' })]]);
-}
-async function exportAll() {
-  const { save } = await import('./export.js');
-  save('latent-presets.json', new Blob([JSON.stringify({ presets: lib.presets })], { type: 'application/json' }));
-}
-
 // --- quick actions
 function quickTool() {
   const adapt = (n) => () => applyPreset(ADAPTIVE.find((a) => a.name === n));

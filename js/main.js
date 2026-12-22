@@ -117,6 +117,7 @@ async function edit(rec) {
   topbar();
   build();
   await openPhoto(rec);
+  filmstrip(); // again, now that the new photo is the current one
   topbar();
 }
 const near = (d) => {
