@@ -19,7 +19,9 @@ vec3 toRgb(vec3 c){ vec3 l=vec3(c.x+.3963377774*c.y+.2158037573*c.z,c.x-.1055613
 // Lens mapping shared by the geometry pass. Mirrors geometry.js.
 export const FS = {
   // Source tile: lens vignetting and fringe correction. rect = source uv window.
-  base: H + `uniform sampler2D src; uniform vec4 rect; uniform vec2 ca; uniform vec3 vg; uniform float vgm; uniform vec2 dims; uniform float lod; uniform bool linearSrc; uniform vec2 df; uniform vec2 px;
+  base:
+    H +
+    `uniform sampler2D src; uniform vec4 rect; uniform vec2 ca; uniform vec3 vg; uniform float vgm; uniform vec2 dims; uniform float lod; uniform bool linearSrc; uniform vec2 df; uniform vec2 px;
   vec3 S(vec2 u){ return textureLod(src,u,lod).rgb; }
   void main(){ vec2 u=rect.xy+uv*rect.zw; vec2 q=(u-.5)*dims; vec3 c;
    c.g=S(u).g; vec2 r=.5+q*ca.x/dims, b=.5+q*ca.y/dims; c.r=S(r).r; c.b=S(b).b;
@@ -29,27 +31,38 @@ export const FS = {
      float l=dot(c,LW), edge=smoothstep(.04,.25,e); vec3 d=c-l; float pu=sat((min(d.r,d.b)-d.g)*6.), gr=sat((d.g-max(d.r,d.b))*6.); float k=edge*max(pu*df.x,gr*df.y); c=mix(c,vec3(l)+ (a-dot(a,LW))*.15,k); }
    o=vec4(max(c,0.),dot(max(c,0.),LW)); }`,
   // One a-trous wavelet step, edge aware, in a perceptual luma/chroma split.
-  nr: H + `uniform sampler2D t; uniform vec2 px; uniform float st,kl,kc; 
+  nr:
+    H +
+    `uniform sampler2D t; uniform vec2 px; uniform float st,kl,kc; 
   vec3 Y(vec3 c){ c=enc(c); float y=dot(c,vec3(.299,.587,.114)); return vec3(y,c.r-y,c.b-y);} vec3 R(vec3 y){ float r=y.y+y.x,b=y.z+y.x,g=(y.x-.299*r-.114*b)/.587; return dec(vec3(r,g,b)); }
   void main(){ vec3 c=Y(texture(t,uv).rgb); vec3 s=c; float wl=1.,wc=1.; 
    for(int y=-2;y<=2;y++)for(int x=-2;x<=2;x++){ if(x==0&&y==0)continue; vec3 q=Y(texture(t,uv+vec2(x,y)*st*px).rgb); float g=exp(-float(x*x+y*y)*.35); vec3 d=q-c;
     float a=g*exp(-d.x*d.x/(kl*kl+1e-7)), b=g*exp(-(dot(d.yz,d.yz)+d.x*d.x*.35)/(kc*kc+1e-7)); s.x+=q.x*a; wl+=a; s.yz+=q.yz*b; wc+=b; }
    vec3 r=vec3(s.x/wl,s.yz/wc); vec3 l=max(R(r),0.); o=vec4(l,dot(l,LW)); }`,
   // Non-local means for deep noise reduction.
-  nlm: H + `uniform sampler2D t; uniform vec2 px; uniform float k,kc; 
+  nlm:
+    H +
+    `uniform sampler2D t; uniform vec2 px; uniform float k,kc; 
   void main(){ vec3 s=vec3(0.); float w=0.; vec3 sc=vec3(0.); float wc=0.;
    for(int y=-4;y<=4;y++)for(int x=-4;x<=4;x++){ vec2 f=vec2(x,y); float d=0.; for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){ vec2 g=vec2(i,j); vec3 e=enc(texture(t,uv+(f+g)*px).rgb)-enc(texture(t,uv+g*px).rgb); d+=dot(e,e); }
     d/=27.; vec3 q=enc(texture(t,uv+f*px).rgb); float a=exp(-max(d-k*k*.6,0.)/(k*k*.7+1e-7)), b=exp(-max(d-kc*kc*.6,0.)/(kc*kc+1e-7)); s+=q*a; w+=a; sc+=q*b; wc+=b; }
    s/=w; sc/=wc; vec3 y=vec3(.299,.587,.114); vec3 r=max(dec(vec3(dot(s,y))+sc-dot(sc,y)),0.); o=vec4(r,dot(r,LW)); }`,
   // Two Gaussians at once: r = fine (sharpening), g = medium (texture).
-  blur2: H + `uniform sampler2D t; uniform vec2 dir; uniform vec2 sg; uniform bool first; 
+  blur2:
+    H +
+    `uniform sampler2D t; uniform vec2 dir; uniform vec2 sg; uniform bool first; 
   vec2 f(vec2 u){ vec4 c=texture(t,u); return first?vec2(enc1(c.a)):c.rg; }
   void main(){ vec2 s=f(uv),w=vec2(1.); float m=max(sg.x,sg.y)*2.6; float stp=max(1.,m/14.); for(float i=1.;i<=14.;i++){ float d=i*stp; vec2 g=exp(-d*d/(2.*sg*sg)); vec2 v=f(uv+dir*d)+f(uv-dir*d); s+=v*g; w+=2.*g; } o=vec4(s/w,0.,1.); }`,
-  gauss: H + `uniform sampler2D t; uniform vec2 dir; uniform float sg; void main(){ vec4 s=texture(t,uv); float w=1.; float stp=max(1.,sg*2.6/14.); for(float i=1.;i<=14.;i++){ float d=i*stp,g=exp(-d*d/(2.*sg*sg)); s+=(texture(t,uv+dir*d)+texture(t,uv-dir*d))*g; w+=2.*g; } o=s/w; }`,
+  gauss:
+    H +
+    `uniform sampler2D t; uniform vec2 dir; uniform float sg; void main(){ vec4 s=texture(t,uv); float w=1.; float stp=max(1.,sg*2.6/14.); for(float i=1.;i<=14.;i++){ float d=i*stp,g=exp(-d*d/(2.*sg*sg)); s+=(texture(t,uv+dir*d)+texture(t,uv-dir*d))*g; w+=2.*g; } o=s/w; }`,
   copy: H + `uniform sampler2D t; uniform vec4 rect; void main(){ o=texture(t,rect.xy+uv*rect.zw); }`,
 
   // The colour stage. Runs once for the photo and once more per mask, so a mask has the same tools as the photo.
-  color: H + LAB + `
+  color:
+    H +
+    LAB +
+    `
   uniform sampler2D t,orig,bl,guide,crv,mask; uniform vec4 rect; uniform bool useMask; uniform float opac; uniform int blend;
   uniform mat3 wb; uniform float ev,evBase,W; uniform float contrast,hi,sh,wh,bk,vib,satu,texa,cla,deh,sharp,sharpD,sharpM; uniform vec3 air;
   uniform float hue[8],sa[8],lu[8],bw[8]; uniform bool mono,mixOn,curveOn; uniform float hd[8];
@@ -100,7 +113,9 @@ export const FS = {
    o=vec4(c,s.a); }`,
 
   // Depth-aware disc blur. Alpha of dpt = depth, near is 1.
-  bokeh: H + `uniform sampler2D t,dpt; uniform vec4 rect; uniform vec2 px; uniform float amt,focus,range,boost,cat; uniform int shape; uniform float R; uniform vec2 dims;
+  bokeh:
+    H +
+    `uniform sampler2D t,dpt; uniform vec4 rect; uniform vec2 px; uniform float amt,focus,range,boost,cat; uniform int shape; uniform float R; uniform vec2 dims;
   float coc(vec2 su){ float d=texture(dpt,su).r; return smoothstep(0.,1.,max(abs(d-focus)-range*.5,0.)/(.62)+0.)*1.; }
   void main(){ vec2 su=rect.xy+uv*rect.zw; float c0=min(1.,coc(su)*2.2); vec4 cc=texture(t,uv); vec3 s=cc.rgb; float w=1.; vec2 ctr=(su-.5)*2.; float rmax=R*amt;
    for(int i=1;i<=96;i++){ float r=sqrt(float(i)/96.), a=float(i)*2.399963; vec2 d=r*vec2(cos(a),sin(a)); 
@@ -108,10 +123,15 @@ export const FS = {
      if(cat>0.){ vec2 q=d+ctr*cat*.9; if(dot(q,q)>1.25) continue; }
      vec2 u=uv+d*rmax*px; vec2 us=su+d*rmax*px*rect.zw; float c=min(1.,coc(us)*2.2); float ds=texture(dpt,us).r, d0=texture(dpt,su).r; float use=ds<d0-.04?min(c,c0+.05):c; float k=smoothstep(r-.12,r+.02,max(use,ds<d0-.04?c0:0.)); vec3 q=texture(t,u).rgb; float l=dot(q,LW); k*=1.+boost*14.*smoothstep(.6,1.,l); s+=q*k; w+=k; }
    s/=w; o=vec4(mix(cc.rgb,s,smoothstep(.0,.08,c0)),cc.a); }`,
-  glowPre: H + `uniform sampler2D t; uniform float thr; void main(){ vec3 c=texture(t,uv).rgb; float l=dot(c,LW); float k=smoothstep(thr*.75,thr*.75+.35,l); o=vec4(c*k,l); }`,
+  glowPre:
+    H +
+    `uniform sampler2D t; uniform float thr; void main(){ vec3 c=texture(t,uv).rgb; float l=dot(c,LW); float k=smoothstep(thr*.75,thr*.75+.35,l); o=vec4(c*k,l); }`,
 
   // Geometry, look, vignette, grain and display encoding.
-  final: H + LAB + `uniform sampler2D t,glowA,glowB,maskT,grainT; uniform sampler3D lut; uniform vec4 rect,view; uniform mat3 hm; uniform vec4 crop; uniform vec2 dims; uniform float ang; uniform float proj; uniform vec4 pl; uniform int lm; uniform float man; uniform mat2 ori; uniform vec2 odims;
+  final:
+    H +
+    LAB +
+    `uniform sampler2D t,glowA,glowB,maskT,grainT; uniform sampler3D lut; uniform vec4 rect,view; uniform mat3 hm; uniform vec4 crop; uniform vec2 dims; uniform float ang; uniform float proj; uniform vec4 pl; uniform int lm; uniform float man; uniform mat2 ori; uniform vec2 odims;
   uniform float lutAmt; uniform float vig,vMid,vRound,vFea,vHi; uniform float gr,gSize,gRough; uniform vec3 glow; uniform int out_; uniform int show; uniform vec3 ovc; uniform float seed; uniform vec2 opx; uniform float gScale; uniform bool srcMask;
   vec2 lens(vec2 p){ float r=length(p); if(proj>0.){ float R=1.2; float a=atan(r/R)/max(r/R,1e-5); float f=2.*tan(.5*atan(r/R))/max(r/R,1e-5); p*=mix(1.,1./f/(1./(2.*tan(.5*atan(1./R))*R)),proj); r=length(p);} 
     float k=1.; if(lm==1) { float d=1.-pl.x-pl.y-pl.z; float q=r*pl.w; k=pl.x*q*q*q+pl.y*q*q+pl.z*q+d; } else if(lm==2){ float q=r*pl.w; k=1.+pl.x*q*q+pl.y*q*q*q*q; } k*=1.+man*(r*r-.35); return p*k; }
@@ -133,7 +153,10 @@ export const FS = {
    float dn=fract(sin(dot(gl_FragCoord.xy+seed,vec2(12.9898,78.233)))*43758.5453)-.5; v+=dn/255.*.9; o=vec4(clamp(v,0.,1.)*cov,cov); }`,
 
   // Mask building. acc = running coverage, op: 0 add, 1 subtract, 2 intersect.
-  maskComp: H + LAB + `uniform sampler2D acc,bmp,src,dpt; uniform int kind,op; uniform bool inv; uniform vec4 a,b; uniform vec2 dims; uniform bool srgb;
+  maskComp:
+    H +
+    LAB +
+    `uniform sampler2D acc,bmp,src,dpt; uniform int kind,op; uniform bool inv; uniform vec4 a,b; uniform vec2 dims; uniform bool srgb;
   void main(){ float m=0.; vec2 s=vec2(uv.x,uv.y); vec2 p=(s-.5)*dims; 
    if(kind==0) m=texture(bmp,s).r; 
    else if(kind==1){ vec2 p0=(a.xy-.5)*dims,p1=(a.zw-.5)*dims; vec2 d=p1-p0; float t=dot(p-p0,d)/max(dot(d,d),1e-6); m=1.-smoothstep(0.,1.,t); }
@@ -142,5 +165,7 @@ export const FS = {
    else if(kind==4||kind==5){ float x=kind==4?enc1(dot(textureLod(src,s,1.).rgb,LW)):texture(dpt,s).r; m=smoothstep(a.x-b.x-1e-4,a.x,x)*(1.-smoothstep(a.y,a.y+b.y+1e-4,x)); }
    else if(kind==6) m=1.;
    if(inv) m=1.-m; float A=texture(acc,uv).r; float r=op==0?max(A,m):op==1?A*(1.-m):A*m; o=vec4(r,r,r,1.); }`,
-  maskEdge: H + `uniform sampler2D t; uniform float ed,soft; uniform bool inv; void main(){ float m=texture(t,uv).r; if(ed!=0.||soft>0.){ float c=.5-ed*.45; float w=max(soft*.5,.02); if(ed!=0.) m=mix(m,smoothstep(c-w,c+w,m),min(1.,abs(ed)*3.)); } if(inv)m=1.-m; o=vec4(m,m,m,1.); }`,
+  maskEdge:
+    H +
+    `uniform sampler2D t; uniform float ed,soft; uniform bool inv; void main(){ float m=texture(t,uv).r; if(ed!=0.||soft>0.){ float c=.5-ed*.45; float w=max(soft*.5,.02); if(ed!=0.) m=mix(m,smoothstep(c-w,c+w,m),min(1.,abs(ed)*3.)); } if(inv)m=1.-m; o=vec4(m,m,m,1.); }`,
 };

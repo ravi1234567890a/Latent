@@ -8,47 +8,825 @@ const back = () => btn('arrow-left', 'Back to library', () => emit('view', 'libr
 
 // ---------- people ----------
 export async function people(root) {
-  const all = [...lib.photos.values()], G = new Map(); for (const r of all) for (const f of r.faces || []) if (f.person) (G.get(f.person) || G.set(f.person, []).get(f.person)).push([r, f]); const list = [...G].sort((a, b) => b[1].length - a[1].length), un = all.filter(r => !r.faces); const pick = new Set();
-  const face = async (c, r, f) => { const u = await thumbURL(r); if (!u) return; const b = await createImageBitmap(await (await fetch(u)).blob()), z = Math.max(f.box[2] * b.width, f.box[3] * b.height) * 1.6, x = (f.box[0] + f.box[2] / 2) * b.width - z / 2, y = (f.box[1] + f.box[3] / 2) * b.height - z / 2; c.getContext('2d').drawImage(b, x, y, z, z, 0, 0, c.width, c.height); };
-  const g = h('div.ppl', list.map(([id, fs]) => { const p = lib.people.find(q => q.id === id) || (lib.people.push({ id, name: '' }), lib.people.at(-1)), c = h('canvas', { width: 180, height: 180 }); face(c, ...fs[0]).catch(() => { }); const e = h('div.pp', h('button.pf', { onclick: () => { if (mrg) { pick.has(id) ? pick.delete(id) : pick.add(id); e.classList.toggle('s'); } else { go({ type: 'person', id }); emit('view', 'library'); } } }, c), h('input', { type: 'text', value: p.name, placeholder: 'Add a name', 'aria-label': 'Name', onchange: ev => { const v = ev.target.value.trim(), same = v && lib.people.find(q => q !== p && q.name.toLowerCase() === v.toLowerCase()); if (same) { join([same.id, id]); return; } p.name = v; saveKV('people'); } }), h('small', fs.length + (fs.length === 1 ? ' photo' : ' photos'))); return e; })); let mrg = false;
-  function join(ids) { const [to, ...rest] = ids; for (const r of all) { let ch = false; for (const f of r.faces || []) if (rest.includes(f.person)) { f.person = to; ch = true; } if (ch) savePhoto(r); } const nm = ids.map(i => lib.people.find(p => p.id === i)?.name).find(Boolean); lib.people = lib.people.filter(p => !rest.includes(p.id)); const t = lib.people.find(p => p.id === to); if (t && nm) t.name = nm; saveKV('people'); people(root); }
-  root.replaceChildren(h('div.vh', back(), h('b', 'People'), h('span.sp'), un.length > 0 && tbtn(`Find faces in ${un.length} photos`, async () => { await analyze(un); people(root); }, '.pri', 'scan-search'), list.length > 1 && tbtn('Merge', e => { if (mrg && pick.size > 1) return join([...pick]); mrg = !mrg; pick.clear(); root.classList.toggle('mrg', mrg); e.currentTarget.lastChild.textContent = mrg ? 'Merge selected' : 'Merge'; toast(mrg ? 'Tap everyone who is the same person, then press Merge selected.' : 'Merge cancelled.'); })), list.length ? g : h('div.empty', h('p', un.length ? 'Faces are found and grouped on your device. Nothing is uploaded.' : 'No faces found in your photos.')));
+  const all = [...lib.photos.values()],
+    G = new Map();
+  for (const r of all) for (const f of r.faces || []) if (f.person) (G.get(f.person) || G.set(f.person, []).get(f.person)).push([r, f]);
+  const list = [...G].sort((a, b) => b[1].length - a[1].length),
+    un = all.filter((r) => !r.faces);
+  const pick = new Set();
+  const face = async (c, r, f) => {
+    const u = await thumbURL(r);
+    if (!u) return;
+    const b = await createImageBitmap(await (await fetch(u)).blob()),
+      z = Math.max(f.box[2] * b.width, f.box[3] * b.height) * 1.6,
+      x = (f.box[0] + f.box[2] / 2) * b.width - z / 2,
+      y = (f.box[1] + f.box[3] / 2) * b.height - z / 2;
+    c.getContext('2d').drawImage(b, x, y, z, z, 0, 0, c.width, c.height);
+  };
+  const g = h(
+    'div.ppl',
+    list.map(([id, fs]) => {
+      const p = lib.people.find((q) => q.id === id) || (lib.people.push({ id, name: '' }), lib.people.at(-1)),
+        c = h('canvas', { width: 180, height: 180 });
+      face(c, ...fs[0]).catch(() => {});
+      const e = h(
+        'div.pp',
+        h(
+          'button.pf',
+          {
+            onclick: () => {
+              if (mrg) {
+                pick.has(id) ? pick.delete(id) : pick.add(id);
+                e.classList.toggle('s');
+              } else {
+                go({ type: 'person', id });
+                emit('view', 'library');
+              }
+            },
+          },
+          c,
+        ),
+        h('input', {
+          type: 'text',
+          value: p.name,
+          placeholder: 'Add a name',
+          'aria-label': 'Name',
+          onchange: (ev) => {
+            const v = ev.target.value.trim(),
+              same = v && lib.people.find((q) => q !== p && q.name.toLowerCase() === v.toLowerCase());
+            if (same) {
+              join([same.id, id]);
+              return;
+            }
+            p.name = v;
+            saveKV('people');
+          },
+        }),
+        h('small', fs.length + (fs.length === 1 ? ' photo' : ' photos')),
+      );
+      return e;
+    }),
+  );
+  let mrg = false;
+  function join(ids) {
+    const [to, ...rest] = ids;
+    for (const r of all) {
+      let ch = false;
+      for (const f of r.faces || [])
+        if (rest.includes(f.person)) {
+          f.person = to;
+          ch = true;
+        }
+      if (ch) savePhoto(r);
+    }
+    const nm = ids.map((i) => lib.people.find((p) => p.id === i)?.name).find(Boolean);
+    lib.people = lib.people.filter((p) => !rest.includes(p.id));
+    const t = lib.people.find((p) => p.id === to);
+    if (t && nm) t.name = nm;
+    saveKV('people');
+    people(root);
+  }
+  root.replaceChildren(
+    h(
+      'div.vh',
+      back(),
+      h('b', 'People'),
+      h('span.sp'),
+      un.length > 0 &&
+        tbtn(
+          `Find faces in ${un.length} photos`,
+          async () => {
+            await analyze(un);
+            people(root);
+          },
+          '.pri',
+          'scan-search',
+        ),
+      list.length > 1 &&
+        tbtn('Merge', (e) => {
+          if (mrg && pick.size > 1) return join([...pick]);
+          mrg = !mrg;
+          pick.clear();
+          root.classList.toggle('mrg', mrg);
+          e.currentTarget.lastChild.textContent = mrg ? 'Merge selected' : 'Merge';
+          toast(mrg ? 'Tap everyone who is the same person, then press Merge selected.' : 'Merge cancelled.');
+        }),
+    ),
+    list.length
+      ? g
+      : h(
+          'div.empty',
+          h('p', un.length ? 'Faces are found and grouped on your device. Nothing is uploaded.' : 'No faces found in your photos.'),
+        ),
+  );
 }
 
 // ---------- map ----------
 export async function map(root, { set } = {}) {
-  await loadScript('vendor/topojson.js'); const W0 = await loadJSON('data/world.json'), land = topojson.feature(W0, W0.objects.countries).features; const c = h('canvas.map', { tabIndex: 0, 'aria-label': 'World map' }), pop = h('div.mpop', { hidden: true }); let z = 1, cx = .5, cy = .42, pins = [];
-  const mx = lon => (lon + 180) / 360, my = lat => { const s = Math.sin(clamp(lat, -85, 85) * Math.PI / 180); return .5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI); }, inv = (u, v) => [Math.atan(Math.sinh(Math.PI * (1 - 2 * v))) * 180 / Math.PI, u * 360 - 180];
-  const paths = land.map(f => { const p = new Path2D(), polys = f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry.coordinates; let b = [9, 9, -9, -9]; for (const poly of polys) for (const ring of poly) { let px = null; const rb = [9, 9, -9, -9]; ring.forEach(([a, l], i) => { let x = mx(a); const y = my(l); if (px != null) { if (x - px > .5) x -= 1; else if (px - x > .5) x += 1; } px = x; { const b = rb; rb.splice(0, 4, Math.min(b[0], x), Math.min(b[1], y), Math.max(b[2], x), Math.max(b[3], y)); } i ? p.lineTo(x, y) : p.moveTo(x, y); }); p.closePath(); if ((rb[2] - rb[0]) * (rb[3] - rb[1]) > (b[2] - b[0]) * (b[3] - b[1]) || b[0] === 9) b = rb; } return { p, b, n: f.properties.name }; });
-  const paint = () => { const R = c.getBoundingClientRect(); if (!R.width) return; const d = Math.min(2, devicePixelRatio), w = c.width = R.width * d, hh = c.height = R.height * d, x = c.getContext('2d'), S = Math.max(w, hh * 1.3) * z; x.fillStyle = '#17222b'; x.fillRect(0, 0, w, hh); x.save(); x.translate(w / 2 - cx * S, hh / 2 - cy * S); x.scale(S, S); x.lineWidth = d * .7 / S; x.fillStyle = '#34383a'; x.strokeStyle = '#5d6467'; for (const q of paths) { x.fill(q.p, 'evenodd'); x.stroke(q.p); } x.restore(); x.font = `${11 * d}px Geist`; x.textAlign = 'center'; x.fillStyle = '#a5a5a9'; for (const q of paths) { const bw = (q.b[2] - q.b[0]) * S; if (bw > 90 * d && bw < w * 3) { const X = ((q.b[0] + q.b[2]) / 2 - cx) * S + w / 2, Y = ((q.b[1] + q.b[3]) / 2 - cy) * S + hh / 2; if (X > 0 && X < w && Y > 0 && Y < hh) x.fillText(q.n, X, Y); } } pins = []; for (const r of lib.photos.values()) { if (!r.gps) continue; const X = (mx(r.gps[1]) - cx) * S + w / 2, Y = (my(r.gps[0]) - cy) * S + hh / 2, g = pins.find(p => Math.hypot(p.x - X, p.y - Y) < 26 * d); g ? g.l.push(r) : pins.push({ x: X, y: Y, l: [r] }); } for (const p of pins) { x.beginPath(); x.arc(p.x, p.y, (p.l.length > 1 ? 14 : 8) * d, 0, 7); x.fillStyle = '#ff5a3c'; x.fill(); x.strokeStyle = '#fff'; x.lineWidth = 2 * d; x.stroke(); if (p.l.length > 1) { x.fillStyle = '#1b1b1c'; x.font = `600 ${11 * d}px Geist`; x.fillText(p.l.length, p.x, p.y + 4 * d); } } c.S = S; c.d = d; };
-  const at = e => { const r = c.getBoundingClientRect(); return [(e.clientX - r.left) * c.d, (e.clientY - r.top) * c.d]; }; const uv = ([x, y]) => [(x - c.width / 2) / c.S + cx, (y - c.height / 2) / c.S + cy]; const zoom = (k, p) => { const a = uv(p); z = clamp(z * k, 1, 400); paint(); const b = uv(p); cx += a[0] - b[0]; cy += a[1] - b[1]; paint(); };
-  const ps = new Map(); let mv = false, pd = 0; c.onpointerdown = e => { c.setPointerCapture(e.pointerId); ps.set(e.pointerId, at(e)); mv = false; pd = 0; }; c.onpointermove = e => { if (!ps.has(e.pointerId)) return; const o = ps.get(e.pointerId), n = at(e); if (ps.size === 1) { if (Math.hypot(n[0] - o[0], n[1] - o[1]) < 3 && !mv) return; mv = true; cx -= (n[0] - o[0]) / c.S; cy = clamp(cy - (n[1] - o[1]) / c.S); } ps.set(e.pointerId, n); if (ps.size === 2) { mv = true; const [a, b] = [...ps.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pd) zoom(d / pd, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]); pd = d; } else paint(); };
-  c.onpointerup = c.onpointercancel = e => { ps.delete(e.pointerId); if (mv || e.type === 'pointercancel') return; const p = at(e); if (set) { const [la, lo] = inv(...uv(p)); setAll(set, { gps: [+la.toFixed(5), +lo.toFixed(5)] }); toast(`Location set for ${set.length} photo${set.length > 1 ? 's' : ''}.`); set = null; return paint(); } const h2 = pins.find(q => Math.hypot(q.x - p[0], q.y - p[1]) < 22 * c.d); pop.hidden = !h2; if (h2) { pop.replaceChildren(h('b', h2.l.length + (h2.l.length > 1 ? ' photos here' : ' photo here')), h('div.pr3', h2.l.slice(0, 6).map(r => { const im = h('img', { alt: r.name, onclick: () => emit('goto', r) }); thumbURL(r).then(u => { im.src = u || ''; }); return im; })), tbtn('Show in library', () => { go({ type: 'ids', ids: h2.l.map(r => r.id), name: 'On the map' }); emit('view', 'library'); })); } }; c.onwheel = e => { e.preventDefault(); zoom(Math.exp(-e.deltaY * .002), at(e)); };
-  const n = [...lib.photos.values()].filter(r => r.gps).length; root.replaceChildren(h('div.vh', back(), h('b', set ? 'Tap the place this was taken' : 'Map'), h('span.sp'), btn('zoom-in', 'Zoom in', () => zoom(1.6, [c.width / 2, c.height / 2])), btn('zoom-out', 'Zoom out', () => zoom(1 / 1.6, [c.width / 2, c.height / 2]))), h('div.mapb', c, pop, !n && !set && h('p.mnote', 'No photos have a location yet. Photos from a phone usually bring one. You can also open Info on any photo and choose Set on map.'))); new ResizeObserver(paint).observe(c); paint();
+  await loadScript('vendor/topojson.js');
+  const W0 = await loadJSON('data/world.json'),
+    land = topojson.feature(W0, W0.objects.countries).features;
+  const c = h('canvas.map', { tabIndex: 0, 'aria-label': 'World map' }),
+    pop = h('div.mpop', { hidden: true });
+  let z = 1,
+    cx = 0.5,
+    cy = 0.42,
+    pins = [];
+  const mx = (lon) => (lon + 180) / 360,
+    my = (lat) => {
+      const s = Math.sin((clamp(lat, -85, 85) * Math.PI) / 180);
+      return 0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI);
+    },
+    inv = (u, v) => [(Math.atan(Math.sinh(Math.PI * (1 - 2 * v))) * 180) / Math.PI, u * 360 - 180];
+  const paths = land.map((f) => {
+    const p = new Path2D(),
+      polys = f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry.coordinates;
+    let b = [9, 9, -9, -9];
+    for (const poly of polys)
+      for (const ring of poly) {
+        let px = null;
+        const rb = [9, 9, -9, -9];
+        ring.forEach(([a, l], i) => {
+          let x = mx(a);
+          const y = my(l);
+          if (px != null) {
+            if (x - px > 0.5) x -= 1;
+            else if (px - x > 0.5) x += 1;
+          }
+          px = x;
+          {
+            const b = rb;
+            rb.splice(0, 4, Math.min(b[0], x), Math.min(b[1], y), Math.max(b[2], x), Math.max(b[3], y));
+          }
+          i ? p.lineTo(x, y) : p.moveTo(x, y);
+        });
+        p.closePath();
+        if ((rb[2] - rb[0]) * (rb[3] - rb[1]) > (b[2] - b[0]) * (b[3] - b[1]) || b[0] === 9) b = rb;
+      }
+    return { p, b, n: f.properties.name };
+  });
+  const paint = () => {
+    const R = c.getBoundingClientRect();
+    if (!R.width) return;
+    const d = Math.min(2, devicePixelRatio),
+      w = (c.width = R.width * d),
+      hh = (c.height = R.height * d),
+      x = c.getContext('2d'),
+      S = Math.max(w, hh * 1.3) * z;
+    x.fillStyle = '#17222b';
+    x.fillRect(0, 0, w, hh);
+    x.save();
+    x.translate(w / 2 - cx * S, hh / 2 - cy * S);
+    x.scale(S, S);
+    x.lineWidth = (d * 0.7) / S;
+    x.fillStyle = '#34383a';
+    x.strokeStyle = '#5d6467';
+    for (const q of paths) {
+      x.fill(q.p, 'evenodd');
+      x.stroke(q.p);
+    }
+    x.restore();
+    x.font = `${11 * d}px Geist`;
+    x.textAlign = 'center';
+    x.fillStyle = '#a5a5a9';
+    for (const q of paths) {
+      const bw = (q.b[2] - q.b[0]) * S;
+      if (bw > 90 * d && bw < w * 3) {
+        const X = ((q.b[0] + q.b[2]) / 2 - cx) * S + w / 2,
+          Y = ((q.b[1] + q.b[3]) / 2 - cy) * S + hh / 2;
+        if (X > 0 && X < w && Y > 0 && Y < hh) x.fillText(q.n, X, Y);
+      }
+    }
+    pins = [];
+    for (const r of lib.photos.values()) {
+      if (!r.gps) continue;
+      const X = (mx(r.gps[1]) - cx) * S + w / 2,
+        Y = (my(r.gps[0]) - cy) * S + hh / 2,
+        g = pins.find((p) => Math.hypot(p.x - X, p.y - Y) < 26 * d);
+      g ? g.l.push(r) : pins.push({ x: X, y: Y, l: [r] });
+    }
+    for (const p of pins) {
+      x.beginPath();
+      x.arc(p.x, p.y, (p.l.length > 1 ? 14 : 8) * d, 0, 7);
+      x.fillStyle = '#ff5a3c';
+      x.fill();
+      x.strokeStyle = '#fff';
+      x.lineWidth = 2 * d;
+      x.stroke();
+      if (p.l.length > 1) {
+        x.fillStyle = '#1b1b1c';
+        x.font = `600 ${11 * d}px Geist`;
+        x.fillText(p.l.length, p.x, p.y + 4 * d);
+      }
+    }
+    c.S = S;
+    c.d = d;
+  };
+  const at = (e) => {
+    const r = c.getBoundingClientRect();
+    return [(e.clientX - r.left) * c.d, (e.clientY - r.top) * c.d];
+  };
+  const uv = ([x, y]) => [(x - c.width / 2) / c.S + cx, (y - c.height / 2) / c.S + cy];
+  const zoom = (k, p) => {
+    const a = uv(p);
+    z = clamp(z * k, 1, 400);
+    paint();
+    const b = uv(p);
+    cx += a[0] - b[0];
+    cy += a[1] - b[1];
+    paint();
+  };
+  const ps = new Map();
+  let mv = false,
+    pd = 0;
+  c.onpointerdown = (e) => {
+    c.setPointerCapture(e.pointerId);
+    ps.set(e.pointerId, at(e));
+    mv = false;
+    pd = 0;
+  };
+  c.onpointermove = (e) => {
+    if (!ps.has(e.pointerId)) return;
+    const o = ps.get(e.pointerId),
+      n = at(e);
+    if (ps.size === 1) {
+      if (Math.hypot(n[0] - o[0], n[1] - o[1]) < 3 && !mv) return;
+      mv = true;
+      cx -= (n[0] - o[0]) / c.S;
+      cy = clamp(cy - (n[1] - o[1]) / c.S);
+    }
+    ps.set(e.pointerId, n);
+    if (ps.size === 2) {
+      mv = true;
+      const [a, b] = [...ps.values()],
+        d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+      if (pd) zoom(d / pd, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]);
+      pd = d;
+    } else paint();
+  };
+  c.onpointerup = c.onpointercancel = (e) => {
+    ps.delete(e.pointerId);
+    if (mv || e.type === 'pointercancel') return;
+    const p = at(e);
+    if (set) {
+      const [la, lo] = inv(...uv(p));
+      setAll(set, { gps: [+la.toFixed(5), +lo.toFixed(5)] });
+      toast(`Location set for ${set.length} photo${set.length > 1 ? 's' : ''}.`);
+      set = null;
+      return paint();
+    }
+    const h2 = pins.find((q) => Math.hypot(q.x - p[0], q.y - p[1]) < 22 * c.d);
+    pop.hidden = !h2;
+    if (h2) {
+      pop.replaceChildren(
+        h('b', h2.l.length + (h2.l.length > 1 ? ' photos here' : ' photo here')),
+        h(
+          'div.pr3',
+          h2.l.slice(0, 6).map((r) => {
+            const im = h('img', { alt: r.name, onclick: () => emit('goto', r) });
+            thumbURL(r).then((u) => {
+              im.src = u || '';
+            });
+            return im;
+          }),
+        ),
+        tbtn('Show in library', () => {
+          go({ type: 'ids', ids: h2.l.map((r) => r.id), name: 'On the map' });
+          emit('view', 'library');
+        }),
+      );
+    }
+  };
+  c.onwheel = (e) => {
+    e.preventDefault();
+    zoom(Math.exp(-e.deltaY * 0.002), at(e));
+  };
+  const n = [...lib.photos.values()].filter((r) => r.gps).length;
+  root.replaceChildren(
+    h(
+      'div.vh',
+      back(),
+      h('b', set ? 'Tap the place this was taken' : 'Map'),
+      h('span.sp'),
+      btn('zoom-in', 'Zoom in', () => zoom(1.6, [c.width / 2, c.height / 2])),
+      btn('zoom-out', 'Zoom out', () => zoom(1 / 1.6, [c.width / 2, c.height / 2])),
+    ),
+    h(
+      'div.mapb',
+      c,
+      pop,
+      !n &&
+        !set &&
+        h(
+          'p.mnote',
+          'No photos have a location yet. Photos from a phone usually bring one. You can also open Info on any photo and choose Set on map.',
+        ),
+    ),
+  );
+  new ResizeObserver(paint).observe(c);
+  paint();
 }
 
 // ---------- slideshow ----------
 export function slideshow(rs) {
-  let i = -1, t = 0, play = true, sec = lib.settings.slSec || 5; const a = h('div.sl0'), bar = h('div.slb', btn('chevron-left', 'Previous', () => step(-1)), btn('pause', 'Pause', e => { play = !play; e.currentTarget.replaceChildren(icon(play ? 'pause' : 'play')); play ? step(1) : clearTimeout(t); }), btn('chevron-right', 'Next', () => step(1)), h('select', { 'aria-label': 'Seconds per photo', onchange: e => { sec = lib.settings.slSec = +e.target.value; saveKV('settings'); } }, [2, 3, 5, 8, 12].map(s => h('option', { value: s, selected: s === sec }, s + ' s'))), btn('type', 'Titles', () => el.classList.toggle('nt')), btn('x', 'Close', () => close())), el = h('div.show', { tabIndex: 0 }, a, bar); const cache = new Map(); const get = r => { if (!cache.has(r.id)) cache.set(r.id, renderCanvas(r, Math.min(2560, Math.max(innerWidth, innerHeight) * Math.min(2, devicePixelRatio))).catch(() => null)); if (cache.size > 4) cache.delete(cache.keys().next().value); return cache.get(r.id); };
-  async function step(d) { clearTimeout(t); i = (i + d + rs.length) % rs.length; const k = i, c = await get(rs[k]); if (k !== i || !el.isConnected) return; const s = h('figure', c || '', h('figcaption', rs[k].title || rs[k].name)); s.style.setProperty('--kb', (matchMedia('(prefers-reduced-motion:reduce)').matches ? 0 : sec + 2) + 's'); s.classList.add(k % 2 ? 'k1' : 'k2'); const old = [...a.children]; a.append(s); setTimeout(() => old.forEach(o => o.remove()), 1000); get(rs[(k + 1) % rs.length]); if (play) t = setTimeout(() => step(1), sec * 1000); } const key = e => { if (e.key === 'Escape') close(); if (e.key === 'ArrowRight' || e.key === ' ') step(1); if (e.key === 'ArrowLeft') step(-1); e.stopPropagation(); }; function close() { clearTimeout(t); el.remove(); document.exitFullscreen?.().catch(() => { }); } el.addEventListener('keydown', key); document.body.append(el); el.focus(); el.requestFullscreen?.().catch(() => { }); step(1);
+  let i = -1,
+    t = 0,
+    play = true,
+    sec = lib.settings.slSec || 5;
+  const a = h('div.sl0'),
+    bar = h(
+      'div.slb',
+      btn('chevron-left', 'Previous', () => step(-1)),
+      btn('pause', 'Pause', (e) => {
+        play = !play;
+        e.currentTarget.replaceChildren(icon(play ? 'pause' : 'play'));
+        play ? step(1) : clearTimeout(t);
+      }),
+      btn('chevron-right', 'Next', () => step(1)),
+      h(
+        'select',
+        {
+          'aria-label': 'Seconds per photo',
+          onchange: (e) => {
+            sec = lib.settings.slSec = +e.target.value;
+            saveKV('settings');
+          },
+        },
+        [2, 3, 5, 8, 12].map((s) => h('option', { value: s, selected: s === sec }, s + ' s')),
+      ),
+      btn('type', 'Titles', () => el.classList.toggle('nt')),
+      btn('x', 'Close', () => close()),
+    ),
+    el = h('div.show', { tabIndex: 0 }, a, bar);
+  const cache = new Map();
+  const get = (r) => {
+    if (!cache.has(r.id))
+      cache.set(
+        r.id,
+        renderCanvas(r, Math.min(2560, Math.max(innerWidth, innerHeight) * Math.min(2, devicePixelRatio))).catch(() => null),
+      );
+    if (cache.size > 4) cache.delete(cache.keys().next().value);
+    return cache.get(r.id);
+  };
+  async function step(d) {
+    clearTimeout(t);
+    i = (i + d + rs.length) % rs.length;
+    const k = i,
+      c = await get(rs[k]);
+    if (k !== i || !el.isConnected) return;
+    const s = h('figure', c || '', h('figcaption', rs[k].title || rs[k].name));
+    s.style.setProperty('--kb', (matchMedia('(prefers-reduced-motion:reduce)').matches ? 0 : sec + 2) + 's');
+    s.classList.add(k % 2 ? 'k1' : 'k2');
+    const old = [...a.children];
+    a.append(s);
+    setTimeout(() => old.forEach((o) => o.remove()), 1000);
+    get(rs[(k + 1) % rs.length]);
+    if (play) t = setTimeout(() => step(1), sec * 1000);
+  }
+  const key = (e) => {
+    if (e.key === 'Escape') close();
+    if (e.key === 'ArrowRight' || e.key === ' ') step(1);
+    if (e.key === 'ArrowLeft') step(-1);
+    e.stopPropagation();
+  };
+  function close() {
+    clearTimeout(t);
+    el.remove();
+    document.exitFullscreen?.().catch(() => {});
+  }
+  el.addEventListener('keydown', key);
+  document.body.append(el);
+  el.focus();
+  el.requestFullscreen?.().catch(() => {});
+  step(1);
 }
 
 // ---------- PDF ----------
-class PDF { constructor() { this.o = [null, null, null]; this.pages = []; } add(x) { this.o.push(x); return this.o.length; } img(b, w, h2) { return this.add([`<</Type/XObject/Subtype/Image/Width ${w}/Height ${h2}/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length ${b.length}>>\nstream\n`, b, '\nendstream']); }
-  page(w, h2, items, bg) { let s = bg ? `${bg.join(' ')} rg 0 0 ${w} ${h2} re f\n` : ''; const X = []; for (const i of items) { if (i.img) { X.push(`/I${i.img} ${i.img} 0 R`); s += `q ${i.w.toFixed(2)} 0 0 ${i.h.toFixed(2)} ${i.x.toFixed(2)} ${(h2 - i.y - i.h).toFixed(2)} cm /I${i.img} Do Q\n`; } else if (i.line) s += `.6 G .4 w ${i.line.map((v, k) => k % 2 ? h2 - v : v).map(v => v.toFixed(1)).join(' ').replace(/^(\S+ \S+) /, '$1 m ')} l S\n`; else { const t = String(i.text).replace(/[^\x20-\x7e\xa0-\xff]/g, '?').replace(/[\\()]/g, '\\$&'), sw = i.text.length * i.s * .5; s += `BT /F1 ${i.s} Tf ${(i.c || [.15, .15, .15]).join(' ')} rg ${(i.a === 'c' ? i.x - sw / 2 : i.x).toFixed(1)} ${(h2 - i.y).toFixed(1)} Td (${t}) Tj ET\n`; } } const lat = Uint8Array.from(s, c => c.charCodeAt(0)), c = this.add([`<</Length ${lat.length}>>\nstream\n`, lat, '\nendstream']); this.pages.push(this.add([`<</Type/Page/Parent 2 0 R/MediaBox[0 0 ${w} ${h2}]/Resources<</Font<</F1 3 0 R>>/XObject<<${X.join(' ')}>>>>/Contents ${c} 0 R>>`])); }
-  blob() { this.o[0] = ['<</Type/Catalog/Pages 2 0 R>>']; this.o[1] = [`<</Type/Pages/Count ${this.pages.length}/Kids[${this.pages.map(p => p + ' 0 R').join(' ')}]>>`]; this.o[2] = ['<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>']; const te = new TextEncoder(), out = [te.encode('%PDF-1.4\n')]; let p = out[0].length; const off = []; const w = x => { const b = typeof x === 'string' ? te.encode(x) : x; out.push(b); p += b.length; }; this.o.forEach((x, i) => { off.push(p); w(`${i + 1} 0 obj\n`); x.forEach(w); w('\nendobj\n'); }); const xr = p; w(`xref\n0 ${off.length + 1}\n0000000000 65535 f \n${off.map(v => String(v).padStart(10, '0') + ' 00000 n \n').join('')}trailer\n<</Size ${off.length + 1}/Root 1 0 R>>\nstartxref\n${xr}\n%%EOF`); return new Blob(out, { type: 'application/pdf' }); } }
-const PAPER = { Letter: [612, 792], A4: [595, 842], A3: [842, 1191], '4 × 6 in': [288, 432], '5 × 7 in': [360, 504], '8 × 10 in': [576, 720], '12 × 12 in': [864, 864] };
-async function pdfImg(pdf, r, wpt, hpt, fill, dpi) { const c0 = await renderCanvas(r, Math.min(6000, Math.max(wpt, hpt) / 72 * dpi * (fill ? 1.4 : 1))); let c = c0; const ar = wpt / hpt, a = c0.width / c0.height; if (fill) { const w = a > ar ? c0.height * ar : c0.width, hh = a > ar ? c0.height : c0.width / ar; c = canvas(w, hh); c.getContext('2d').drawImage(c0, (w - c0.width) / 2, (hh - c0.height) / 2); } const b = new Uint8Array(await (await toBlob(c, 'image/jpeg', .92)).arrayBuffer()), id = pdf.img(b, c.width, c.height), q = c.width / c.height; const w = fill ? wpt : Math.min(wpt, hpt * q), hh = fill ? hpt : w / q; return { img: id, w, h: hh, dx: (wpt - w) / 2, dy: (hpt - hh) / 2 }; }
-const selF = (l, o, k, opts) => h('label.fl', l, h('select', { onchange: e => { const v = e.target.value; o[k] = isFinite(v) && v !== '' ? +v : v; } }, opts.map(v => { const [a, t] = Array.isArray(v) ? v : [v, v]; return h('option', { value: a, selected: String(o[k]) === String(a) }, t); })));
-const ck = (l, o, k) => h('label.ck', h('input', { type: 'checkbox', checked: o[k], onchange: e => { o[k] = e.target.checked; } }), l);
-function printDlg(rs) { const o = { paper: 'Letter', per: 1, land: false, margin: 36, fill: false, names: false, marks: false, dpi: 300 }; dialog(`Print ${rs.length} photo${rs.length > 1 ? 's' : ''}`, [h('p.hint', 'Makes a print-ready PDF. Open it and print from there.'), selF('Paper', o, 'paper', Object.keys(PAPER)), ck('Landscape page', o, 'land'), selF('Photos per page', o, 'per', [[1, '1'], [2, '2'], [4, '4'], [6, '6'], [9, '9'], [12, '12'], [20, '20 (contact sheet)'], [30, '30 (contact sheet)']]), selF('Margin', o, 'margin', [[0, 'None'], [18, '¼ inch'], [36, '½ inch'], [72, '1 inch']]), selF('Resolution', o, 'dpi', [[150, '150 dpi'], [300, '300 dpi']]), ck('Fill each space (crops the photo)', o, 'fill'), ck('File names', o, 'names'), ck('Cut lines', o, 'marks')], [{ label: 'Cancel' }, { label: 'Make PDF', primary: true, fn: () => { run(); } }]);
-  async function run() { let [W, H] = PAPER[o.paper]; if (o.land) [W, H] = [H, W]; const n = o.per; let cols = 1, best = 0; for (let c = 1; c <= n; c++) { const r = Math.ceil(n / c), s = Math.min((W - 2 * o.margin) / c / 1.2, (H - 2 * o.margin) / r); if (s > best) { best = s; cols = c; } } const rows = Math.ceil(n / cols), gap = n > 1 ? 8 : 0, cap = o.names ? 12 : 0, cw = (W - 2 * o.margin - gap * (cols - 1)) / cols, chh = (H - 2 * o.margin - gap * (rows - 1)) / rows - cap; const pdf = new PDF(); let items = [], k = 0; const res = await batch('Preparing pages', rs, async r => { const c = k % n % cols, y = Math.floor(k % n / cols), x0 = o.margin + c * (cw + gap), y0 = o.margin + y * (chh + cap + gap), m = await pdfImg(pdf, r, cw, chh, o.fill, o.dpi); items.push({ ...m, x: x0 + m.dx, y: y0 + m.dy }); if (o.names) items.push({ text: r.name, x: x0 + cw / 2, y: y0 + chh + 10, s: 7, a: 'c' }); if (o.marks) items.push(...[[x0, y0], [x0 + cw, y0], [x0, y0 + chh], [x0 + cw, y0 + chh]].map(([a, b]) => ({ line: [a - 6, b, a + 6, b] }))); k++; if (k % n === 0) { pdf.page(W, H, items); items = []; } }); if (items.length) pdf.page(W, H, items); if (res.done) save('latent-print.pdf', pdf.blob()); } }
-function bookDlg(rs) { const o = { title: 'Photo book', by: lib.settings.copyright || '', size: '12 × 12 in', style: 'mixed', bg: 'white', caps: true }; const t = h('input', { type: 'text', value: o.title, oninput: e => { o.title = e.target.value; } }), b = h('input', { type: 'text', value: o.by, oninput: e => { o.by = e.target.value; } }); dialog(`Book from ${rs.length} photos`, [h('p.hint', 'The first photo becomes the cover. You get a PDF that photo-book printers accept.'), h('label.fl', 'Title', t), h('label.fl', 'By', b), selF('Page size', o, 'size', ['12 × 12 in', 'A4', 'Letter', '8 × 10 in']), selF('Layout', o, 'style', [['mixed', 'Mixed'], ['full', 'One photo to the edge'], ['framed', 'One framed photo'], ['two', 'Two per page']]), selF('Paper color', o, 'bg', [['white', 'White'], ['black', 'Black'], ['cream', 'Cream']]), ck('Captions from photo titles', o, 'caps')], [{ label: 'Cancel' }, { label: 'Make book', primary: true, fn: () => { run(); } }]);
-  async function run() { const [W, H] = PAPER[o.size], pdf = new PDF(), bg = { white: [1, 1, 1], black: [.06, .06, .06], cream: [.97, .95, .9] }[o.bg], ink = o.bg === 'black' ? [.9, .9, .9] : [.15, .15, .15], M = W * .09; const cap = (r, x, y) => o.caps && r.title ? [{ text: r.title, x, y, s: 10, a: 'c', c: ink }] : []; const c = await pdfImg(pdf, rs[0], W, H * .78, true, 250); pdf.page(W, H, [{ ...c, x: 0, y: 0 }, { text: o.title, x: M, y: H * .88, s: 30, c: ink }, { text: o.by, x: M, y: H * .92, s: 13, c: ink }], bg); const q = rs.slice(1); let i = 0, n = 0; const units = []; while (i < q.length) { const st = o.style === 'mixed' ? ['full', 'framed', 'two'][n % 3] : o.style; const k = st === 'two' && q.length - i > 1 ? 2 : 1; units.push([st === 'two' && k === 1 ? 'framed' : st, q.slice(i, i + k)]); i += k; n++; }
-    await batch('Laying out the book', units, async ([st, l]) => { if (st === 'full') { const m = await pdfImg(pdf, l[0], W, H, true, 250); pdf.page(W, H, [{ ...m, x: 0, y: 0 }], bg); } else if (st === 'framed') { const m = await pdfImg(pdf, l[0], W - 2 * M, H - 2.6 * M, false, 250); pdf.page(W, H, [{ ...m, x: M + m.dx, y: M + m.dy }, ...cap(l[0], W / 2, M + m.dy + m.h + 20)], bg); } else { const hh = (H - 2.5 * M) / 2, its = []; for (let k = 0; k < 2; k++) { const m = await pdfImg(pdf, l[k], W - 2 * M, hh, false, 250); its.push({ ...m, x: M + m.dx, y: M + k * (hh + M * .5) + m.dy }); } pdf.page(W, H, its, bg); } }); save((o.title.replace(/[^\w -]+/g, '') || 'book') + '.pdf', pdf.blob()); } }
+class PDF {
+  constructor() {
+    this.o = [null, null, null];
+    this.pages = [];
+  }
+  add(x) {
+    this.o.push(x);
+    return this.o.length;
+  }
+  img(b, w, h2) {
+    return this.add([
+      `<</Type/XObject/Subtype/Image/Width ${w}/Height ${h2}/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length ${b.length}>>\nstream\n`,
+      b,
+      '\nendstream',
+    ]);
+  }
+  page(w, h2, items, bg) {
+    let s = bg ? `${bg.join(' ')} rg 0 0 ${w} ${h2} re f\n` : '';
+    const X = [];
+    for (const i of items) {
+      if (i.img) {
+        X.push(`/I${i.img} ${i.img} 0 R`);
+        s += `q ${i.w.toFixed(2)} 0 0 ${i.h.toFixed(2)} ${i.x.toFixed(2)} ${(h2 - i.y - i.h).toFixed(2)} cm /I${i.img} Do Q\n`;
+      } else if (i.line)
+        s += `.6 G .4 w ${i.line
+          .map((v, k) => (k % 2 ? h2 - v : v))
+          .map((v) => v.toFixed(1))
+          .join(' ')
+          .replace(/^(\S+ \S+) /, '$1 m ')} l S\n`;
+      else {
+        const t = String(i.text)
+            .replace(/[^\x20-\x7e\xa0-\xff]/g, '?')
+            .replace(/[\\()]/g, '\\$&'),
+          sw = i.text.length * i.s * 0.5;
+        s += `BT /F1 ${i.s} Tf ${(i.c || [0.15, 0.15, 0.15]).join(' ')} rg ${(i.a === 'c' ? i.x - sw / 2 : i.x).toFixed(1)} ${(h2 - i.y).toFixed(1)} Td (${t}) Tj ET\n`;
+      }
+    }
+    const lat = Uint8Array.from(s, (c) => c.charCodeAt(0)),
+      c = this.add([`<</Length ${lat.length}>>\nstream\n`, lat, '\nendstream']);
+    this.pages.push(
+      this.add([
+        `<</Type/Page/Parent 2 0 R/MediaBox[0 0 ${w} ${h2}]/Resources<</Font<</F1 3 0 R>>/XObject<<${X.join(' ')}>>>>/Contents ${c} 0 R>>`,
+      ]),
+    );
+  }
+  blob() {
+    this.o[0] = ['<</Type/Catalog/Pages 2 0 R>>'];
+    this.o[1] = [`<</Type/Pages/Count ${this.pages.length}/Kids[${this.pages.map((p) => p + ' 0 R').join(' ')}]>>`];
+    this.o[2] = ['<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>'];
+    const te = new TextEncoder(),
+      out = [te.encode('%PDF-1.4\n')];
+    let p = out[0].length;
+    const off = [];
+    const w = (x) => {
+      const b = typeof x === 'string' ? te.encode(x) : x;
+      out.push(b);
+      p += b.length;
+    };
+    this.o.forEach((x, i) => {
+      off.push(p);
+      w(`${i + 1} 0 obj\n`);
+      x.forEach(w);
+      w('\nendobj\n');
+    });
+    const xr = p;
+    w(
+      `xref\n0 ${off.length + 1}\n0000000000 65535 f \n${off.map((v) => String(v).padStart(10, '0') + ' 00000 n \n').join('')}trailer\n<</Size ${off.length + 1}/Root 1 0 R>>\nstartxref\n${xr}\n%%EOF`,
+    );
+    return new Blob(out, { type: 'application/pdf' });
+  }
+}
+const PAPER = {
+  Letter: [612, 792],
+  A4: [595, 842],
+  A3: [842, 1191],
+  '4 × 6 in': [288, 432],
+  '5 × 7 in': [360, 504],
+  '8 × 10 in': [576, 720],
+  '12 × 12 in': [864, 864],
+};
+async function pdfImg(pdf, r, wpt, hpt, fill, dpi) {
+  const c0 = await renderCanvas(r, Math.min(6000, (Math.max(wpt, hpt) / 72) * dpi * (fill ? 1.4 : 1)));
+  let c = c0;
+  const ar = wpt / hpt,
+    a = c0.width / c0.height;
+  if (fill) {
+    const w = a > ar ? c0.height * ar : c0.width,
+      hh = a > ar ? c0.height : c0.width / ar;
+    c = canvas(w, hh);
+    c.getContext('2d').drawImage(c0, (w - c0.width) / 2, (hh - c0.height) / 2);
+  }
+  const b = new Uint8Array(await (await toBlob(c, 'image/jpeg', 0.92)).arrayBuffer()),
+    id = pdf.img(b, c.width, c.height),
+    q = c.width / c.height;
+  const w = fill ? wpt : Math.min(wpt, hpt * q),
+    hh = fill ? hpt : w / q;
+  return { img: id, w, h: hh, dx: (wpt - w) / 2, dy: (hpt - hh) / 2 };
+}
+const selF = (l, o, k, opts) =>
+  h(
+    'label.fl',
+    l,
+    h(
+      'select',
+      {
+        onchange: (e) => {
+          const v = e.target.value;
+          o[k] = isFinite(v) && v !== '' ? +v : v;
+        },
+      },
+      opts.map((v) => {
+        const [a, t] = Array.isArray(v) ? v : [v, v];
+        return h('option', { value: a, selected: String(o[k]) === String(a) }, t);
+      }),
+    ),
+  );
+const ck = (l, o, k) =>
+  h(
+    'label.ck',
+    h('input', {
+      type: 'checkbox',
+      checked: o[k],
+      onchange: (e) => {
+        o[k] = e.target.checked;
+      },
+    }),
+    l,
+  );
+function printDlg(rs) {
+  const o = { paper: 'Letter', per: 1, land: false, margin: 36, fill: false, names: false, marks: false, dpi: 300 };
+  dialog(
+    `Print ${rs.length} photo${rs.length > 1 ? 's' : ''}`,
+    [
+      h('p.hint', 'Makes a print-ready PDF. Open it and print from there.'),
+      selF('Paper', o, 'paper', Object.keys(PAPER)),
+      ck('Landscape page', o, 'land'),
+      selF('Photos per page', o, 'per', [
+        [1, '1'],
+        [2, '2'],
+        [4, '4'],
+        [6, '6'],
+        [9, '9'],
+        [12, '12'],
+        [20, '20 (contact sheet)'],
+        [30, '30 (contact sheet)'],
+      ]),
+      selF('Margin', o, 'margin', [
+        [0, 'None'],
+        [18, '¼ inch'],
+        [36, '½ inch'],
+        [72, '1 inch'],
+      ]),
+      selF('Resolution', o, 'dpi', [
+        [150, '150 dpi'],
+        [300, '300 dpi'],
+      ]),
+      ck('Fill each space (crops the photo)', o, 'fill'),
+      ck('File names', o, 'names'),
+      ck('Cut lines', o, 'marks'),
+    ],
+    [
+      { label: 'Cancel' },
+      {
+        label: 'Make PDF',
+        primary: true,
+        fn: () => {
+          run();
+        },
+      },
+    ],
+  );
+  async function run() {
+    let [W, H] = PAPER[o.paper];
+    if (o.land) [W, H] = [H, W];
+    const n = o.per;
+    let cols = 1,
+      best = 0;
+    for (let c = 1; c <= n; c++) {
+      const r = Math.ceil(n / c),
+        s = Math.min((W - 2 * o.margin) / c / 1.2, (H - 2 * o.margin) / r);
+      if (s > best) {
+        best = s;
+        cols = c;
+      }
+    }
+    const rows = Math.ceil(n / cols),
+      gap = n > 1 ? 8 : 0,
+      cap = o.names ? 12 : 0,
+      cw = (W - 2 * o.margin - gap * (cols - 1)) / cols,
+      chh = (H - 2 * o.margin - gap * (rows - 1)) / rows - cap;
+    const pdf = new PDF();
+    let items = [],
+      k = 0;
+    const res = await batch('Preparing pages', rs, async (r) => {
+      const c = (k % n) % cols,
+        y = Math.floor((k % n) / cols),
+        x0 = o.margin + c * (cw + gap),
+        y0 = o.margin + y * (chh + cap + gap),
+        m = await pdfImg(pdf, r, cw, chh, o.fill, o.dpi);
+      items.push({ ...m, x: x0 + m.dx, y: y0 + m.dy });
+      if (o.names) items.push({ text: r.name, x: x0 + cw / 2, y: y0 + chh + 10, s: 7, a: 'c' });
+      if (o.marks)
+        items.push(
+          ...[
+            [x0, y0],
+            [x0 + cw, y0],
+            [x0, y0 + chh],
+            [x0 + cw, y0 + chh],
+          ].map(([a, b]) => ({ line: [a - 6, b, a + 6, b] })),
+        );
+      k++;
+      if (k % n === 0) {
+        pdf.page(W, H, items);
+        items = [];
+      }
+    });
+    if (items.length) pdf.page(W, H, items);
+    if (res.done) save('latent-print.pdf', pdf.blob());
+  }
+}
+function bookDlg(rs) {
+  const o = { title: 'Photo book', by: lib.settings.copyright || '', size: '12 × 12 in', style: 'mixed', bg: 'white', caps: true };
+  const t = h('input', {
+      type: 'text',
+      value: o.title,
+      oninput: (e) => {
+        o.title = e.target.value;
+      },
+    }),
+    b = h('input', {
+      type: 'text',
+      value: o.by,
+      oninput: (e) => {
+        o.by = e.target.value;
+      },
+    });
+  dialog(
+    `Book from ${rs.length} photos`,
+    [
+      h('p.hint', 'The first photo becomes the cover. You get a PDF that photo-book printers accept.'),
+      h('label.fl', 'Title', t),
+      h('label.fl', 'By', b),
+      selF('Page size', o, 'size', ['12 × 12 in', 'A4', 'Letter', '8 × 10 in']),
+      selF('Layout', o, 'style', [
+        ['mixed', 'Mixed'],
+        ['full', 'One photo to the edge'],
+        ['framed', 'One framed photo'],
+        ['two', 'Two per page'],
+      ]),
+      selF('Paper color', o, 'bg', [
+        ['white', 'White'],
+        ['black', 'Black'],
+        ['cream', 'Cream'],
+      ]),
+      ck('Captions from photo titles', o, 'caps'),
+    ],
+    [
+      { label: 'Cancel' },
+      {
+        label: 'Make book',
+        primary: true,
+        fn: () => {
+          run();
+        },
+      },
+    ],
+  );
+  async function run() {
+    const [W, H] = PAPER[o.size],
+      pdf = new PDF(),
+      bg = { white: [1, 1, 1], black: [0.06, 0.06, 0.06], cream: [0.97, 0.95, 0.9] }[o.bg],
+      ink = o.bg === 'black' ? [0.9, 0.9, 0.9] : [0.15, 0.15, 0.15],
+      M = W * 0.09;
+    const cap = (r, x, y) => (o.caps && r.title ? [{ text: r.title, x, y, s: 10, a: 'c', c: ink }] : []);
+    const c = await pdfImg(pdf, rs[0], W, H * 0.78, true, 250);
+    pdf.page(
+      W,
+      H,
+      [
+        { ...c, x: 0, y: 0 },
+        { text: o.title, x: M, y: H * 0.88, s: 30, c: ink },
+        { text: o.by, x: M, y: H * 0.92, s: 13, c: ink },
+      ],
+      bg,
+    );
+    const q = rs.slice(1);
+    let i = 0,
+      n = 0;
+    const units = [];
+    while (i < q.length) {
+      const st = o.style === 'mixed' ? ['full', 'framed', 'two'][n % 3] : o.style;
+      const k = st === 'two' && q.length - i > 1 ? 2 : 1;
+      units.push([st === 'two' && k === 1 ? 'framed' : st, q.slice(i, i + k)]);
+      i += k;
+      n++;
+    }
+    await batch('Laying out the book', units, async ([st, l]) => {
+      if (st === 'full') {
+        const m = await pdfImg(pdf, l[0], W, H, true, 250);
+        pdf.page(W, H, [{ ...m, x: 0, y: 0 }], bg);
+      } else if (st === 'framed') {
+        const m = await pdfImg(pdf, l[0], W - 2 * M, H - 2.6 * M, false, 250);
+        pdf.page(W, H, [{ ...m, x: M + m.dx, y: M + m.dy }, ...cap(l[0], W / 2, M + m.dy + m.h + 20)], bg);
+      } else {
+        const hh = (H - 2.5 * M) / 2,
+          its = [];
+        for (let k = 0; k < 2; k++) {
+          const m = await pdfImg(pdf, l[k], W - 2 * M, hh, false, 250);
+          its.push({ ...m, x: M + m.dx, y: M + k * (hh + M * 0.5) + m.dy });
+        }
+        pdf.page(W, H, its, bg);
+      }
+    });
+    save((o.title.replace(/[^\w -]+/g, '') || 'book') + '.pdf', pdf.blob());
+  }
+}
 
 // ---------- web gallery ----------
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
-function galleryDlg(rs) { const o = { title: L.src.type === 'album' ? lib.albums.find(a => a.id === L.src.id)?.name || 'Gallery' : 'Gallery', px: 2048, theme: 'dark', dl: false, one: rs.length <= 30 }; dialog(`Web gallery from ${rs.length} photos`, [h('p.hint', 'A finished web page you can put on any web host, or open from the file.'), h('label.fl', 'Title', h('input', { type: 'text', value: o.title, oninput: e => { o.title = e.target.value; } })), selF('Photo size', o, 'px', [[1400, 'Small'], [2048, 'Medium'], [3200, 'Large']]), selF('Background', o, 'theme', [['dark', 'Dark'], ['light', 'Light']]), ck('One single file (best for up to 30 photos)', o, 'one'), ck('Let visitors download', o, 'dl')], [{ label: 'Cancel' }, { label: 'Make gallery', primary: true, fn: () => { run(); } }]);
-  async function run() { const files = [], it = []; let k = 0; const b64 = b => new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(b); }); await batch('Building gallery', rs, async r => { const c = await renderCanvas(r, o.px), s = Math.min(1, 700 / Math.max(c.width, c.height)), t = canvas(c.width * s, c.height * s); t.getContext('2d').drawImage(c, 0, 0, t.width, t.height); const big = await toBlob(c, 'image/jpeg', .86), sm = await toBlob(t, 'image/jpeg', .8), n = nameFor(r, '{n}-{name}', k++).replace(/[^\w.-]+/g, '-'); let a = `photos/${n}.jpg`, b = `thumbs/${n}.jpg`; if (o.one) { a = await b64(big); b = await b64(sm); } else files.push([a, big], [b, sm]); it.push({ a, b, w: c.width, h: c.height, t: r.title || '', c: r.caption || '' }); }); if (!it.length) return; const D = o.theme === 'dark'; const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(o.title)}</title><style>*{box-sizing:border-box}body{margin:0;background:${D ? '#151516' : '#fafafa'};color:${D ? '#eee' : '#222'};font:16px/1.5 system-ui,sans-serif}h1{font-weight:600;font-size:clamp(24px,5vw,40px);margin:0;padding:8vh 16px 4vh;max-width:1600px}main{display:flex;flex-wrap:wrap;gap:6px;padding:0 6px 10vh}main a{flex:var(--r) 1 calc(var(--r)*260px);display:block;position:relative}main img{width:100%;height:100%;object-fit:cover;display:block}dialog{border:0;padding:0;background:#000e;width:100vw;height:100dvh;max-width:none;max-height:none;color:#eee}dialog img{width:100%;height:calc(100% - 64px);object-fit:contain}dialog p{margin:0;height:64px;display:flex;align-items:center;gap:16px;padding:0 16px}dialog p span{flex:1}button,dialog a{background:none;border:0;color:inherit;font:inherit;padding:10px;cursor:pointer}</style></head><body><h1>${esc(o.title)}</h1><main>${it.map((x, i) => `<a href="${x.a}" data-i="${i}" style="--r:${(x.w / x.h).toFixed(3)};aspect-ratio:${x.w}/${x.h}"><img src="${x.b}" alt="${esc(x.t)}" loading="lazy"></a>`).join('')}</main><dialog><img alt=""><p><span></span>${o.dl ? '<a download>Download</a>' : ''}<button data-d="-1">Previous</button><button data-d="1">Next</button><button data-d="0">Close</button></p></dialog><script>const A=[...document.querySelectorAll('main a')],T=${JSON.stringify(it.map(x => [x.t, x.c].filter(Boolean).join('. '))).replace(/</g, '\\u003c')},d=document.querySelector('dialog');let i=0;function s(n){i=(n+A.length)%A.length;d.querySelector('img').src=A[i].href;d.querySelector('span').textContent=T[i];const l=d.querySelector('a');if(l)l.href=A[i].href;d.open||d.showModal()}A.forEach((a,n)=>a.onclick=e=>{e.preventDefault();s(n)});d.onclick=e=>{const v=e.target.dataset.d;v==='0'?d.close():v&&s(i+ +v)};addEventListener('keydown',e=>{if(d.open)e.key==='ArrowRight'?s(i+1):e.key==='ArrowLeft'&&s(i-1)})</script></body></html>`; const f = new Blob([html], { type: 'text/html' }); if (o.one) save((o.title.replace(/[^\w -]+/g, '') || 'gallery') + '.html', f); else saveAll([['index.html', f], ...files], o.title.replace(/[^\w -]+/g, '') || 'gallery'); } }
-export function outputs() { const s = selected(), rs = s.length > 1 || app.view === 'develop' ? s : L.list; if (!rs.length) return toast('Nothing to show yet.'); const d = dialog(`${rs.length} photo${rs.length > 1 ? 's' : ''}`, h('div.qa', [['Slideshow', 'play', () => slideshow(rs)], ['Print or contact sheet', 'printer', () => printDlg(rs)], ['Photo book', 'book-open', () => bookDlg(rs)], ['Web gallery', 'globe', () => galleryDlg(rs)]].map(([n, i, f]) => h('button', { onclick: () => { d.close(); f(); } }, icon(i, 22), h('span', n))))); }
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+function galleryDlg(rs) {
+  const o = {
+    title: L.src.type === 'album' ? lib.albums.find((a) => a.id === L.src.id)?.name || 'Gallery' : 'Gallery',
+    px: 2048,
+    theme: 'dark',
+    dl: false,
+    one: rs.length <= 30,
+  };
+  dialog(
+    `Web gallery from ${rs.length} photos`,
+    [
+      h('p.hint', 'A finished web page you can put on any web host, or open from the file.'),
+      h(
+        'label.fl',
+        'Title',
+        h('input', {
+          type: 'text',
+          value: o.title,
+          oninput: (e) => {
+            o.title = e.target.value;
+          },
+        }),
+      ),
+      selF('Photo size', o, 'px', [
+        [1400, 'Small'],
+        [2048, 'Medium'],
+        [3200, 'Large'],
+      ]),
+      selF('Background', o, 'theme', [
+        ['dark', 'Dark'],
+        ['light', 'Light'],
+      ]),
+      ck('One single file (best for up to 30 photos)', o, 'one'),
+      ck('Let visitors download', o, 'dl'),
+    ],
+    [
+      { label: 'Cancel' },
+      {
+        label: 'Make gallery',
+        primary: true,
+        fn: () => {
+          run();
+        },
+      },
+    ],
+  );
+  async function run() {
+    const files = [],
+      it = [];
+    let k = 0;
+    const b64 = (b) =>
+      new Promise((r) => {
+        const f = new FileReader();
+        f.onload = () => r(f.result);
+        f.readAsDataURL(b);
+      });
+    await batch('Building gallery', rs, async (r) => {
+      const c = await renderCanvas(r, o.px),
+        s = Math.min(1, 700 / Math.max(c.width, c.height)),
+        t = canvas(c.width * s, c.height * s);
+      t.getContext('2d').drawImage(c, 0, 0, t.width, t.height);
+      const big = await toBlob(c, 'image/jpeg', 0.86),
+        sm = await toBlob(t, 'image/jpeg', 0.8),
+        n = nameFor(r, '{n}-{name}', k++).replace(/[^\w.-]+/g, '-');
+      let a = `photos/${n}.jpg`,
+        b = `thumbs/${n}.jpg`;
+      if (o.one) {
+        a = await b64(big);
+        b = await b64(sm);
+      } else files.push([a, big], [b, sm]);
+      it.push({ a, b, w: c.width, h: c.height, t: r.title || '', c: r.caption || '' });
+    });
+    if (!it.length) return;
+    const D = o.theme === 'dark';
+    const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(o.title)}</title><style>*{box-sizing:border-box}body{margin:0;background:${D ? '#151516' : '#fafafa'};color:${D ? '#eee' : '#222'};font:16px/1.5 system-ui,sans-serif}h1{font-weight:600;font-size:clamp(24px,5vw,40px);margin:0;padding:8vh 16px 4vh;max-width:1600px}main{display:flex;flex-wrap:wrap;gap:6px;padding:0 6px 10vh}main a{flex:var(--r) 1 calc(var(--r)*260px);display:block;position:relative}main img{width:100%;height:100%;object-fit:cover;display:block}dialog{border:0;padding:0;background:#000e;width:100vw;height:100dvh;max-width:none;max-height:none;color:#eee}dialog img{width:100%;height:calc(100% - 64px);object-fit:contain}dialog p{margin:0;height:64px;display:flex;align-items:center;gap:16px;padding:0 16px}dialog p span{flex:1}button,dialog a{background:none;border:0;color:inherit;font:inherit;padding:10px;cursor:pointer}</style></head><body><h1>${esc(o.title)}</h1><main>${it.map((x, i) => `<a href="${x.a}" data-i="${i}" style="--r:${(x.w / x.h).toFixed(3)};aspect-ratio:${x.w}/${x.h}"><img src="${x.b}" alt="${esc(x.t)}" loading="lazy"></a>`).join('')}</main><dialog><img alt=""><p><span></span>${o.dl ? '<a download>Download</a>' : ''}<button data-d="-1">Previous</button><button data-d="1">Next</button><button data-d="0">Close</button></p></dialog><script>const A=[...document.querySelectorAll('main a')],T=${JSON.stringify(it.map((x) => [x.t, x.c].filter(Boolean).join('. '))).replace(/</g, '\\u003c')},d=document.querySelector('dialog');let i=0;function s(n){i=(n+A.length)%A.length;d.querySelector('img').src=A[i].href;d.querySelector('span').textContent=T[i];const l=d.querySelector('a');if(l)l.href=A[i].href;d.open||d.showModal()}A.forEach((a,n)=>a.onclick=e=>{e.preventDefault();s(n)});d.onclick=e=>{const v=e.target.dataset.d;v==='0'?d.close():v&&s(i+ +v)};addEventListener('keydown',e=>{if(d.open)e.key==='ArrowRight'?s(i+1):e.key==='ArrowLeft'&&s(i-1)})</script></body></html>`;
+    const f = new Blob([html], { type: 'text/html' });
+    if (o.one) save((o.title.replace(/[^\w -]+/g, '') || 'gallery') + '.html', f);
+    else saveAll([['index.html', f], ...files], o.title.replace(/[^\w -]+/g, '') || 'gallery');
+  }
+}
+export function outputs() {
+  const s = selected(),
+    rs = s.length > 1 || app.view === 'develop' ? s : L.list;
+  if (!rs.length) return toast('Nothing to show yet.');
+  const d = dialog(
+    `${rs.length} photo${rs.length > 1 ? 's' : ''}`,
+    h(
+      'div.qa',
+      [
+        ['Slideshow', 'play', () => slideshow(rs)],
+        ['Print or contact sheet', 'printer', () => printDlg(rs)],
+        ['Photo book', 'book-open', () => bookDlg(rs)],
+        ['Web gallery', 'globe', () => galleryDlg(rs)],
+      ].map(([n, i, f]) =>
+        h(
+          'button',
+          {
+            onclick: () => {
+              d.close();
+              f();
+            },
+          },
+          icon(i, 22),
+          h('span', n),
+        ),
+      ),
+    ),
+  );
+}

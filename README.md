@@ -50,4 +50,4 @@ Under Settings > AI you can add your own Google, OpenAI or Anthropic key for gen
 | `models/`, `looks/` | AI models and film looks, stored as base64 JSON |
 | `data/`, `photos/`, `vendor/`, `fonts/` | Lens and map data, sample photos, libraries, typeface |
 
-Credits and licences for third-party material are in [CREDITS.md](CREDITS.md).
+To work on the code, read [CONTRIBUTING.md](CONTRIBUTING.md). Credits and licences for third-party material are in [CREDITS.md](CREDITS.md).

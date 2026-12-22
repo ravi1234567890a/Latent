@@ -1,0 +1,62 @@
+# Working on Latent
+
+Many branches are open at once, so small, separate changes matter more than anything else.
+
+## Branches
+
+1. Branch from the latest `main` as `improve/<area>`. Do not push to `main`.
+2. Before handing over, `git fetch`, merge `origin/main` into your branch, and run the smoke test.
+3. Tell the owner the branch name, what changed for the user, and what you tested. Keep each hand-over to one improvement or a few related ones. Several small hand-overs are better than one large one.
+
+The photo owner merges everything outside `video/`. The video owner merges `video/`.
+
+## Where to work
+
+"Main files" are yours to change freely. In a shared file, only touch the part named.
+
+| Area | Main files | Parts of shared files |
+| --- | --- | --- |
+| RAW and color accuracy | `js/decode.js`, `vendor/libraw/` | `wbMatrix`, `calMatrix` in `engine.js` |
+| Light and curves | new `js/light-*.js` | tone and curve code in `engine.js` and `shaders.js`; Light and Curve sections in `panels.js`; `autoTone` in `recipes.js` |
+| Color grading | new `js/color-*.js` | HSL, point color and grading code in `engine.js` and `shaders.js`; Color sections in `panels.js`; `autoWB`, `matchLook` in `recipes.js` |
+| Masking | `js/ai.js`, `js/ai-worker.js` | Masks tool in `panels.js`; brush and overlay in `stage.js` |
+| Retouching | `js/heal.js`, `js/heal-worker.js` | Retouch tool in `panels.js`; `openEyes` in `dialogs.js` |
+| Sharpening and noise | new `js/detail-*.js` | Detail code in `engine.js` and `shaders.js`; Detail section in `panels.js`; `upscaleDlg` in `dialogs.js` |
+| Crop and lens | `js/geometry.js`, `data/lenses.json` | Crop tool in `panels.js` and `stage.js`; `solveUpright` in `merge.js` |
+| Presets | `js/recipes.js`, `looks/`, `data/luts.json` | Presets tool in `panels.js` |
+| Library and search | `js/library.js`, `js/views.js` | `compare`, `duplicates` in `dialogs.js` |
+| Import, export and sharing | `js/export.js`, `js/connect.js`, `js/merge.js` | import, export and merge dialogs in `dialogs.js` |
+| Phone layout and design | `css/app.css`, `index.html` | markup in any file, kept to small edits |
+| Speed and reliability | `js/store.js`, `js/core.js` | render scheduling in `engine.js` and `stage.js` |
+
+Ask the photo owner before you:
+
+- change `js/main.js`, `js/params.js`, `js/util.js` or `index.html` in more than a few lines
+- rename or remove an exported function
+- change what is saved in the browser's database, or the meaning of an existing setting. Photos people have already edited must look the same after an update.
+- add a file over 5 MB or a new dependency
+
+Put new code in a new module and import it where it is needed. Two branches adding a block to the same long file is the most common conflict.
+
+`js/icons.js` holds only the Lucide icons in use. Add one by copying its inner SVG from the `lucide-static` package.
+
+## Rules
+
+- **Nothing generated.** Photos, looks, icons, sounds and models come from the web, with a licence that allows it. Add the source to `CREDITS.md` and to `data/credits.json`.
+- **Free and local.** Everything works without a key or an account. Paid AI is optional, through the user's own key.
+- **Phone first.** Check every change at 390 px wide as well as on desktop. Touch targets are at least 44 px.
+- **Hosted page limits.** The app also runs as a hosted page that blocks `alert`, `confirm`, `prompt`, `window.open`, `<a download>` and requests to other sites. Use `confirmDlg`, `promptDlg` and `toast` from `util.js`, and `save` from `export.js`. Raw camera files and `.onnx` files are not served there, so they ship as base64 JSON.
+- **No secrets or personal photos.** This repository is public.
+- **Do not reformat files.** The code is formatted with Prettier, using `.prettierrc`. Format only what you changed.
+
+## Tests
+
+```
+npm i --no-save playwright-core     # only if it is not installed already
+node tests/run.mjs tests/smoke.js            # desktop
+node tests/run.mjs tests/smoke.js 390 800    # phone size
+```
+
+The runner starts its own server and uses Chrome (set `CHROME` if it is not at `/usr/bin/google-chrome`). Screenshots go to `tests/out/`. Look at them, because a passing script does not tell you whether an edit looks right.
+
+Add a script for your area as `tests/<area>.js`. `tests/pre.js` has helpers to open a photo, change settings, import files and add a mask.
