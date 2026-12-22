@@ -358,6 +358,18 @@ function fillIslands(a, N = 513) {
   }
   return o;
 }
+// Scene parts that cover at least half a percent of this photo, largest first.
+export async function sceneFound(E, s) {
+  const { cls, sky } = await sceneRaw(E, s),
+    n = {};
+  for (const v of cls) n[v] = (n[v] || 0) + 1;
+  let up = 0;
+  for (const v of sky) up += v > 0.5;
+  return Object.entries(SCENE)
+    .map(([k, d]) => [k, d.label, (k === 'sky' ? up : d.ids.reduce((a, i) => a + (n[i] || 0), 0)) / cls.length])
+    .filter((x) => x[2] > 0.005 && x[0] !== 'person')
+    .sort((a, b) => b[2] - a[2]);
+}
 export const scenePart = (E, s, part) =>
   cached(E, s, 'scene-' + part, async () => {
     const r = await sceneRaw(E, s),

@@ -913,7 +913,9 @@ export class Engine {
   stageKeys(s, p, rect, w, h, masks, tex) {
     const { masks: _, heals, guides, crop, ...rest } = p;
     // Noise and moiré inside masks are removed before the color step, so they are part of the base.
-    const clean = masks.map((m, i) => (m.p.nr || m.p.cnr || m.p.moire ? [tex[i]?.sig, m.opacity, m.p.nr, m.p.nrD, m.p.cnr, m.p.moire] : 0)).filter(Boolean);
+    const clean = masks
+      .map((m, i) => (m.p.nr || m.p.cnr || m.p.moire ? [tex[i]?.sig, m.opacity, m.p.nr, m.p.nrD, m.p.cnr, m.p.moire] : 0))
+      .filter(Boolean);
     return [
       JSON.stringify([s.id, s.ver, s.lensKey, !!s.lens, rect, w, h, rest, !!s.dn && !s.dirty?.length, clean]),
       ...masks.map((m, i) => JSON.stringify([m.id, tex[i]?.sig, m.opacity, m.blend, m.p, !!this.luts[m.p.look]])),
@@ -935,6 +937,32 @@ export class Engine {
   }
   maskTex(s, m, count = 1) {
     return buildMask(this, s, m, count)?.t || null;
+  }
+  // A point well inside a mask, for its pin on the photo.
+  maskCentre(s, m, count) {
+    const c = buildMask(this, s, m, count);
+    if (!c || c.centre !== undefined) return c?.centre || null;
+    const { w, h, d } = this.maskPixels(s, m, 32, 32, count);
+    let n = 0,
+      x = 0,
+      y = 0;
+    for (let i = 0; i < w * h; i++) {
+      const v = d[i * 4];
+      n += v;
+      x += v * (i % w);
+      y += v * ((i / w) | 0);
+    }
+    // The average can fall outside, so take the covered cell nearest to it.
+    let best = 1e9;
+    c.centre = null;
+    for (let i = 0; i < w * h; i++) {
+      const e = Math.hypot((i % w) - x / n, ((i / w) | 0) - y / n);
+      if (d[i * 4] > 127 && e < best) {
+        best = e;
+        c.centre = [((i % w) + 0.5) / w, (((i / w) | 0) + 0.5) / h];
+      }
+    }
+    return c.centre;
   }
   // A mask as 8-bit pixels, top row first. The value is in every colour channel.
   maskPixels(s, m, w, h, count) {
