@@ -112,79 +112,12 @@ export const bmpKey = (c) =>
           ? 'scene-' + c.type
           : null;
 export const isAI = (c) => !!bmpKey(c) && c.type !== 'brush';
-export function paintBrush(E, s, c) {
-  // strokes are kept as vectors, so masks copy cleanly to other photos
-  const k = Math.min(1, 1600 / Math.max(s.w, s.h)),
-    W = Math.round(s.w * k),
-    H = Math.round(s.h * k),
-    L = Math.max(W, H);
-  const out = canvas(W, H),
-    x = out.getContext('2d', { willReadFrequently: true });
-  x.fillStyle = '#000';
-  x.fillRect(0, 0, W, H);
-  for (const st of c.strokes || []) {
-    const t = canvas(W, H),
-      y = t.getContext('2d');
-    const r = st.r * L;
-    y.strokeStyle = y.fillStyle = st.erase ? '#000' : '#fff';
-    y.lineCap = y.lineJoin = 'round';
-    y.lineWidth = Math.max(1, r * 2 * (1 - (st.soft / 100) * 0.55));
-    y.beginPath();
-    st.pts.forEach(([a, b], i) => (i ? y.lineTo(a * W, b * H) : y.moveTo(a * W, b * H)));
-    if (st.pts.length === 1) y.lineTo(st.pts[0][0] * W + 0.01, st.pts[0][1] * H);
-    y.stroke();
-    x.globalAlpha = st.flow / 100;
-    x.filter = st.soft ? `blur(${((r * st.soft) / 100) * 0.42}px)` : 'none';
-    if (st.auto) limitToEdges(E, s, t, st);
-    x.drawImage(t, 0, 0);
-    x.filter = 'none';
-    x.globalAlpha = 1;
-  }
-  const d = x.getImageData(0, 0, W, H).data,
-    o = new Uint8Array(W * H);
-  for (let i = 0; i < o.length; i++) o[i] = d[i * 4];
-  E.setBitmap(s, c.bmp, o, W, H);
-  s.bitmaps[c.bmp].v = (c.strokes || []).length + ':' + (c.strokes?.at(-1)?.pts.length || 0);
-}
-function limitToEdges(E, s, t, st) {
-  // auto-mask: keep only colours close to where the stroke started
-  const pl = AI.plain(E, s),
-    W = t.width,
-    H = t.height,
-    x = t.getContext('2d', { willReadFrequently: true }),
-    q = canvas(W, H),
-    y = q.getContext('2d', { willReadFrequently: true });
-  y.drawImage(pl.c, 0, 0, W, H);
-  const g = y.getImageData(0, 0, W, H).data,
-    im = x.getImageData(0, 0, W, H),
-    d = im.data;
-  const refs = [];
-  const n = Math.min(24, st.pts.length);
-  for (let i = 0; i < n; i++) {
-    const [a, b] = st.pts[Math.floor((i * st.pts.length) / n)],
-      k = (clamp((b * H) | 0, 0, H - 1) * W + clamp((a * W) | 0, 0, W - 1)) * 4;
-    refs.push([g[k], g[k + 1], g[k + 2]]);
-  }
-  for (let i = 0; i < d.length; i += 4) {
-    if (!d[i + 3]) continue;
-    let m = 1e9;
-    for (const r of refs) {
-      const a = g[i] - r[0],
-        b = g[i + 1] - r[1],
-        c = g[i + 2] - r[2];
-      m = Math.min(m, a * a + b * b + c * c);
-    }
-    d[i + 3] *= clamp(1.6 - Math.sqrt(m) / 38);
-  }
-  x.putImageData(im, 0, 0);
-}
 export async function ensureComp(E, s, c) {
   const k = c.bmp || bmpKey(c);
   if (c.type === 'depth') return void (await AI.depth(E, s));
   if (!k) return;
   if (c.type === 'brush') {
-    const sig = (c.strokes || []).length + ':' + (c.strokes?.at(-1)?.pts.length || 0);
-    if (s.bitmaps[k]?.v !== sig) paintBrush(E, s, c);
+    if (c.strokes?.some((st) => st.auto)) AI.plain(E, s); // the engine paints strokes when it draws the mask
     return;
   }
   if (s.bitmaps[k]) return;

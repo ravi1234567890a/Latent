@@ -66,8 +66,9 @@ export function mountPanels(el) {
     if (app.view !== 'develop') return;
     if (t === 'recipe' && d === D.rec) {
       if (D.mask) {
+        const at = D.mask.comps.indexOf(D.comp); // keep the same part selected
         D.mask = d.p.masks.find((m) => m.id === D.mask.id) || null;
-        D.comp = null;
+        D.comp = D.mask?.comps[at] || null;
       }
       build();
       refresh();

@@ -175,16 +175,29 @@ export const FS = {
   maskComp:
     H +
     LAB +
-    `uniform sampler2D acc,bmp,src,dpt; uniform int kind,op; uniform bool inv; uniform vec4 a,b; uniform vec2 dims; uniform bool srgb;
+    `uniform sampler2D acc,bmp,src,dpt; uniform int kind,op; uniform bool inv; uniform vec4 a,b,more[4]; uniform int nMore; uniform vec2 dims; uniform float lod;
   void main(){ float m=0.; vec2 s=vec2(uv.x,uv.y); vec2 p=(s-.5)*dims; 
    if(kind==0) m=texture(bmp,s).r; 
    else if(kind==1){ vec2 p0=(a.xy-.5)*dims,p1=(a.zw-.5)*dims; vec2 d=p1-p0; float t=dot(p-p0,d)/max(dot(d,d),1e-6); m=1.-smoothstep(0.,1.,t); }
    else if(kind==2){ vec2 q=p-(a.xy-.5)*dims; float c=cos(b.x),n=sin(b.x); q=vec2(c*q.x+n*q.y,-n*q.x+c*q.y)/max(a.zw*max(dims.x,dims.y),1e-5); float r=length(q); m=1.-smoothstep(1.-b.y,1.+1e-3,r); }
-   else if(kind==3){ vec3 l=toLab(textureLod(src,s,1.).rgb); vec3 d=l-a.xyz; float r=mix(.02,.30,a.w); m=1.-smoothstep(r*.6,r*1.4,length(d*vec3(.45,1.6,1.6))); }
-   else if(kind==4||kind==5){ float x=kind==4?enc1(dot(textureLod(src,s,1.).rgb,LW)):texture(dpt,s).r; m=smoothstep(a.x-b.x-1e-4,a.x,x)*(1.-smoothstep(a.y,a.y+b.y+1e-4,x)); }
+   else if(kind==3){ vec3 l=toLab(textureLod(src,s,lod).rgb); vec3 z=vec3(.45,1.6,1.6); float d=length((l-a.xyz)*z); for(int i=0;i<nMore;i++) d=min(d,length((l-more[i].xyz)*z)); float r=mix(.02,.30,a.w); m=1.-smoothstep(r*.6,r*1.4,d); }
+   else if(kind==4||kind==5){ float x=kind==4?enc1(dot(textureLod(src,s,lod).rgb,LW)):texture(dpt,s).r; m=smoothstep(a.x-b.x-1e-4,a.x,x)*(1.-smoothstep(a.y,a.y+b.y+1e-4,x)); }
    else if(kind==6) m=1.;
    if(inv) m=1.-m; float A=texture(acc,uv).r; float r=op==0?max(A,m):op==1?A*(1.-m):A*m; o=vec4(r,r,r,1.); }`,
   maskEdge:
     H +
     `uniform sampler2D t; uniform float ed,soft; uniform bool inv; void main(){ float m=texture(t,uv).r; if(ed!=0.||soft>0.){ float c=.5-ed*.45; float w=max(soft*.5,.02); if(ed!=0.) m=mix(m,smoothstep(c-w,c+w,m),min(1.,abs(ed)*3.)); } if(inv)m=1.-m; o=vec4(m,m,m,1.); }`,
+  // Largest value in each 4 by 4 block, to find the area a mask covers.
+  maskMax:
+    H +
+    `uniform sampler2D t; void main(){ ivec2 q=ivec2(gl_FragCoord.xy)*4,z=textureSize(t,0)-1; float m=0.; for(int y=0;y<4;y++)for(int x=0;x<4;x++) m=max(m,texelFetch(t,min(q+ivec2(x,y),z),0).r); o=vec4(step(.0015,m)); }`,
+  // Smallest or largest value within a circle.
+  maskGrow:
+    H +
+    `uniform sampler2D t; uniform vec2 px; uniform float r,dir; void main(){ float m=texture(t,uv).r; for(int i=0;i<40;i++){ float a=float(i)*2.399963, d=i<20?1.:sqrt((float(i)-20.)/20.); float v=texture(t,uv+vec2(cos(a),sin(a))*d*r*px).r; m=dir>0.?max(m,v):min(m,v); } o=vec4(m); }`,
+  maskShow: H + `uniform sampler2D t; void main(){ o=vec4(vec3(texture(t,uv).r),1.); }`,
+  // A film look inside a mask.
+  maskLook:
+    H +
+    `uniform sampler2D t,mask; uniform sampler3D lut; uniform vec4 rect; uniform float amt; void main(){ vec4 c=texture(t,uv); float k=texture(mask,rect.xy+uv*rect.zw).r*amt; if(k<.001){o=c;return;} vec3 v=enc(max(c.rgb,0.)),z=clamp(v,0.,1.); vec3 l=texture(lut,z*31./32.+.5/32.).rgb; o=vec4(max(dec(mix(v,l+(v-z),k)),0.),c.a); }`,
 };
