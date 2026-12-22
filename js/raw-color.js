@@ -1,5 +1,5 @@
 // Color science for RAW files: from a camera's own channels to linear sRGB, and from there to the look of the camera's preview.
-import { loadJSON, clamp } from './util.js';
+import { loadJSON, loadScript, clamp } from './util.js';
 import { encS, decS, spline } from './engine.js';
 
 // ---------- 3x3 matrices, row by row ----------
@@ -71,23 +71,25 @@ const key = (s) =>
     .replace('corporation', '')
     .replace(/[^a-z0-9]+/g, ' ')
     .trim();
-const table = (s) => {
-  const b = atob(s),
-    a = new Int16Array(b.length / 2),
-    o = new Float32Array(a.length);
-  for (let i = 0; i < a.length; i++) a[i] = b.charCodeAt(i * 2) | (b.charCodeAt(i * 2 + 1) << 8);
-  for (let i = 0; i < a.length; i++) o[i] = a[i] / (i % 3 ? 10000 : 100);
-  return o;
-};
+// Unpacks what tools/pack-camera-profiles.py wrote.
+async function tables(p) {
+  await loadScript(new URL('../vendor/fflate.js', import.meta.url).href);
+  const b = fflate.unzlibSync(Uint8Array.from(atob(p.z), (c) => c.charCodeAt(0))),
+    n = b.length / 2,
+    a = new Int16Array(n),
+    o = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    a[i] = (b[i] | (b[n + i] << 8)) + (i > 2 ? a[i - 3] : 0);
+    o[i] = a[i] / (i % 3 ? 10000 : 100);
+  }
+  const k = p.d[0] * p.d[1] * (p.d[2] || 1) * 3;
+  return { ...p, hs1: o.subarray(0, k), hs2: n > k ? o.subarray(k) : undefined };
+}
 export async function bundledProfile(info) {
   try {
-    const ix = await loadJSON('data/cameras/index.json'),
-      n = ix[key(`${info.nmake} ${info.nmodel}`)] || ix[key(`${info.make} ${info.model}`)] || ix[key(info.model)];
-    if (!n) return null;
-    const p = { ...(await loadJSON(`data/cameras/${n}.json`)) };
-    if (typeof p.hs1 === 'string') p.hs1 = table(p.hs1);
-    if (typeof p.hs2 === 'string') p.hs2 = table(p.hs2);
-    return p;
+    const { names, profiles } = await loadJSON('data/cameras.json'),
+      p = profiles[names[key(`${info.nmake} ${info.nmodel}`)] || names[key(`${info.make} ${info.model}`)] || names[key(info.model)]];
+    return !p ? null : p.z ? await tables(p) : p;
   } catch {
     return null;
   }

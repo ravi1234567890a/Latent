@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Packs camera profiles from RawTherapee's rtdata/dcpprofiles into data/cameras/.
+"""Packs camera profiles from RawTherapee's rtdata/dcpprofiles into data/cameras.json.
 Only profiles whose own copyright tag says public domain or CC0 are taken.
-Usage: python3 -I tools/pack-camera-profiles.py <dcpprofiles folder> <data/cameras folder>"""
-import array, base64, glob, json, os, re, struct, sys
+Usage: python3 -I tools/pack-camera-profiles.py <dcpprofiles folder> <data/cameras.json>"""
+import array, base64, glob, json, os, re, struct, sys, zlib
 
 SIZE = {1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 7: 1, 9: 4, 10: 8, 11: 4, 12: 8}
 FMT = {1: 'B', 3: 'H', 4: 'I', 7: 'B', 9: 'i', 11: 'f', 12: 'd'}
@@ -30,7 +30,7 @@ def tags(path):
 key = lambda s: re.sub(r'[^a-z0-9]+', ' ', s.lower().replace('corporation', '')).strip()
 src, dst = sys.argv[1:3]
 alias = {key(k): [key(x) for x in v] for k, v in json.loads(re.sub(r',(\s*})', r'\1', re.sub(r'//.*', '', open(os.path.join(src, 'camera_model_aliases.json')).read()))).items()}
-index = {}
+index, profiles = {}, {}
 for f in sorted(glob.glob(os.path.join(src, '*.dcp'))):
     t = tags(f)
     if t.get(50942) not in ('public domain', 'RawTherapee CC0'):
@@ -42,13 +42,15 @@ for f in sorted(glob.glob(os.path.join(src, '*.dcp'))):
             r[n] = [round(x, 5) for x in t[tag]]
     if 50938 in t:
         r['d'] = t[50937]
-        for n, tag in (('hs1', 50938), ('hs2', 50939)):
-            if tag in t:
-                a = array.array('h', [max(-32768, min(32767, round(v * (100 if i % 3 == 0 else 10000)))) for i, v in enumerate(t[tag])])
-                r[n] = base64.b64encode(a.tobytes()).decode()
+        # Both tables as 16-bit differences between neighbors, low bytes first and then high bytes, deflated.
+        v = []
+        for tag in (50938, 50939):
+            v += [round(x * (100 if i % 3 == 0 else 10000)) for i, x in enumerate(t.get(tag, []))]
+        d = [(x - (v[i - 3] if i > 2 else 0)) & 65535 for i, x in enumerate(v)]
+        r['z'] = base64.b64encode(zlib.compress(bytes(x & 255 for x in d) + bytes(x >> 8 for x in d), 9)).decode()
     name = k.replace(' ', '-')
-    json.dump(r, open(os.path.join(dst, name + '.json'), 'w'), separators=(',', ':'))
+    profiles[name] = r
     for x in [k] + alias.get(k, []):
         index[x] = name
-json.dump(index, open(os.path.join(dst, 'index.json'), 'w'), indent=0, sort_keys=True)
+json.dump({'names': index, 'profiles': profiles}, open(dst, 'w'), separators=(',', ':'), sort_keys=True)
 print(len(set(index.values())), 'profiles,', len(index), 'names')
