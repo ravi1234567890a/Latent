@@ -1,5 +1,6 @@
 // The edit recipe. Every scalar lives flat on the recipe, so copy, sync, presets, section amounts and masks share one path.
 import { clone, lerp } from './util.js';
+import { versionsOf } from './light-tone.js';
 export const HUES = ['Red', 'Orange', 'Yellow', 'Green', 'Aqua', 'Blue', 'Purple', 'Magenta'];
 export const HUE_DEG = [27, 58, 103, 145, 195, 258, 303, 348]; // OKLCh hue centres
 export const HUE_CSS = ['#e0453f', '#e08a34', '#d9c53a', '#4fae4a', '#38b3ad', '#3f7be0', '#8a55d8', '#d44fae'];
@@ -37,6 +38,10 @@ export const SECTIONS = {
       S('pLi', 'Lights', -100, 100),
       S('pDa', 'Darks', -100, 100),
       S('pSh', 'Shadows', -100, 100),
+      S('pS1', 'Shadows end at', 5, 85, 25),
+      S('pS2', 'Darks end at', 10, 90, 50),
+      S('pS3', 'Lights end at', 15, 95, 75),
+      S('cSat', 'Curve saturation', 0, 100, 100),
     ],
   },
   mixer: {
@@ -215,6 +220,8 @@ export const defaults = () => ({
   heals: [],
   bokeh: 'round',
   guides: [],
+  lightV: 2,
+  curveV: 2,
 });
 export const maskDefaults = () => ({
   ...DEF,
@@ -227,6 +234,8 @@ export const maskDefaults = () => ({
   tintS: 0,
   off: {},
   amt: {},
+  lightV: 2,
+  curveV: 2,
 });
 export const isLin = (c) => c.length === 2 && !c[0][0] && !c[0][1] && c[1][0] === 1 && c[1][1] === 1;
 // Bring an older or partial recipe up to date.
@@ -235,6 +244,7 @@ export const complete = (p) => {
   return {
     ...d,
     ...(p || {}),
+    ...versionsOf(p),
     curves: { ...d.curves, ...(p?.curves || {}) },
     crop: { ...d.crop, ...(p?.crop || {}) },
     off: { ...(p?.off || {}) },
@@ -251,7 +261,7 @@ export function effective(p) {
   for (const k in SLIDER) {
     const t = a[KEY_SECTION[k]],
       d = SLIDER[k].def;
-    if (t !== 1) e[k] = k.length === 3 && k[0] === 'g' && k[2] === 'H' ? p[k] : d + (p[k] - d) * t;
+    if (t !== 1 && !/^pS\d$/.test(k)) e[k] = k.length === 3 && k[0] === 'g' && k[2] === 'H' ? p[k] : d + (p[k] - d) * t;
   }
   if (a.curve !== 1) e.curves = Object.fromEntries(Object.entries(p.curves).map(([k, c]) => [k, mixCurve(c, a.curve)]));
   if (a.mixer !== 1)
@@ -271,7 +281,8 @@ export const GROUPS = {
   masks: { label: 'Masks', keys: ['masks'] },
   heals: { label: 'Retouching', keys: ['heals'] },
 };
-GROUPS.curve.keys.push('curves');
+GROUPS.light.keys.push('lightV');
+GROUPS.curve.keys.push('curves', 'curveV');
 GROUPS.mixer.keys.push('points');
 GROUPS.blur.keys.push('bokeh');
 GROUPS.optics.keys.push('lens', 'lensOn');
@@ -301,7 +312,8 @@ export const isEdited = (p) => !!p && changedGroups(p).length > 0;
 export function mixRecipe(a, b, t) {
   const o = clone(a);
   for (const k in b) {
-    if (typeof b[k] === 'number' && typeof a[k] === 'number' && k !== 'orient') {
+    if (k === 'lightV' || k === 'curveV') o[k] = b[k];
+    else if (typeof b[k] === 'number' && typeof a[k] === 'number' && k !== 'orient') {
       let v = lerp(a[k], b[k], t);
       if (/^g[smhg]H$/.test(k)) v = b[k];
       o[k] = SLIDER[k] ? Math.min(SLIDER[k].max, Math.max(SLIDER[k].min, v)) : v;

@@ -1,0 +1,46 @@
+# Latent video editor
+
+Plain ES modules, no build step. Serve the repository root over HTTP and open `video/index.html`.
+Chrome, Edge, or Safari 26 and later. Format with `prettier --print-width 120 --single-quote --arrow-parens avoid`.
+
+## Layout
+
+| File | What it holds |
+| --- | --- |
+| `js/app.js` | App state `A` (`window.latentVideo`), playback, commands, picture handles, boot |
+| `js/model.js` | Pure functions on the sequence: trim, split, ripple, place, keyframes, history |
+| `js/timeline.js` | Desktop timeline |
+| `js/touch.js`, `js/phone.js` | Phone timeline, toolbar, focused sheets, start screen |
+| `js/panels.js` | Library, inspector and dialogs |
+| `js/mods.js` | List of feature modules |
+| `js/gl.js` | WebGL2 compositor, grade shader, effects, masks, transitions |
+| `js/media.js` | Decoding, frame cache, filmstrips, waveforms, storage |
+| `js/audio.js`, `js/dsp.worker.js` | Live mix, offline mix, processing |
+| `js/text.js` | Titles and captions |
+| `js/ai.js`, `js/asr.worker.js` | On-device speech, people, faces, stabilizer, tracking |
+| `js/export.js` | Encoding |
+
+## Adding a feature
+
+Put it in its own module that exports `mount(A, P, kit)` and add one line to `js/mods.js`.
+`A` is the app, `P` the panels. `P.views.<tab> = body => {}` replaces an inspector tab and
+`P.views.left.<tab>` a library tab. `kit` has `slider, param, keyBtn, section, reset, kindSel, setAll, drag, listSearch, cardFor`.
+Wrap every edit in `A.edit('Label', () => {})`, which records undo and autosaves.
+
+A section made with `kit.section(key, title, children)` gets `data-k="c-<key>"`. The phone sheets show sections by
+that key, and turn several `.row` sliders in one section into chips with one large slider, so keep the existing keys:
+`basic looks curves wheels hsl finish` (color), `text motion op speed stab crop trans masks fx` (clip), `lvl voice mix` (sound).
+
+## Data
+
+Project `{ v, app, id, name, media[], seqs[], active, cubes }`.
+Sequence `{ id, name, w, h, fps, tracks[], clips[], markers[], caps: { on, style, items[] }, master }`. Times are whole frames.
+Track `{ id, kind: video|audio, name, vol, pan, mute, solo, lock, hide }`. Video tracks run bottom to top.
+Clip `{ id, tr, s, d, type: av|title|color|adjust|seq, m, in (seconds in the source), name, link, role, p, k, fx[], masks[], tin, tout, text, curves, hsl, lut, stab, hold, reverse, off }`.
+`p` holds fixed values and `k` keyframes `{ t (seconds from the clip start), v, e }` under the same names; defaults are `DEF` in `model.js`.
+Media `{ id, name, kind: video|image|audio, src, width, height, duration, fps, vfr, hasAudio, role, thumb, proxy, bin }`.
+Caption `{ id, s, e (seconds), text, words: [{ w, s, e, c }] }`.
+
+Fields may be added. Do not rename or repurpose one: saved projects depend on them.
+
+Credits are in `CREDITS.md`.

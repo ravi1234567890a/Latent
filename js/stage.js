@@ -3,8 +3,10 @@ import { app, engine, load, prepare, commit, constrainCrop, AI, bmpKey, ensureCo
 import { effective, defaults, HUE_DEG } from './params.js';
 import { mapping, cropInside } from './geometry.js';
 import { h, $, clamp, canvas, toast, uid, icon, debounce } from './util.js';
-import { rgb2lab, decS } from './engine.js';
+import { rgb2lab, decS, spline } from './engine.js';
 import { wbFrom } from './recipes.js';
+import { curveInput } from './light-curve.js';
+import { beforeCurve } from './light-tone.js';
 import { emit, lib } from './store.js';
 
 export const D = {
@@ -230,7 +232,7 @@ function paint() {
       W,
       H,
       fast: wantFast,
-      show: D.before ? 0 : D.clip ? 3 : D.proof ? 4 : mk ? [0, 1, 2, 5][D.showMask] : 0,
+      show: D.before ? 0 : D.peek ? D.peek : D.clip ? 3 : D.proof ? 4 : mk ? [0, 1, 2, 5][D.showMask] : 0,
       maskId: D.mask?.id,
       ov: D.ov,
     });
@@ -662,10 +664,10 @@ const colourAt = (u, v) => {
   for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) for (let c = 0; c < 3; c++) o[c] += px[((y + j) * w + x + i) * 4 + c] / 9;
   return o;
 };
-export const shownAt = (X, Y) => {
+export const shownAt = (X, Y, p = G.p) => {
   const [u, v] = fromScr(X, Y),
     E = engine(),
-    d = E.pixels(D.s, G.p, 3, 3, { view: [clamp(u, 0, 0.99), clamp(v, 0, 0.99), 0.004, 0.004], fast: true }).data;
+    d = E.pixels(D.s, p, 3, 3, { view: [clamp(u, 0, 0.99), clamp(v, 0, 0.99), 0.004, 0.004], fast: true }).data;
   let r = 0,
     g = 0,
     b = 0;
@@ -1323,12 +1325,14 @@ function pickAct(x, y, S) {
     };
   }
   if (k.type === 'curve') {
-    const c = shownAt(x, y),
-      v = clamp((0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) / 255, 0.03, 0.97),
-      cv = target.curves.l;
-    let i = cv.findIndex((q) => Math.abs(q[0] - v) < 0.07);
+    const plain = effective(D.tool === 'masks' && D.mask ? { ...D.rec.p, masks: [] } : beforeCurve(D.rec.p)),
+      c = shownAt(x, y, plain).map((v) => v / 255),
+      ch = k.chan || 'l',
+      v = +clamp(curveInput(target, ch, c), 0.02, 0.98).toFixed(4),
+      cv = target.curves[ch];
+    let i = cv.findIndex((q) => Math.abs(q[0] - v) < 0.05);
     if (i < 0) {
-      cv.push([v, v]);
+      cv.push([v, +spline(cv)(v).toFixed(4)]);
       cv.sort((a, b) => a[0] - b[0]);
       i = cv.findIndex((q) => q[0] === v);
     }
