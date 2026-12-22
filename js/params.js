@@ -259,6 +259,8 @@ export const defaults = () => ({
   hdr: false,
   mixV: 2,
   grainV: 2,
+  lbV: 2,
+  lbPaint: [], // strokes that keep a part sharp or blur it, whatever its depth
   vigStyle: 'light',
 });
 export const maskDefaults = () => ({
@@ -296,6 +298,16 @@ export const complete = (p) => {
 
 const mixCurve = (c, t) => (t === 1 ? c : c.map(([x, y]) => [x, lerp(x, y, t)]));
 // Resolve section switches and section amounts into the numbers the engine uses.
+const scaled = (p, t) => {
+  if (t === 1) return p; // strength of a whole mask, 0 to 2
+  const all = Object.fromEntries(Object.keys(SECTIONS).map((k) => [k, t * 100])),
+    e = effective({ ...p, off: {}, amt: all });
+  for (const k in SLIDER)
+    if (t > 1 && typeof e[k] === 'number' && !/^(pS\d|g[smhg]H)$/.test(k)) e[k] = Math.min(SLIDER[k].max, Math.max(SLIDER[k].min, e[k]));
+  e.lookAmt = (p.lookAmt ?? 100) * t;
+  e.tintS = Math.min(100, (p.tintS || 0) * t);
+  return e;
+};
 export function effective(p) {
   const e = { ...p };
   const a = {};
@@ -311,7 +323,7 @@ export function effective(p) {
   if (!a.hdr) e.hdr = false;
   if (!a.optics) e.lensOn = false;
   // Masks have section switches and amounts of their own.
-  if (p.masks?.length) e.masks = p.masks.map((m) => ({ ...m, p: effective(m.p) }));
+  if (p.masks?.length) e.masks = p.masks.map((m) => ({ ...m, p: scaled(effective(m.p), (m.amount ?? 100) / 100) }));
   if (p.off?.masks) e.masks = [];
   if (p.off?.heals) e.heals = [];
   return e;
@@ -330,7 +342,7 @@ GROUPS.hdr.keys.push('hdr');
 GROUPS.mixer.keys.push('mixV');
 GROUPS.effects.keys.push('grainV', 'vigStyle');
 GROUPS.mixer.keys.push('points');
-GROUPS.blur.keys.push('bokeh');
+GROUPS.blur.keys.push('bokeh', 'lbV', 'lbPaint');
 GROUPS.optics.keys.push('lens', 'lensOn');
 GROUPS.geometry.keys.push('guides');
 GROUPS.detail.keys.push('deepNR');
@@ -358,7 +370,7 @@ export const isEdited = (p) => !!p && changedGroups(p).length > 0;
 export function mixRecipe(a, b, t) {
   const o = clone(a);
   for (const k in b) {
-    if (k === 'lightV' || k === 'curveV' || k === 'mixV' || k === 'grainV' || k === 'dv') o[k] = b[k];
+    if (k === 'lightV' || k === 'curveV' || k === 'mixV' || k === 'grainV' || k === 'lbV' || k === 'dv') o[k] = b[k];
     else if (typeof b[k] === 'number' && typeof a[k] === 'number' && k !== 'orient') {
       let v = lerp(a[k], b[k], t);
       if (/^g[smhg]H$/.test(k)) v = b[k];

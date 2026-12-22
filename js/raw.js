@@ -98,9 +98,9 @@ function frame(info, dev, th, half) {
   }
   return all;
 }
-// The preview as small linear sRGB values, cut to the same shape as the photo.
+// The preview as small linear values, Display P3 when wide and sRGB otherwise, cut to the same shape as the photo.
 const ADOBE = [1.39836, -0.39836, 0, 0, 1, 0, 0, -0.04293, 1.04293];
-function readPreview(th, w, h, adobe) {
+function readPreview(th, w, h, adobe, wide) {
   let c = th;
   while (c.width > w * 4) {
     const d = canvas(c.width >> 1, c.height >> 1),
@@ -117,10 +117,11 @@ function readPreview(th, w, h, adobe) {
   x.imageSmoothingQuality = 'high';
   x.drawImage(c, (c.width - sw) / 2, (c.height - sh) / 2, sw, sh, 0, 0, w, h);
   const p = x.getImageData(0, 0, w, h).data,
+    m = wide ? (adobe ? K.mul(K.SRGB_P3, ADOBE) : K.SRGB_P3) : adobe ? ADOBE : null,
     o = new Float32Array(w * h * 3);
   for (let i = 0, j = 0; i < p.length; i += 4, j += 3) {
     const v = [p[i], p[i + 1], p[i + 2]].map((q) => (adobe ? (q / 255) ** 2.19921875 : decS(q / 255)));
-    for (let k = 0; k < 3; k++) o[j + k] = adobe ? clamp(ADOBE[k * 3] * v[0] + ADOBE[k * 3 + 1] * v[1] + ADOBE[k * 3 + 2] * v[2]) : v[k];
+    for (let k = 0; k < 3; k++) o[j + k] = m ? clamp(m[k * 3] * v[0] + m[k * 3 + 1] * v[1] + m[k * 3 + 2] * v[2]) : v[k];
   }
   return o;
 }
@@ -130,8 +131,10 @@ const chroma = (a) => {
   return s;
 };
 
-async function develop(r, name, max) {
+// Photos are developed in Display P3. The ones edited while this app developed them in sRGB (rv 2) stay in sRGB.
+async function develop(r, name, max, wide) {
   const { w, info, prof } = r,
+    space = wide ? K.PRO_P3 : K.PRO_SRGB,
     long = Math.max(info.w, info.h),
     half = long > max && info.filters > 0,
     th = await upright(r.thumb, info),
@@ -143,14 +146,14 @@ async function develop(r, name, max) {
     s = 144 / Math.max(fw, fh),
     nw = Math.max(8, Math.round(fw * s)),
     nh = Math.max(8, Math.round(fh * s)),
-    grab = (m1) => w.call('sample', { crop, w: nw, h: nh, m: [...m1, ...K.PRO_SRGB], hs });
+    grab = (m1) => w.call('sample', { crop, w: nw, h: nh, m: [...m1, ...space], hs });
   let m1 = m,
     fit = null,
     smp = await grab(m1),
     start = K.plainStart(smp, info.baseline);
   if (prof?.tone?.length >= 8 && prof.tone.length > 4) start.curve = toneCurve(prof.tone);
   if (th && Math.min(th.width, th.height) >= 100) {
-    const p = readPreview(th, nw, nh, info.colorSpace === 2),
+    const p = readPreview(th, nw, nh, info.colorSpace === 2, wide),
       same = K.agreement(smp, p);
     let gain = K.fitGain(smp, p),
       W = K.headroomOf(smp, gain),
@@ -158,7 +161,7 @@ async function develop(r, name, max) {
     if (same > 0.9 && dev.colors === 3 && !(chroma(p) < 0.012 && chroma(smp) > 0.03)) {
       // First the overall tint, applied before highlights are rebuilt so white stays white, then the color rendering.
       const cast = K.fitColor(smp, p, gain, W, curve, true),
-        back = K.inv(K.mul(K.PRO_SRGB, [m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]]));
+        back = K.inv(K.mul(space, [m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]]));
       if (back) {
         const e = [0, 1, 2].map((i) => clamp(back[i * 3] * cast[0] + back[i * 3 + 1] * cast[1] + back[i * 3 + 2] * cast[2], 0.5, 2));
         m1 = m.map((v, i) => (i % 4 < 3 ? v * e[i % 4] : v));
@@ -175,11 +178,11 @@ async function develop(r, name, max) {
     start = { gain, curve };
   }
   const g = start.gain,
-    m2 = (fit ? K.mul(fit, K.PRO_SRGB) : K.PRO_SRGB).map((v) => v * g),
+    m2 = (fit ? K.mul(fit, space) : space).map((v) => v * g),
     img = await w.call('render', { crop, m: [...m1, ...m2], hs }),
     k = half ? 2 : 1,
     note = dev.errors ? `Part of ${name} is damaged, so some of the picture may be missing.` : undefined;
-  return { img, w: img.w * k, h: img.h * k, headroom: K.headroomOf(smp, g), curve: start.curve, raw: true, rv: 2, kelvin, profile: prof ? 'file' : cam ? 'camera' : 'matrix', note };
+  return { img, w: img.w * k, h: img.h * k, headroom: K.headroomOf(smp, g), curve: start.curve, raw: true, rv: wide ? 3 : 2, wide, kelvin, profile: prof ? 'file' : cam ? 'camera' : 'matrix', note };
 }
 // A DNG profile's tone curve is linear in and out, ours is in display steps.
 function toneCurve(t) {
@@ -238,7 +241,7 @@ export async function decodeRaw(blob, name, max, old, phone) {
     throw new Error(`${name} is damaged, or uses a RAW format this app cannot read.`);
   }
   try {
-    return old ? await legacy(r, phone) : await develop(r, name, max);
+    return old === 1 ? await legacy(r, phone) : await develop(r, name, max, !old);
   } catch (e) {
     console.warn('raw', name, e.message);
     const c = await upright(r.thumb, r.info);

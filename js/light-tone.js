@@ -11,6 +11,7 @@ export const versionsOf = (p) => ({
   curveV: p?.curveV ?? (uses(p, REGION_KEYS) ? 1 : 2),
   mixV: p?.mixV ?? (usesMix(p) ? 1 : 2),
   grainV: p?.grainV ?? (p?.grain ? 1 : 2),
+  lbV: p?.lbV ?? (p?.lbAmount ? 1 : 2),
 });
 // Presets store only some settings. Add a version only where the preset sets something that depends on it.
 export function stampPreset(p, builtin) {
@@ -19,6 +20,7 @@ export function stampPreset(p, builtin) {
   if (o.curveV == null && uses(o, REGION_KEYS)) o.curveV = builtin ? 2 : 1;
   if (o.mixV == null && usesMix(o)) o.mixV = builtin ? 2 : 1;
   if (o.grainV == null && o.grain) o.grainV = builtin ? 2 : 1;
+  if (o.lbV == null && o.lbAmount) o.lbV = builtin ? 2 : 1;
   return o;
 }
 const old = (p) => ((p.lightV ?? 1) < 2 && uses(p, LIGHT_KEYS)) || ((p.curveV ?? 1) < 2 && uses(p, REGION_KEYS));

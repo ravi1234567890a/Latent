@@ -22,6 +22,8 @@ export const DEF = {
   ct: 0,
   cb: 0,
   round: 0,
+  mb: 0,
+  ip: 0,
   sp: 1,
   temp: 0,
   tint: 0,
@@ -62,6 +64,7 @@ export const DEF = {
   dn: 0,
   fadeIn: 0,
   fadeOut: 0,
+  dk: 0,
 };
 export const ANIM = new Set([
   'x',
@@ -144,6 +147,8 @@ export function val(o, name, t, def) {
   const v = o.p?.[name];
   return v === undefined ? (def === undefined ? DEF[name] : def) : v;
 }
+// Volume in dB with ducking on top. Ducking has its own keys (dk), so it never touches volume keyframes.
+export const volAt = (c, t) => val(c, 'vol', t) + (c.k?.dk?.length ? evalKeys(c.k.dk, t) : 0);
 export function setKey(o, name, t, v, e = 'ease') {
   o.k ??= {};
   const ks = (o.k[name] ??= []);
@@ -156,7 +161,8 @@ export function setKey(o, name, t, v, e = 'ease') {
 }
 const keyed = c => {
   const r = [];
-  for (const o of [c, ...(c.fx || []), ...(c.masks || [])]) if (o.k) for (const n in o.k) r.push([o, n]);
+  for (const o of [c, ...(c.fx || []), ...(c.masks || []), ...(c.ranges || [])])
+    if (o.k) for (const n in o.k) r.push([o, n]);
   return r;
 };
 function shiftKeys(c, dt) {
@@ -271,7 +277,7 @@ export function splitClip(q, c, f) {
   if (f <= c.s || f >= end(c)) return null;
   const r = copy(c);
   r.id = uid();
-  for (const o of [...(r.fx || []), ...(r.masks || [])]) o.id = uid();
+  for (const o of [...(r.fx || []), ...(r.masks || []), ...(r.ranges || [])]) o.id = uid();
   trimStart(q, r, f);
   trimEnd(q, c, f);
   delete r.tin;
@@ -305,7 +311,9 @@ const follows = (q, c, own) => unlocked(q, c) && (!track(q, c.tr)?.nosync || own
 // Linked clips on other tracks that play alongside this one, whatever their exact edges (J and L cuts included).
 export const mates = (q, c) =>
   c.link
-    ? q.clips.filter(o => o !== c && o.link === c.link && o.tr !== c.tr && o.s < end(c) && end(o) > c.s && unlocked(q, o))
+    ? q.clips.filter(
+        o => o !== c && o.link === c.link && o.tr !== c.tr && o.s < end(c) && end(o) > c.s && unlocked(q, o),
+      )
     : [];
 
 export function rippleShift(q, from, delta, except = new Set()) {
@@ -409,7 +417,9 @@ export function untangle(q) {
         continue;
       }
       const same = q.tracks.filter(x => x.kind === t.kind).slice(t.kind === 'video' ? 1 : 0);
-      const free = same.find(x => x.id !== t.id && !x.lock && !clipsOn(q, x.id).some(o => o.s < end(c) && end(o) > c.s));
+      const free = same.find(
+        x => x.id !== t.id && !x.lock && !clipsOn(q, x.id).some(o => o.s < end(c) && end(o) > c.s),
+      );
       c.tr = (free || addTrack(q, t.kind)).id;
     }
   }
@@ -557,11 +567,34 @@ export function cutToAngle(q, f, n, tracks) {
   for (const t of vs) for (const c of clipsOn(q, t.id)) if (c.s >= f) c.off = t !== all[n];
   return true;
 }
+// Change the angle of the shot under the playhead only, up to the cuts on either side.
+export function switchAngle(q, f, n) {
+  const all = videoTracks(q),
+    vs = all.filter(t => !t.lock),
+    cs = q.clips.filter(c => vs.some(t => t.id === c.tr));
+  if (!all[n]) return false;
+  let a = 0,
+    b = Infinity;
+  for (const c of cs)
+    for (const e of [c.s, end(c)])
+      if (e <= f) a = Math.max(a, e);
+      else b = Math.min(b, e);
+  for (const c of cs)
+    if (c.s < b && end(c) > a) {
+      if (c.s < a) splitClip(q, c, a);
+    }
+  for (const c of q.clips.filter(c => vs.some(t => t.id === c.tr) && c.s < b && end(c) > a)) {
+    if (end(c) > b) splitClip(q, c, b);
+    c.off = c.tr !== all[n].id;
+  }
+  return true;
+}
 export function makeClips(p, q, m, at, o = {}) {
   // clips for a media item: a linked video + audio pair where it has both
+  // without a range of its own, a clip uses the in and out points marked on the media item
   const fps = q.fps,
-    i = o.in ?? 0,
-    dur = m.kind === 'image' ? (o.dur ?? 5) : (o.out ?? m.duration) - i,
+    i = o.in ?? (o.out == null ? m.mi : null) ?? 0,
+    dur = m.kind === 'image' ? (o.dur ?? 5) : (o.out ?? (o.in == null ? m.mo : null) ?? m.duration) - i,
     d = Math.max(1, Math.round(dur * fps)),
     link = uid(),
     out = [];
@@ -576,7 +609,10 @@ export function place(q, cs, tv, ta, mode) {
   if (!cs.length) return;
   const at = cs[0].s,
     d = cs[0].d;
-  const open = id => (track(q, id)?.lock ? (q.tracks.find(t => t.kind === track(q, id).kind && !t.lock) || addTrack(q, track(q, id).kind)).id : id);
+  const open = id =>
+    track(q, id)?.lock
+      ? (q.tracks.find(t => t.kind === track(q, id).kind && !t.lock) || addTrack(q, track(q, id).kind)).id
+      : id;
   if (cs.some(c => c.kind !== 'audio')) tv = open(tv);
   if (cs.some(c => c.kind === 'audio')) ta = open(ta);
   if (mode === 'insert') insertGap(q, at, d, new Set(cs.map(c => (c.kind === 'audio' ? ta : tv))));
@@ -587,14 +623,28 @@ export function place(q, cs, tv, ta, mode) {
     q.clips.push(c);
   }
 }
+// Markers on a clip sit at a time in its source, so they follow slips, splits and speed changes.
+export function clipMarks(c, fps) {
+  if (!c.marks?.length || c.hold != null || c.k?.sp?.length) return [];
+  const sp = c.p?.sp ?? 1;
+  return c.marks
+    .map(k => [Math.round(((k.t - c.in) / sp) * fps), k])
+    .map(([f, k]) => [c.reverse ? c.d - f : f, k])
+    .filter(([f]) => f >= 0 && f <= c.d)
+    .map(([f, k]) => [c.s + f, k]);
+}
 export function snapPoints(q, f, except, playhead) {
   const s = new Set([0, playhead]);
   for (const c of q.clips)
     if (!except.has(c.id)) {
       s.add(c.s);
       s.add(end(c));
+      for (const [f] of clipMarks(c, q.fps)) s.add(f);
     }
-  for (const m of q.markers) s.add(m.f);
+  for (const m of q.markers) {
+    s.add(m.f);
+    if (m.d) s.add(m.f + m.d);
+  }
   return [...s];
 }
 

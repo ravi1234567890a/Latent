@@ -308,7 +308,8 @@ EMSCRIPTEN_KEEPALIVE uint16_t *raw_render(int cx, int cy, int cw, int ch, const 
   free(outBuf);
   outBuf = (uint16_t *)malloc(size_t(cw) * ch * 8);
   if (!outBuf) return nullptr;
-  for (int oy = 0; oy < outH; oy++) {
+  // One call per row: browsers only switch to the fast version of a function at its next call.
+  auto row = [&](int oy) __attribute__((noinline)) {
     uint16_t *q = outBuf + size_t(oy) * outW * 4;
     for (int ox = 0; ox < outW; ox++, q += 4) {
       int x = ox, y = oy;
@@ -326,7 +327,8 @@ EMSCRIPTEN_KEEPALIVE uint16_t *raw_render(int cx, int cy, int cw, int ch, const 
       }
       q[0] = half(o[0]); q[1] = half(o[1]); q[2] = half(o[2]); q[3] = 0x3c00;
     }
-  }
+  };
+  for (int oy = 0; oy < outH; oy++) row(oy);
   return outBuf;
 }
 

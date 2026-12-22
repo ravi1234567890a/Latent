@@ -315,3 +315,20 @@ export function freeBrushes(E, s) {
   if (s.plainTex) E.gl.deleteTexture(s.plainTex.t);
   s.plainTex = null;
 }
+
+// Strokes that keep parts of a lens blur sharp, or blur them. The later stroke wins, so each side erases the other.
+const twins = new WeakMap();
+export function lensPaint(E, s, strokes) {
+  if (!strokes?.length) return {};
+  const k = Math.min(1, 1600 / Math.max(s.w, s.h)),
+    side = (bmp, flip) => {
+      const list = strokes.map((st) => {
+        if (!flip) return st;
+        if (!twins.has(st)) twins.set(st, { ...st, erase: !st.erase });
+        return twins.get(st);
+      });
+      return brushTex(E, s, { bmp, strokes: list }, Math.round(s.w * k), Math.round(s.h * k), E.liveBrush === strokes).full.t;
+    };
+  // erase is stored for the blurring side: a stroke that keeps something sharp erases blur
+  return { paintB: side('lens-blur', false), paintS: side('lens-sharp', true) };
+}

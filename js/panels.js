@@ -128,6 +128,7 @@ export function slider(def, obj, opt = {}) {
     obj()[key] = v;
     show();
     opt.input?.(v);
+    if (inMask() && KEY_SECTION[key]) D.hideOv = !fin; // show the edit, not the overlay, while dragging
     opt.peek?.(fin);
     if (opt.live !== false) draw(!fin);
     if (fin) (opt.done || (() => changed(label, [KEY_SECTION[key]].filter(Boolean))))();
@@ -205,6 +206,38 @@ const toggle = (label, get, set) => {
 const hint = (t) => h('p.hint', t);
 const row = (...k) => h('div.row', k);
 const sub = (t) => h('h4', t);
+
+// Paint over what the depth got wrong.
+const lensBrush = () => {
+  const set = async (v) => {
+    D.lbBrush = D.lbBrush === v ? null : v;
+    endPick();
+    if (D.lbBrush) {
+      P().lbV = 2;
+      if (!P().lbAmount) P().lbAmount = 50;
+      await refresh();
+    }
+    draw();
+    build();
+  };
+  return [
+    sub('Touch up'),
+    row(
+      tbtn('Paint sharp', () => set('sharp'), D.lbBrush === 'sharp' ? '.pri' : '', 'brush'),
+      tbtn('Paint blur', () => set('blur'), D.lbBrush === 'blur' ? '.pri' : '', 'aperture'),
+    ),
+    D.lbBrush && brushSliders(),
+    P().lbPaint?.length > 0 &&
+      row(
+        tbtn('Remove touch-ups', () => {
+          P().lbPaint = [];
+          draw();
+          changed('Remove touch-ups', ['blur']);
+          build();
+        }),
+      ),
+  ];
+};
 
 // ---------- section bodies ----------
 const openSecs = new Set(['light', 'color']);
@@ -378,6 +411,40 @@ const BODY = {
       tbtn('Focus on subject', focusSubject, '', 'user'),
     ),
     ['lbFocus', 'lbRange', 'lbBoost', 'lbCat'].map((k) => sl(k)),
+    toggle(
+      'Show depth',
+      () => D.lbMap,
+      async (v) => {
+        D.lbMap = v;
+        if (v && !D.s.bmpTex.depth) {
+          setBusy('Measuring depth');
+          try {
+            await AI.depth(engine(), D.s);
+          } catch (e) {
+            D.lbMap = false;
+            toast(e.message);
+          }
+          setBusy('');
+          sync();
+        }
+        draw();
+        build();
+      },
+    ),
+    D.lbMap && h('p.hint', 'Orange is blurred in front of the focus, blue is blurred behind it. The rest stays sharp.'),
+    lensBrush(),
+    P().lbAmount > 0 &&
+      P().lbV < 2 && [
+        h('p.hint', 'This photo uses the first version of lens blur. The new one is smoother and cleaner around edges.'),
+        row(
+          tbtn('Update lens blur', () => {
+            P().lbV = 2;
+            draw();
+            changed('Update lens blur', ['blur']);
+            build();
+          }),
+        ),
+      ],
   ],
   detail: () =>
     inMask()
@@ -747,7 +814,9 @@ function section(k) {
           onclick: () => {
             openSecs.has(k) ? openSecs.delete(k) : openSecs.add(k);
             D.sec = openSecs.has(k) ? k : D.sec === k ? null : D.sec;
-            if (D.viz) {
+            if (D.viz || D.lbMap || D.lbBrush) {
+              D.lbMap = false;
+              D.lbBrush = null;
               clearViz();
               draw();
             }
@@ -791,6 +860,8 @@ export function setTool(t) {
     return;
   }
   D.tool = t;
+  D.lbMap = false;
+  D.lbBrush = null;
   clearViz();
   endPick();
   if (t !== 'masks') D.comp = null;
@@ -1061,18 +1132,40 @@ async function redEyes() {
   try {
     const f = await AI.faces(engine(), D.s);
     let n = 0;
-    const pl = AI.plain(engine(), D.s);
+    const pl = AI.plain(engine(), D.s, 2600),
+      d = pl.id.data;
+    D.s.plain = null;
     for (const x of f)
       for (const [c, e] of [
         [468, 469],
         [473, 474],
       ]) {
-        const [a, b] = x.lm[c],
-          r = Math.hypot((x.lm[e][0] - a) * pl.W, (x.lm[e][1] - b) * pl.H),
-          i = (clamp((b * pl.H) | 0, 0, pl.H - 1) * pl.W + clamp((a * pl.W) | 0, 0, pl.W - 1)) * 4,
-          d = pl.id.data;
-        if (d[i] > 1.35 * Math.max(d[i + 1], d[i + 2]) + 8) {
-          D.rec.p.heals.push({ id: uid(), mode: 'redeye', pts: [[a, b]], r: (r * 1.25) / Math.max(pl.W, pl.H), opacity: 100 });
+        const [a, b] = [x.lm[c][0] * pl.W, x.lm[c][1] * pl.H],
+          r = Math.max(2, Math.hypot(x.lm[e][0] * pl.W - a, x.lm[e][1] * pl.H - b));
+        let all = 0,
+          red = 0,
+          sx = 0,
+          sy = 0;
+        for (let v = Math.max(0, Math.floor(b - r)); v <= Math.min(pl.H - 1, b + r); v++)
+          for (let u = Math.max(0, Math.floor(a - r)); u <= Math.min(pl.W - 1, a + r); u++) {
+            if (Math.hypot(u - a, v - b) > r) continue;
+            const i = (v * pl.W + u) * 4;
+            all++;
+            if (d[i] > 60 && d[i] > 1.75 * (Math.max(d[i + 1], d[i + 2]) + 8)) {
+              red++;
+              sx += u;
+              sy += v;
+            }
+          }
+        if (red > 3 && red > all * 0.08) {
+          D.rec.p.heals.push({
+            id: uid(),
+            mode: 'redeye',
+            v: 2,
+            pts: [[+(sx / red / pl.W).toFixed(4), +(sy / red / pl.H).toFixed(4)]],
+            r: +(r / Math.max(pl.W, pl.H)).toFixed(5),
+            opacity: 100,
+          });
           n++;
         }
       }
@@ -1081,7 +1174,7 @@ async function redEyes() {
       changed('Fix red eyes', ['heals']);
       build();
       toast(`Fixed ${n} eye${n > 1 ? 's' : ''}.`);
-    } else toast(f.length ? 'No red eyes found.' : 'No faces found.');
+    } else toast(f.length ? 'No red eyes found. You can also tap one with the Red eye tool.' : 'No faces found.');
   } catch (e) {
     toast(e.message);
   }
@@ -1128,42 +1221,130 @@ function addMenu(anchor, op) {
         : {
             label: x[1],
             icon: x[2],
-            fn: () =>
-              x[0] === 'people'
-                ? pickPart(AI.PEOPLE_PARTS, 'People', op)
-                : x[0] === 'scene'
-                  ? pickPart(
-                      Object.fromEntries(
-                        Object.entries(AI.SCENE)
-                          .filter(([k]) => k !== 'person')
-                          .map(([k, v]) => [k, v.label]),
-                      ),
-                      'Scene',
-                      op,
-                    )
-                  : addComp(x[0], x[1], op),
+            fn: () => (x[0] === 'people' ? pickPeople(op) : x[0] === 'scene' ? pickScene(op) : addComp(x[0], x[1], op)),
           },
     ),
   );
 }
-const pickPart = (o, title, op) => {
+async function pickScene(op) {
+  setBusy('Looking at the scene');
+  let l = [];
+  try {
+    l = await AI.sceneFound(engine(), D.s);
+  } catch (e) {
+    toast(e.message);
+  }
+  setBusy('');
+  if (!l.length) return toast('No separate scene parts found in this photo.');
   const d = dialog(
-    title,
+    'Scene',
     h(
       'div.gridb',
-      Object.entries(o).map(([k, l]) =>
-        tbtn(l, () => {
+      l.map(([k, label, share]) =>
+        tbtn(`${label} ${Math.max(1, Math.round(share * 100))}%`, () => {
           d.close();
-          addComp(k, l, op);
+          addComp(k, label, op);
         }),
       ),
     ),
   );
-};
-export async function addComp(type, name, op) {
+}
+// Choose people by their picture, then what to select on them.
+async function pickPeople(op) {
+  const s = D.s;
+  setBusy('Finding people');
+  let l = [];
+  try {
+    l = await AI.people(engine(), s);
+  } catch (e) {
+    toast(e.message);
+  }
+  setBusy('');
+  if (D.s !== s) return;
+  if (!l.length) return toast('No people found. Try Subject or Object.', 4000);
+  const one = op === 'int', // an intersection takes one choice
+    keys = Object.keys(AI.PEOPLE_PARTS),
+    who = new Set(l.length === 1 ? [0] : []),
+    parts = new Set(['person']),
+    pl = AI.plain(engine(), s);
+  let apart = false;
+  const face = (q, i) => {
+    const c = canvas(112, 112),
+      side = Math.min(q.box[2] * pl.W, q.box[3] * pl.H),
+      [cx, cy, z] = q.face
+        ? [q.face[0] * pl.W, q.face[1] * pl.H, q.face[2] * pl.W * 2]
+        : [(q.box[0] + q.box[2] / 2) * pl.W, q.box[1] * pl.H + side / 2, side * 1.15];
+    c.getContext('2d').drawImage(pl.c, cx - z / 2, cy - z / 2, z, z, 0, 0, 112, 112);
+    return h('button.pp', { type: 'button', onclick: () => pick(who, i) }, c, h('span', 'Person ' + (i + 1)));
+  };
+  const pick = (set, v) => {
+    if (set.has(v)) {
+      if (set === who || set.size > 1) set.delete(v);
+    } else {
+      // "Whole person" already holds every part.
+      if (one || v === 'person') set.clear();
+      if (set === parts && v !== 'person') set.delete('person');
+      set.add(v);
+    }
+    show();
+  };
+  const A = h('div.pps', l.map(face)),
+    B = h(
+      'div.chips',
+      keys.map((k) => h('button', { type: 'button', onclick: () => pick(parts, k) }, AI.PEOPLE_PARTS[k])),
+    ),
+    show = () => {
+      [...A.children].forEach((b, i) => b.setAttribute('aria-pressed', who.has(i)));
+      [...B.children].forEach((b, i) => b.setAttribute('aria-pressed', parts.has(keys[i])));
+    };
+  show();
+  dialog(
+    'People',
+    [
+      l.length > 1 && h('p.hint', one ? 'Choose one person, or none for everyone.' : 'Choose one or more people, or none for everyone.'),
+      A,
+      sub('What to select'),
+      B,
+      !op &&
+        toggle(
+          'Separate mask for each',
+          () => apart,
+          (v) => {
+            apart = v;
+          },
+        ),
+    ].filter(Boolean),
+    [
+      { label: 'Cancel' },
+      {
+        label: op ? { add: 'Add', sub: 'Subtract', int: 'Intersect' }[op] : 'Create mask',
+        primary: true,
+        fn: () => {
+          const all = l.map((_, i) => i),
+            W = who.size && who.size < l.length ? all.filter((i) => who.has(i)) : apart ? all : [undefined];
+          (async () => {
+            let first = true;
+            for (const w of W)
+              for (const k of parts) {
+                const label =
+                  w == null ? AI.PEOPLE_PARTS[k] : `Person ${w + 1}` + (k === 'person' ? '' : ' ' + AI.PEOPLE_PARTS[k].toLowerCase());
+                await addComp(k, label, op || (first || apart ? undefined : 'add'), {
+                  who: w,
+                  name: !apart && W.length > 1 ? `${W.length} people` : null,
+                });
+                first = false;
+              }
+          })();
+        },
+      },
+    ],
+  );
+}
+export async function addComp(type, name, op, extra) {
   const inv = type === 'bg';
   if (inv) type = 'subject';
   const c = { type, op: op || 'add', inv };
+  if (extra?.who != null) c.who = extra.who;
   if (type === 'brush') {
     c.bmp = 'brush-' + uid();
     c.strokes = [];
@@ -1193,14 +1374,14 @@ export async function addComp(type, name, op) {
   let m = D.mask;
   const p = D.rec.p;
   if (!op || !m) {
-    m = newMask(name);
+    m = newMask(extra?.name || name);
     p.masks.push(m);
   }
   m.comps.push(c);
   D.tool = 'masks';
   D.mask = p.masks.find((x) => x.id === m.id);
   D.comp = c;
-  D.showMask ||= 1;
+  D.showMask ||= 4;
   build();
   await refresh();
   const b = c.bmp && D.s?.bitmaps[c.bmp];
@@ -1219,7 +1400,8 @@ export async function addComp(type, name, op) {
   build();
   draw();
 }
-const CN = (c) =>
+const CN = (c) => (c.who == null ? partName(c) : `Person ${c.who + 1}` + (c.type === 'person' ? '' : ': ' + partName(c).toLowerCase()));
+const partName = (c) =>
   ({
     subject: c.inv ? 'Background' : 'Subject',
     object: 'Object',
@@ -1234,6 +1416,41 @@ const CN = (c) =>
   AI.PEOPLE_PARTS[c.type] ||
   AI.SCENE[c.type]?.label ||
   c.type;
+// Small black and white picture of a mask, redrawn only when the mask changes.
+const thumbs = new Map();
+function maskThumb(m) {
+  const E = engine(),
+    s = D.s,
+    k = 44 / Math.min(s.w, s.h),
+    w = Math.min(120, Math.round(s.w * k)),
+    hh = Math.min(120, Math.round(s.h * k)),
+    n = D.rec.p.masks.length,
+    key = s.id + m.id;
+  let c = thumbs.get(key);
+  if (!c) {
+    if (thumbs.size > 80) thumbs.clear();
+    thumbs.set(key, (c = h('canvas.mt', { width: w, height: hh, 'aria-hidden': 'true' })));
+  }
+  requestAnimationFrame(() => {
+    if (D.s !== s || !c.isConnected) return;
+    E.maskTex(s, m, n);
+    const sig = E.maskCache.get(s.id + ':' + m.id)?.sig;
+    if (!sig || c.sig === sig) return;
+    const q = E.maskPixels(s, m, w, hh, n);
+    c.sig = sig;
+    c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(q.d.buffer), w, hh), 0, 0);
+  });
+  return c;
+}
+function moveMask(q, d) {
+  const M = D.rec.p.masks,
+    i = M.indexOf(q);
+  M.splice(i, 1);
+  M.splice(i + d, 0, q);
+  draw();
+  changed('Reorder masks', ['masks']);
+  build();
+}
 function maskTool() {
   const p = D.rec.p,
     m = D.mask;
@@ -1255,11 +1472,12 @@ function maskTool() {
             ['subject', 'Subject', 'user-round'],
             ['bg', 'Background', 'image'],
             ['sky', 'Sky', 'cloud'],
+            ['people', 'People', 'users'],
             ['object', 'Object', 'mouse-pointer-click'],
             ['brush', 'Brush', 'brush'],
             ['linear', 'Linear', 'square-split-vertical'],
             ['radial', 'Radial', 'circle-dot'],
-          ].map(([t, l, i]) => tbtn(l, () => addComp(t, l), '', i)),
+          ].map(([t, l, i]) => tbtn(l, () => (t === 'people' ? pickPeople() : addComp(t, l)), '', i)),
         ),
       h(
         'div.ml',
@@ -1276,7 +1494,7 @@ function maskTool() {
                   draw();
                 },
               },
-              icon('layers-2', 16),
+              maskThumb(q),
               h('span', q.name),
               h('small', q.comps.map(CN).join(', ')),
             ),
@@ -1368,7 +1586,12 @@ function maskTool() {
       slider({ key: 3, label: 'Range', min: 0, max: 1, step: 0.01, def: 0.3 }, () => c.a, {
         done: () => changed('Color range', ['masks']),
       }),
-      row(tbtn('Pick again', () => startPick({ type: 'color' }, 'Tap the color to select'), '', 'pipette')),
+      row(
+        tbtn('Pick again', () => startPick({ type: 'color' }, 'Tap the color to select'), '', 'pipette'),
+        (c.more?.length || 0) < 4 &&
+          tbtn('Add a color', () => startPick({ type: 'color', add: true, force: true }, 'Tap another color to include'), '', 'plus'),
+      ),
+      c.more?.length > 0 && hint(`Selecting ${c.more.length + 1} colors. Pick again to start over.`),
     ],
     (c?.type === 'lum' || c?.type === 'depth') &&
       [
@@ -1400,6 +1623,9 @@ function maskTool() {
         ),
       ),
     refine && bmpKey(c) && hint('Fix the edge by adding or subtracting a brush.'),
+    slider({ key: 'amount', label: 'Amount', min: 0, max: 200, step: 1, def: 100 }, () => m, {
+      done: () => changed('Mask amount', ['masks']),
+    }),
     h(
       'details.mo',
       {
@@ -1415,9 +1641,15 @@ function maskTool() {
       slider({ key: 'feather', label: 'Feather', min: 0, max: 100, step: 1, def: 0 }, () => m, {
         done: () => changed('Mask feather', ['masks']),
       }),
-      slider({ key: 'edge', label: 'Shrink or grow', min: -100, max: 100, step: 1, def: 0 }, () => m, {
+      slider({ key: 'grow', label: 'Shrink or grow', min: -100, max: 100, step: 1, def: 0 }, () => m, {
         done: () => changed('Mask edge', ['masks']),
       }),
+      // Only for masks made with the first version of that slider.
+      m.edge
+        ? slider({ key: 'edge', label: 'Edge level', min: -100, max: 100, step: 1, def: 0 }, () => m, {
+            done: () => changed('Mask edge', ['masks']),
+          })
+        : '',
       chips(
         [
           ['normal', 'Normal'],
@@ -1446,6 +1678,7 @@ function maskTool() {
     ),
     chips(
       [
+        [4, 'Auto'],
         [1, 'Tint'],
         [2, 'Black & white'],
         [3, 'Color on gray'],
@@ -1495,8 +1728,22 @@ const phoneMaskSec = () => {
   D.sec = s;
   return e;
 };
-const brushUI = () => {
+const brushSliders = () => {
   const B = () => D.brush;
+  return [
+    slider({ key: 'size', label: 'Size', min: 0.3, max: 40, step: 0.1, def: 6 }, B, { live: false, done() {} }),
+    slider({ key: 'soft', label: 'Softness', min: 0, max: 100, step: 1, def: 60 }, B, { live: false, done() {} }),
+    slider({ key: 'flow', label: 'Strength', min: 1, max: 100, step: 1, def: 100 }, B, { live: false, done() {} }),
+    toggle(
+      'Stay inside edges',
+      () => D.brush.auto,
+      (v) => {
+        D.brush.auto = v;
+      },
+    ),
+  ];
+};
+const brushUI = () => {
   return h(
     'div.card',
     chips(
@@ -1509,20 +1756,13 @@ const brushUI = () => {
         D.brush.erase = v === '1';
       },
     ),
-    slider({ key: 'size', label: 'Size', min: 0.3, max: 40, step: 0.1, def: 6 }, B, { live: false, done() {} }),
-    slider({ key: 'soft', label: 'Softness', min: 0, max: 100, step: 1, def: 60 }, B, { live: false, done() {} }),
-    slider({ key: 'flow', label: 'Strength', min: 1, max: 100, step: 1, def: 100 }, B, { live: false, done() {} }),
-    toggle(
-      'Stay inside edges',
-      () => D.brush.auto,
-      (v) => {
-        D.brush.auto = v;
-      },
-    ),
+    brushSliders(),
   );
 };
 const maskMenu = (a, q) =>
   menu(a, [
+    D.rec.p.masks.indexOf(q) < D.rec.p.masks.length - 1 && { label: 'Move up', icon: 'arrow-up-down', fn: () => moveMask(q, 1) },
+    D.rec.p.masks.indexOf(q) > 0 && { label: 'Move down', icon: 'arrow-up-down', fn: () => moveMask(q, -1) },
     {
       label: 'Rename',
       icon: 'pencil',

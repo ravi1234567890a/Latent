@@ -57,6 +57,7 @@ const KEEP = [
   'gps',
   'folder',
   'stack',
+  'cover',
   'copy',
   'tags',
   'colors',
@@ -281,14 +282,16 @@ export async function shareAlbum(a) {
   )
     return;
   const items = [];
-  await batch('Sharing', rs, async (r) => {
+  const each = async (r) => {
     const x = await renderCanvas(r, 2048),
       u = await c.assets.upload(await toBlob(x, 'image/jpeg', 0.88));
     items.push({ id: u.id, w: x.width, h: x.height, title: r.title || '' });
+  };
+  await batch('Sharing', rs, each, async (res) => {
+    if (res.stopped || !items.length) return;
+    await c.db.collection('albums').doc(a.id).set({ name: a.name, items, at: Date.now() });
+    toast('Shared. Use Share at the top of the page to send people the link.', 7000);
   });
-  if (!items.length) return;
-  await c.db.collection('albums').doc(a.id).set({ name: a.name, items, at: Date.now() });
-  toast('Shared. Use Share at the top of the page to send people the link.', 7000);
 }
 export async function sharedView(root) {
   const back = btn('arrow-left', 'Back to library', () => emit('view', 'library')),

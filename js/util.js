@@ -81,6 +81,11 @@ export function toast(msg, ms = 2800, action) {
       ),
   );
   box.append(t);
+  if (box.showPopover) {
+    box.popover = 'manual'; // the top layer, so a message is not hidden behind an open dialog
+    if (box.matches(':popover-open')) box.hidePopover();
+    box.showPopover();
+  }
   setTimeout(() => t.remove(), action ? 7000 : ms);
   return t;
 }
@@ -119,11 +124,13 @@ export function job(label) {
   };
 }
 export function dialog(title, body, actions = [], opts = {}) {
+  const id = 'dlg-' + uid();
   const d = h(
     'dialog.dlg' + (opts.wide ? '.wide' : ''),
+    { 'aria-labelledby': id },
     h(
       'header',
-      h('h2', title),
+      h('h2', { id }, title),
       btn('x', 'Close', () => d.close()),
     ),
     h('div.dlg-b', body),
@@ -148,9 +155,35 @@ export function dialog(title, body, actions = [], opts = {}) {
   d.addEventListener('click', (e) => {
     if (e.target === d) d.close();
   });
+  dragToClose(d);
   document.body.append(d);
   d.showModal();
   return d;
+}
+// Phone sheets close when their title bar is pulled down.
+function dragToClose(d) {
+  const bar = d.firstChild;
+  let y0 = null,
+    t0 = 0;
+  const end = (e) => {
+    if (y0 == null) return;
+    const dy = e.clientY - y0,
+      fast = dy > 40 && performance.now() - t0 < 250;
+    y0 = null;
+    d.style.transform = '';
+    if (e.type === 'pointerup' && (fast || dy > Math.min(140, d.offsetHeight * 0.35))) d.close();
+  };
+  bar.addEventListener('pointerdown', (e) => {
+    if (innerWidth >= 900 || e.target.closest('button')) return;
+    y0 = e.clientY;
+    t0 = performance.now();
+    bar.setPointerCapture(e.pointerId);
+  });
+  bar.addEventListener('pointermove', (e) => {
+    if (y0 != null) d.style.transform = `translateY(${Math.max(0, e.clientY - y0)}px)`;
+  });
+  bar.addEventListener('pointerup', end);
+  bar.addEventListener('pointercancel', end);
 }
 export const confirmDlg = (title, msg, label = 'Delete') =>
   new Promise((r) => {
@@ -199,11 +232,15 @@ export const promptDlg = (title, value = '', label = 'Save') =>
     i.focus();
     i.select();
   });
+// On phones a menu opens as a sheet at the bottom, within reach of a thumb. Inside a dialog it joins that dialog, because the rest of the page is inert.
 export function menu(anchor, items) {
   $('.menu')?.remove();
+  const sheet = innerWidth < 900,
+    back = anchor instanceof Element ? anchor : document.activeElement;
+  const scrim = sheet && h('div.scrim', { onclick: () => m.remove() });
   const m = h(
-    'div.menu',
-    { role: 'menu' },
+    'div.menu' + (sheet ? '.sheet' : ''),
+    { role: 'menu', 'aria-label': (anchor instanceof Element && anchor.getAttribute('aria-label')) || 'Menu' },
     items.filter(Boolean).map((it) =>
       it === '-'
         ? h('hr')
@@ -212,7 +249,9 @@ export function menu(anchor, items) {
           : h(
               'button',
               {
-                role: 'menuitem',
+                type: 'button',
+                role: it.on == null ? 'menuitem' : 'menuitemcheckbox',
+                'aria-checked': it.on == null ? null : !!it.on,
                 disabled: it.disabled,
                 onclick: () => {
                   m.remove();
@@ -226,27 +265,52 @@ export function menu(anchor, items) {
             ),
     ),
   );
-  document.body.append(m);
-  const r = anchor.getBoundingClientRect
-    ? anchor.getBoundingClientRect()
-    : { left: anchor.x, bottom: anchor.y, top: anchor.y, right: anchor.x };
-  const mw = m.offsetWidth,
-    mh = m.offsetHeight;
-  m.style.left = clamp(r.left, 8, innerWidth - mw - 8) + 'px';
-  m.style.top = (r.bottom + mh + 8 > innerHeight ? Math.max(8, r.top - mh - 4) : r.bottom + 4) + 'px';
-  setTimeout(() =>
-    addEventListener(
-      'pointerdown',
-      function f(e) {
-        if (!m.contains(e.target)) {
-          m.remove();
-        }
-        removeEventListener('pointerdown', f, true);
-      },
-      true,
-    ),
-  );
+  const outside = (e) => m.contains(e.target) || e.target === scrim || m.remove();
+  m.remove = () => {
+    removeEventListener('pointerdown', outside, true);
+    const had = m.contains(document.activeElement);
+    if (scrim) scrim.remove();
+    Element.prototype.remove.call(m);
+    if (back?.hasAttribute?.('aria-expanded')) back.setAttribute('aria-expanded', 'false');
+    if (had && back?.isConnected) back.focus({ preventScroll: true });
+  };
+  m.addEventListener('keydown', (e) => {
+    e.stopPropagation(); // letters typed here are not shortcuts for the photo behind
+    const l = $$('button:enabled', m),
+      i = l.indexOf(document.activeElement),
+      to = { ArrowDown: i + 1, ArrowUp: i < 0 ? -1 : i - 1, Home: 0, End: -1 }[e.key];
+    if (to != null) l.at(to % l.length)?.focus();
+    else if (e.key === 'Escape' || e.key === 'Tab') m.remove();
+    else return;
+    e.preventDefault();
+  });
+  ($$('dialog[open]').at(-1) || document.body).append(...[scrim, m].filter(Boolean));
+  if (!sheet) {
+    const r = anchor.getBoundingClientRect
+      ? anchor.getBoundingClientRect()
+      : { left: anchor.x, bottom: anchor.y, top: anchor.y, right: anchor.x };
+    const mw = m.offsetWidth,
+      mh = m.offsetHeight;
+    m.style.left = clamp(r.left, 8, innerWidth - mw - 8) + 'px';
+    m.style.top = (r.bottom + mh + 8 > innerHeight ? Math.max(8, r.top - mh - 4) : r.bottom + 4) + 'px';
+  }
+  if (anchor instanceof Element) {
+    anchor.setAttribute('aria-haspopup', 'menu');
+    anchor.setAttribute('aria-expanded', 'true');
+  }
+  $('button:enabled', m)?.focus({ preventScroll: true });
+  setTimeout(() => m.isConnected && addEventListener('pointerdown', outside, true));
   return m;
+}
+// Height of the on-screen keyboard, so sheets and messages can sit above it.
+if (globalThis.visualViewport) {
+  const kb = () => {
+    const v = visualViewport,
+      k = v.scale > 1.01 ? 0 : Math.round(innerHeight - v.height - v.offsetTop);
+    document.documentElement.style.setProperty('--kb', (k > 80 ? k : 0) + 'px');
+  };
+  visualViewport.addEventListener('resize', kb);
+  visualViewport.addEventListener('scroll', kb);
 }
 export const canvas = (w, h2) => {
   const c = document.createElement('canvas');
@@ -279,10 +343,15 @@ export const loadScript = (src) =>
   }));
 const jsons = {};
 export const loadJSON = (u) =>
-  (jsons[u] ||= fetch(u).then((r) => {
-    if (!r.ok) throw new Error(u);
-    return r.json();
-  }));
+  (jsons[u] ||= fetch(u)
+    .then((r) => {
+      if (!r.ok) throw new Error('Could not load ' + u);
+      return r.json();
+    })
+    .catch((e) => {
+      delete jsons[u]; // so the next use tries again
+      throw e;
+    }));
 export const fmtShutter = (t) => (!t ? '' : t >= 0.4 ? +t.toFixed(1) + ' s' : '1/' + Math.round(1 / t) + ' s');
 export const hash = (s) => {
   let a = 5381;

@@ -19,12 +19,13 @@ import {
   clock,
   bytes,
 } from './ui.js';
-import { FX, BLENDS, curveFn } from './gl.js';
+import { isMove, moveTime } from './moves.js';
+import { FX, BLENDS, BLEND_MENU, curveFn } from './gl.js';
 import * as MD from './media.js';
-import { TITLE, TITLES, ANIMS, CAPS, CAPSTYLES, fontSet } from './text.js';
-import { FORMATS, PRESETS, supported, exportSeq } from './export.js';
+import { TITLE, TITLES, ANIMS_IN, ANIMS_OUT, KEEPS, UNITS, CAPS, CAPSTYLES, fontSet } from './text.js';
 import * as AI from './ai.js';
 import { setParam, finishPath, COLOR } from './app.js';
+import { LOGS, parseCube, saveCube, loadCube, lookAt } from './color.js';
 import { dsp } from './audio.js';
 import { buildPhone } from './phone.js';
 import { MODS } from './mods.js';
@@ -192,8 +193,13 @@ export function buildPanels(A) {
     if (m.thumb || m.poster) im.style.backgroundImage = `url("${m.thumb || m.poster}")`;
     const info = own
       ? [
-          m.kind === 'image' ? `${m.width} × ${m.height}` : clock(m.duration),
+          m.kind === 'image'
+            ? `${m.width} × ${m.height}`
+            : m.mi != null || m.mo != null
+              ? `${clock((m.mo ?? m.duration) - (m.mi ?? 0))} of ${clock(m.duration)}`
+              : clock(m.duration),
           m.fps && `${m.fps} fps${m.vfr ? ', variable' : ''}`,
+          m.proxy && 'light copy',
           own && mediaUse(m) ? `used ${mediaUse(m)}×` : '',
         ]
       : [clock(m.duration), m.lic];
@@ -206,7 +212,8 @@ export function buildPanels(A) {
         tabIndex: 0,
         'aria-label': m.name,
         title: m.credit || m.name,
-        onclick: () => (mobile() ? get().then(x => P.take(x)) : get().then(x => A.openSource(x))),
+        onclick: () =>
+          MD.missing.has(m.id) ? A.relink() : mobile() ? get().then(x => P.take(x)) : get().then(x => A.openSource(x)),
         onkeydown: e => {
           if (e.key === 'Enter' && e.target === e.currentTarget) act();
         },
@@ -225,7 +232,7 @@ export function buildPanels(A) {
             }
             return x;
           },
-          len: m.duration || 5,
+          len: (m.mo ?? m.duration) - (m.mi ?? 0) || 5,
         }),
       },
       im,
@@ -233,7 +240,7 @@ export function buildPanels(A) {
         'div',
         { class: 'c' },
         h('b', null, m.name),
-        h('small', null, MD.missing.has(m.id) ? 'Offline. Import it again.' : info.filter(Boolean).join(' · ')),
+        h('small', null, MD.missing.has(m.id) ? 'Missing. Tap to find it.' : info.filter(Boolean).join(' · ')),
       ),
       btn(
         'plus',
@@ -244,11 +251,23 @@ export function buildPanels(A) {
         },
         { class: 'add' },
       ),
+      mobile() &&
+        m.kind !== 'image' &&
+        btn(
+          'scissors',
+          'Choose part of ' + m.name,
+          e => {
+            e.stopPropagation();
+            get().then(x => A.openSource(x));
+          },
+          { class: 'part' },
+        ),
     );
   };
   const mediaMenu = (m, e) =>
     menu(e.clientX, e.clientY, [
-      ['Open in source monitor', () => A.openSource(m)],
+      [mobile() ? 'Choose part of it' : 'Open in source viewer', () => A.openSource(m)],
+      m.kind !== 'image' && ['Make subclip from the chosen part', () => A.subclip(m)],
       ['Insert at playhead', () => A.addMedia(m, 'insert')],
       [
         'Rename',
@@ -280,14 +299,15 @@ export function buildPanels(A) {
             const x = f.files[0];
             if (!x) return;
             try {
-              const n = { kind: m.kind };
-              await MD.probe(x, n);
-              MD.setFile(m.id, x);
-              await MD.store.put('files', { id: m.id, blob: x }).catch(() => {});
-              A.F.clear();
-              A.edit('Replace file', () => {
-                Object.assign(m, n, { name: x.name, src: { type: 'file' }, thumb: n.thumb, proxy: false });
-              });
+              const n = await MD.probe(x, { kind: MD.kindOf(x) }),
+                w = A.unlike(m, n);
+              if (
+                w &&
+                !(await confirmBox('Use this file?', `“${x.name}” is not like the one it replaces: ${w}.`, 'Use it'))
+              )
+                return;
+              await A.setMediaFile(m, x, n, true);
+              A.commit('Replace file', A.view());
             } catch (e) {
               toast(e.message);
             }
@@ -296,19 +316,8 @@ export function buildPanels(A) {
         },
       ],
       m.kind === 'video' && [
-        m.proxy ? 'Proxy is ready' : 'Make a light editing copy (proxy)',
-        async () => {
-          const p = progress('Making a proxy');
-          try {
-            await MD.makeProxy(m, f => p.set('Encoding a 540p copy. Export still uses the original.', f));
-            A.F.clear();
-            A.commit('Proxy', A.view());
-            toast('Proxy ready');
-          } catch (e) {
-            toast(e.message);
-          }
-          p.close();
-        },
+        m.proxy ? 'Light copy (proxy) is ready' : 'Make a light editing copy (proxy)',
+        () => A.proxies.add([m]),
         '',
         { disabled: m.proxy },
       ],
@@ -356,6 +365,13 @@ export function buildPanels(A) {
         }),
       ),
     );
+    const off = A.offline().length;
+    if (off)
+      b.append(
+        h('button', { class: 'b offbar', onclick: () => A.relink() }, `Find ${off} missing file${off > 1 ? 's' : ''}`),
+      );
+    b.append(A.proxies.bar);
+    A.proxies.show();
     if (bins.length)
       b.append(
         h(
@@ -592,7 +608,21 @@ export function buildPanels(A) {
                 'https://github.com/YahiaAngelo/Film-Luts',
               ],
               ['Transitions', 'GL Transitions, by many authors', 'MIT', 'https://gl-transitions.com'],
+              [
+                'Title motion',
+                'animate.css 3.7.2, by Daniel Eden',
+                'MIT',
+                'https://github.com/animate-css/animate.css',
+              ],
+              ['Caption styles', 'pycaps, by Franco Zanardi', 'MIT', 'https://github.com/francozanardi/pycaps'],
+              [
+                'Title templates',
+                'Remotion Templates, by React Video Editor',
+                'MIT',
+                'https://github.com/reactvideoeditor/remotion-templates',
+              ],
               ['Media library', 'Mediabunny', 'MPL 2.0', 'https://mediabunny.dev'],
+              ['ProRes decoding', 'TurboRes and @mediabunny/prores', 'MPL 2.0', 'https://github.com/Vanilagy/turbores'],
               ['Speech model', 'NVIDIA NeMo Conformer CTC small', 'CC BY 4.0', 'https://github.com/k2-fsa/sherpa-onnx'],
               ['People and faces', 'MediaPipe', 'Apache 2.0', 'https://github.com/google-ai-edge/mediapipe'],
               ['Fonts', 'Fontsource, open font licences', 'OFL and Apache', 'https://fontsource.org'],
@@ -818,492 +848,10 @@ export function buildPanels(A) {
       draw();
     });
   };
-  P.addTitle = i => {
-    const [n, t, x, y] = TITLES[i],
-      q = A.q,
-      k = Math.min(q.w / 1920, q.h / 1080),
-      T = { ...t, anim: t.anim };
-    for (const f of ['size', 'w', 'h', 'bgPad']) if (T[f]) T[f] = Math.round(T[f] * k * (q.h > q.w ? 1.4 : 1));
-    if (q.h > q.w && !T.shape) T.w = Math.round(q.w * 0.86);
-    A.addSpecial('title', {
-      name: n,
-      dur: t.roll ? 8 : 4,
-      p: { x: q.h > q.w ? 0 : Math.round((x * q.w) / 1920), y: Math.round((y * q.h) / 1080) },
-      x: { text: T },
-    });
-    P.show('clip', 'text');
-  };
-  V.left.titles = b => {
-    b.append(
-      h(
-        'p',
-        { class: 'note' },
-        'Added at the playhead on a free track. Everything about a title can be changed in the Clip panel.',
-      ),
-    );
-    const g = h('div', { class: 'grid' });
-    TITLES.forEach(([n, t], i) => {
-      const s = h(
-        'div',
-        {
-          class: 'im',
-          style: t.shape
-            ? {}
-            : {
-                color: '#fff',
-                fontFamily: `"${t.font || 'Geist'}"`,
-                fontWeight: t.weight,
-                fontSize: '15px',
-                whiteSpace: 'pre-line',
-                textAlign: t.align || 'center',
-                lineHeight: 1.2,
-                background: t.bg ? t.bg.slice(0, 7) : '#111',
-                padding: '6px',
-              },
-        },
-        t.shape
-          ? h('span', {
-              style: {
-                width: t.w > t.h * 4 ? '70%' : '34px',
-                height: Math.min(34, Math.max(3, t.h / 10)) + 'px',
-                background: t.color,
-                borderRadius: t.shape === 'ellipse' ? '50%' : 0,
-              },
-            })
-          : t.text.split('\n').slice(0, 2).join('\n'),
-      );
-      g.append(
-        h(
-          'button',
-          { class: 'card', onclick: () => P.addTitle(i) },
-          s,
-          h('span', { class: 'c', style: { display: 'block' } }, h('b', null, n)),
-        ),
-      );
-    });
-    b.append(
-      g,
-      h(
-        'div',
-        { class: 'bar', style: { marginTop: '12px' } },
-        h('button', { class: 'b', onclick: () => A.pick('.ttf,.otf,.woff,.woff2') }, icon('plus'), 'Add your own font'),
-      ),
-    );
-    const miss = A.p.seqs
-      .flatMap(s => s.clips)
-      .filter(c => c.type === 'title' && c.text?.font && !fontSet.has(c.text.font));
-    if (miss.length)
-      b.append(
-        h(
-          'p',
-          { class: 'note' },
-          'Missing fonts: ' +
-            [...new Set(miss.map(c => c.text.font))].join(', ') +
-            '. Add the font files to bring those titles back.',
-        ),
-      );
-  };
+  // the Titles tab lives in titles.js
 
   // ----- captions and transcript
-  const capStyle = f => {
-    A.edit('Caption style', () => {
-      Object.assign(A.q.caps.style, f);
-      A.q.caps.on = true;
-    });
-  };
-  P.transcribe = async () => {
-    const q = A.q;
-    if (!q.clips.some(c => M.track(q, c.tr).kind === 'audio' && !M.track(q, c.tr).mute))
-      return toast('There is no sound on the timeline to transcribe.');
-    if (
-      q.caps.items.length &&
-      !(await confirmBox(
-        'Replace captions?',
-        'This sequence already has captions. Transcribing replaces them. You can undo it.',
-        'Replace',
-      ))
-    )
-      return;
-    const p = progress('Transcribing on this device');
-    try {
-      const w = await AI.transcribeSeq(A.p, q, (m, f) =>
-        p.set(
-          m === 'Loading speech model'
-            ? 'Loading the speech model (46 MB, first time only)'
-            : 'Listening to the timeline',
-          f,
-        ),
-      );
-      if (!w.length) toast('No speech was found.');
-      else {
-        A.edit('Transcribe', () => {
-          q.caps.items = M.chunkWords(w, { max: q.caps.style.max || CAPS.max });
-          q.caps.on = true;
-        });
-        toast(`${w.length} words. Check them, especially names.`);
-      }
-    } catch (e) {
-      toast(e.message, null, 7000);
-    }
-    p.close();
-  };
-  V.left.captions = b => {
-    const q = A.q,
-      c = q.caps,
-      st = { ...CAPS, ...c.style };
-    b.append(
-      h(
-        'div',
-        { class: 'bar' },
-        h('button', { class: 'go', onclick: P.transcribe }, icon('mic'), 'Transcribe'),
-        h('button', { class: 'b', onclick: () => A.pick('.srt,.vtt') }, 'Import'),
-        h(
-          'button',
-          {
-            class: 'b',
-            disabled: !c.items.length,
-            onclick: e => {
-              menu(e.clientX, e.clientY, [
-                [
-                  'Subtitles (.srt)',
-                  () =>
-                    A.saveBlob(A.fname('srt'), new Blob([M.toSRT(c.items)], { type: 'text/plain' })).catch(() => {}),
-                ],
-                [
-                  'Web captions (.vtt)',
-                  () =>
-                    A.saveBlob(A.fname('vtt'), new Blob([M.toVTT(c.items)], { type: 'text/plain' })).catch(() => {}),
-                ],
-                [
-                  'Plain transcript (.txt)',
-                  () =>
-                    A.saveBlob(
-                      A.fname('txt'),
-                      new Blob([c.items.map(i => i.text).join(' ')], { type: 'text/plain' }),
-                    ).catch(() => {}),
-                ],
-              ]);
-            },
-          },
-          'Save',
-        ),
-        btn(
-          'plus',
-          'Add a caption at the playhead',
-          () =>
-            A.edit('Add caption', () => {
-              const s = S.f / q.fps,
-                nx = c.items.find(i => i.s > s),
-                e = Math.min(s + 2, nx ? nx.s : 1e9);
-              if (e - s < 0.2) return;
-              const i = { id: uid(), s, e, text: 'New caption', words: M.spreadWords('New caption', s, e) };
-              c.items.push(i);
-              c.items.sort((a, b) => a.s - b.s);
-            }),
-          { class: 'b' },
-        ),
-      ),
-    );
-    if (!c.items.length)
-      return b.append(
-        h(
-          'p',
-          { class: 'note' },
-          'Speech is turned into text on this device, in English, with a time for every word. Nothing is uploaded. Once there is a transcript you can cut the video by deleting words.',
-        ),
-      );
-    b.append(
-      h(
-        'div',
-        { class: 'chips' },
-        [
-          ['list', 'Captions'],
-          ['words', 'Edit by text'],
-          ['style', 'Style'],
-        ].map(([k, l]) =>
-          h(
-            'button',
-            {
-              'aria-pressed': String((V.cm || 'list') === k),
-              onclick: () => {
-                V.cm = k;
-                left();
-              },
-            },
-            l,
-          ),
-        ),
-      ),
-    );
-    const mode = V.cm || 'list';
-    if (mode === 'list') {
-      b.append(
-        check('Show captions in the video', c.on !== false, v =>
-          A.edit('Show captions', () => {
-            c.on = v;
-          }),
-        ),
-      );
-      for (const i of c.items)
-        b.append(
-          h(
-            'div',
-            { class: 'cap', 'data-s': i.s, 'data-e': i.e },
-            h(
-              'button',
-              {
-                class: 'tc',
-                onclick: () => {
-                  A.seek(Math.ceil(i.s * q.fps));
-                  A.tl.follow();
-                },
-              },
-              clock(i.s),
-            ),
-            h('textarea', {
-              rows: 1,
-              value: i.text,
-              'aria-label': 'Caption text',
-              onchange: e =>
-                A.edit('Edit caption', () => {
-                  const t = e.target.value.trim();
-                  if (!t) {
-                    c.items.splice(c.items.indexOf(i), 1);
-                    return;
-                  }
-                  const w = t.split(/\s+/);
-                  i.words =
-                    i.words?.length === w.length
-                      ? i.words.map((o, n) => ({ ...o, w: w[n] }))
-                      : M.spreadWords(t, i.s, i.e);
-                  i.text = t;
-                }),
-            }),
-            btn('trash-2', 'Delete caption', () =>
-              A.edit('Delete caption', () => c.items.splice(c.items.indexOf(i), 1)),
-            ),
-          ),
-        );
-    }
-    if (mode === 'words') {
-      const all = c.items.flatMap(i => (i.words || []).map(w => ({ ...w, i })));
-      let a = V.wa,
-        z = V.wz;
-      const sel = () => (a != null ? [Math.min(a, z ?? a), Math.max(a, z ?? a)] : null);
-      const box = h('div', { class: 'words' }),
-        bar = h('div', { class: 'bar' });
-      const cut = (from, to, l) => {
-        const f0 = Math.round(from * q.fps),
-          f1 = Math.round(to * q.fps);
-        V.wa = V.wz = a = z = null;
-        A.edit(l, () => M.extract(q, f0, f1));
-        A.seek(f0);
-      };
-      const paint = () => {
-        const s = sel();
-        [...box.children].forEach(e => {
-          const n = +e.dataset.n;
-          if (!isNaN(n)) e.classList.toggle('s', !!s && n >= s[0] && n <= s[1]);
-        });
-        bar.replaceChildren(
-          ...(s
-            ? [
-                h(
-                  'button',
-                  {
-                    class: 'go',
-                    onclick: () =>
-                      cut(
-                        all[s[0]].s,
-                        s[1] + 1 < all.length ? Math.min(all[s[1] + 1].s, all[s[1]].e + 0.35) : all[s[1]].e,
-                        'Cut words',
-                      ),
-                  },
-                  icon('scissors'),
-                  `Cut ${s[1] - s[0] + 1} word${s[1] > s[0] ? 's' : ''} from the video`,
-                ),
-                h(
-                  'button',
-                  {
-                    class: 'b',
-                    onclick: () => {
-                      V.wa = V.wz = a = z = null;
-                      paint();
-                    },
-                  },
-                  'Clear',
-                ),
-              ]
-            : [
-                h(
-                  'button',
-                  {
-                    class: 'b',
-                    onclick: () => {
-                      const hit = all
-                        .map((w, n) => [w, n])
-                        .filter(([w]) => AI.FILLER.has(w.w.toLowerCase().replace(/[^a-z]/g, '')));
-                      if (!hit.length) return toast('No filler words found.');
-                      A.edit('Remove filler words', () => {
-                        for (const [w, n] of hit.reverse())
-                          M.extract(
-                            q,
-                            Math.round(w.s * q.fps),
-                            Math.round(Math.min(w.e, all[n + 1]?.s ?? w.e) * q.fps),
-                          );
-                      });
-                      toast(`${hit.length} filler word${hit.length > 1 ? 's' : ''} removed`);
-                    },
-                  },
-                  'Remove filler words',
-                ),
-                h('button', { class: 'b', onclick: P.pauses }, 'Shorten pauses'),
-              ]),
-        );
-      };
-      b.append(
-        h(
-          'p',
-          { class: 'note' },
-          'Tap a word, then another, to select a phrase. Cutting it removes the picture and sound on every track.',
-        ),
-        bar,
-        box,
-      );
-      all.forEach((w, n) => {
-        const g = n ? w.s - all[n - 1].e : 0;
-        if (g > 0.8)
-          box.append(
-            h(
-              'span',
-              {
-                class: 'gap',
-                title: 'Pause. Tap to cut it.',
-                onclick: () => cut(all[n - 1].e + 0.1, w.s - 0.1, 'Cut pause'),
-              },
-              g.toFixed(1) + ' s',
-            ),
-            ' ',
-          );
-        box.append(
-          h(
-            'span',
-            {
-              'data-n': n,
-              'data-s': w.s,
-              'data-e': w.e,
-              class: w.c < 0.55 ? 'low' : '',
-              title: w.c < 0.55 ? 'Low confidence' : null,
-              onclick: () => {
-                if (a == null || z != null) {
-                  a = V.wa = n;
-                  z = V.wz = null;
-                  A.seek(Math.round(w.s * q.fps));
-                } else z = V.wz = n;
-                paint();
-              },
-            },
-            w.w,
-          ),
-          ' ',
-        );
-      });
-      paint();
-    }
-    if (mode === 'style') {
-      b.append(
-        h(
-          'div',
-          { class: 'grid', style: { marginBottom: '12px' } },
-          CAPSTYLES.map(([n, s]) =>
-            h(
-              'button',
-              {
-                class: 'card' + (CAPSTYLES.find(x => x[0] === n)[1].mode === st.mode ? ' sel' : ''),
-                onclick: () => capStyle(s),
-              },
-              h(
-                'div',
-                {
-                  class: 'im',
-                  style: { fontFamily: `"${s.font}"`, fontWeight: s.weight, color: '#fff', fontSize: '15px' },
-                },
-                h(
-                  'span',
-                  {
-                    style:
-                      s.mode === 'box' ? { background: s.hi, padding: '0 5px', borderRadius: '3px' } : { color: s.hi },
-                  },
-                  s.upper ? 'WORD' : 'word',
-                ),
-              ),
-              h('span', { class: 'c', style: { display: 'block' } }, h('b', null, n)),
-            ),
-          ),
-        ),
-      );
-      const num = (l, k, a, z, stp = 1) =>
-        slider(
-          l,
-          () => ({ ...CAPS, ...c.style })[k],
-          v => {
-            c.style[k] = v;
-          },
-          a,
-          z,
-          stp,
-          CAPS[k],
-        );
-      b.append(
-        field(
-          'Font',
-          select([...fontSet], st.font, v => capStyle({ font: v })),
-        ),
-        field(
-          'Colors',
-          h('input', {
-            type: 'color',
-            value: st.color,
-            'aria-label': 'Text color',
-            onchange: e => capStyle({ color: e.target.value }),
-          }),
-          h('input', {
-            type: 'color',
-            value: st.hi,
-            'aria-label': 'Highlight color',
-            onchange: e => capStyle({ hi: e.target.value }),
-          }),
-          h('input', {
-            type: 'color',
-            value: st.stroke,
-            'aria-label': 'Outline color',
-            onchange: e => capStyle({ stroke: e.target.value }),
-          }),
-        ),
-        num('Size', 'size', 20, 200),
-        num('Position', 'y', 5, 95),
-        num('Outline', 'strokeW', 0, 30),
-        num('Line length', 'max', 8, 60),
-        check('Always one line', st.single, v => capStyle({ single: v })),
-        check('Capital letters', st.upper, v => capStyle({ upper: v })),
-        check('Dark background', !!st.bg, v => capStyle({ bg: v ? '#000000b0' : '' })),
-        h(
-          'button',
-          {
-            class: 'b',
-            onclick: () =>
-              A.edit('Regroup captions', () => {
-                c.items = M.chunkWords(
-                  c.items.flatMap(i => (i.words?.length ? i.words : M.spreadWords(i.text, i.s, i.e))),
-                  { max: c.style.max || CAPS.max },
-                );
-              }),
-          },
-          'Regroup lines to this length',
-        ),
-      );
-    }
-  };
+  // the Captions tab lives in captions.js
   P.pauses = async () => {
     const q = A.q;
     let min = 0.6;
@@ -1684,6 +1232,8 @@ export function buildPanels(A) {
     const b = h('div', { class: 'body' });
     V[S.itab](b);
     if (mobile()) ph.dress(b);
+    // an edit redraws the panel, so stay where the person was
+    const at = R.dataset.at === S.itab + S.sel.size ? R.querySelector('.body')?.scrollTop : 0;
     R.replaceChildren(
       tabs(RT, S.itab, k => {
         S.itab = k;
@@ -1692,6 +1242,8 @@ export function buildPanels(A) {
       }),
       b,
     );
+    R.dataset.at = S.itab + S.sel.size;
+    if (at) b.scrollTop = at;
     P.scopes(true);
   }
   const section = (k, t, kids, tools, open) => {
@@ -1762,6 +1314,7 @@ export function buildPanels(A) {
             param(c, 'y', 'Position Y', -q.h, q.h, 1, { nmin: -9999, nmax: 9999 }),
             param(c, 'scale', 'Scale', 0, 400, 0.1, { nmax: 5000 }),
             param(c, 'rot', 'Rotation', -180, 180, 0.1, { nmin: -3600, nmax: 3600 }),
+            param(c, 'mb', 'Motion blur', 0, 100),
             c.type === 'av' &&
               field(
                 'Fit',
@@ -1841,7 +1394,7 @@ export function buildPanels(A) {
               ),
             ),
           ],
-          [reset(c, ['x', 'y', 'scale', 'sx', 'sy', 'rot', 'ax', 'ay', 'fit', 'flipH', 'flipV'], 'motion')],
+          [reset(c, ['x', 'y', 'scale', 'sx', 'sy', 'rot', 'ax', 'ay', 'mb', 'fit', 'flipH', 'flipV'], 'motion')],
         ),
       );
     b.append(
@@ -1853,7 +1406,7 @@ export function buildPanels(A) {
           field(
             'Blend',
             select(
-              BLENDS.map((n, i) => [i, n]),
+              BLEND_MENU.map(i => [i, BLENDS[i]]),
               c.p?.blend | 0,
               v =>
                 A.edit('Blend mode', () => {
@@ -1909,8 +1462,7 @@ export function buildPanels(A) {
                   },
                   'Speed ramp',
                 ),
-                ramp &&
-                  h('button', { class: 'b', onclick: () => P.show('clip', 'keys') }, 'Edit the speed curve'),
+                ramp && h('button', { class: 'b', onclick: () => P.show('clip', 'keys') }, 'Edit the speed curve'),
                 h(
                   'button',
                   {
@@ -1931,6 +1483,24 @@ export function buildPanels(A) {
           true,
         ),
       );
+      if (c.type === 'av' && A.media(c.m)?.kind === 'video')
+        b.querySelector('[data-k="c-speed"]').append(
+          field(
+            'Slow motion',
+            select(
+              [
+                [0, 'Repeat frames'],
+                [1, 'Blend frames'],
+                [2, 'Optical flow'],
+              ],
+              c.p?.ip | 0,
+              v =>
+                A.edit('Slow motion', () => {
+                  for (const x of kindSel(false)) if (x.type === 'av') (x.p ??= {}).ip = +v;
+                }),
+            ),
+          ),
+        );
       const sl = b.querySelector('[data-k="c-speed"] input[type=range]'),
         nm = b.querySelector('[data-k="c-speed"] input[type=number]');
       sl.oninput = () => {
@@ -2114,7 +1684,8 @@ export function buildPanels(A) {
                     for (const x of kindSel(false)) {
                       for (const e of p.fx) (x.fx ??= []).push({ ...structuredClone(e), id: uid() });
                       Object.assign((x.p ??= {}), p.p);
-                      for (const k of ['curves', 'hsl', 'lut']) if (p[k]) x[k] = structuredClone(p[k]);
+                      for (const k of ['curves', 'hsl', 'huec', 'ranges', 'lut'])
+                        if (p[k]) x[k] = structuredClone(p[k]);
                     }
                   });
               }),
@@ -2131,7 +1702,7 @@ export function buildPanels(A) {
       fx: structuredClone(c.fx || []),
       p: Object.fromEntries(COLOR.filter(k => c.p?.[k] !== undefined).map(k => [k, c.p[k]])),
     };
-    for (const k of ['curves', 'hsl', 'lut']) if (c[k]) p[k] = structuredClone(c[k]);
+    for (const k of ['curves', 'hsl', 'huec', 'ranges', 'lut']) if (c[k]) p[k] = structuredClone(c[k]);
     V.presets.push(p);
     try {
       localStorage.setItem('latent-video-presets', JSON.stringify(V.presets));
@@ -2175,17 +1746,22 @@ export function buildPanels(A) {
           ),
         ),
       ),
+      P.fxTools?.(c, e),
       d[2].map(([n, l, a, z, df]) =>
-        slider(
-          l.replace(' (0 or 1)', ''),
-          () => val(live(), n, A.local(c), df),
-          v => setParam(live(), n, v, A.local(c)),
-          a,
-          z,
-          z - a <= 1 ? 1 : z - a <= 12 ? 0.1 : 1,
-          df,
-          { key: keyBtn(e, n, c, l, df) },
-        ),
+        l.endsWith(' (0 or 1)')
+          ? check(l.slice(0, -9), val(live(), n, A.local(c), df) > 0.5, v =>
+              A.edit(l.slice(0, -9), () => setParam(live(), n, v ? 1 : 0, A.local(c))),
+            )
+          : slider(
+              l,
+              () => val(live(), n, A.local(c), df),
+              v => setParam(live(), n, v, A.local(c)),
+              a,
+              z,
+              z - a <= 1 ? 1 : z - a <= 12 ? 0.1 : 1,
+              df,
+              { key: keyBtn(e, n, c, l, df) },
+            ),
       ),
       e.type === 'person'
         ? h('p', { class: 'note' }, 'Runs on this device for each frame, so preview is slower. Export is exact.')
@@ -2286,32 +1862,62 @@ export function buildPanels(A) {
           m.inv = v;
         }),
       ),
-      c.type === 'av' &&
-        h(
-          'button',
-          {
-            class: 'b',
-            onclick: async () => {
-              const p = progress('Tracking');
-              const work = structuredClone(m);
-              try {
-                const n = await AI.trackMask(A.q, A.media(c.m), c, work, A.local(c), f =>
-                  p.set('Following the picture', f),
-                );
-                const lm = live();
-                A.edit('Track mask', () => {
-                  lm.k = work.k;
-                });
-                toast(`Tracked, ${n} keyframes`);
-              } catch (e) {
-                toast(e.message);
-              }
-              p.close();
-            },
-          },
-          icon('crosshair'),
-          'Track forward',
+      m.shape === 'path' &&
+        !m.draw &&
+        check('Smooth curves', m.smooth, v =>
+          A.edit('Smooth mask', () => {
+            m.smooth = v;
+          }),
         ),
+      c.type === 'av' &&
+        A.media(c.m)?.kind === 'video' &&
+        !m.draw && [
+          h(
+            'div',
+            { class: 'bar' },
+            [
+              ['Track back', true],
+              ['Track forward', false],
+            ].map(([l, back]) =>
+              h(
+                'button',
+                {
+                  class: 'b',
+                  onclick: async () => {
+                    const p = progress('Tracking'),
+                      work = structuredClone(m);
+                    try {
+                      const r = await AI.trackMask(
+                        A.q,
+                        A.media(c.m),
+                        c,
+                        work,
+                        A.local(c),
+                        f => p.set('Following the picture', f),
+                        { back, rigid: V.rigid !== false },
+                      );
+                      const lm = live();
+                      A.edit('Track mask', () => {
+                        lm.k = work.k;
+                      });
+                      toast(
+                        r.all
+                          ? `Tracked, ${r.n} keyframes`
+                          : `Followed it until ${r.to.toFixed(1)} s into the clip, then lost it. Fix the mask there and track again.`,
+                      );
+                    } catch (e) {
+                      toast(e.message);
+                    }
+                    p.close();
+                  },
+                },
+                icon('crosshair'),
+                l,
+              ),
+            ),
+          ),
+          check('Follow size and rotation too', V.rigid !== false, v => (V.rigid = v)),
+        ],
     );
   };
   const titleSec = c => {
@@ -2409,9 +2015,23 @@ export function buildPanels(A) {
       ),
       n('ls', 'Letter space', -20, 80, 0.5),
       n('lh', 'Line height', 0.7, 3, 0.01),
+      !T.lines && T.text.includes('\n') && n('sub', 'Lower lines', 0.2, 2, 0.01),
       n('w', 'Wrap width', 0, A.q.w),
       n('strokeW', 'Outline', 0, 60),
       T.strokeW ? field('Outline color', col('stroke', 'Outline color')) : null,
+      T.count && [
+        field(
+          'Counts',
+          ['from', 'to'].map(k =>
+            h('input', {
+              type: 'number',
+              value: T.count[k],
+              'aria-label': k === 'from' ? 'Count from' : 'Count to',
+              onchange: e => set({ count: { ...T.count, [k]: Math.round(+e.target.value) || 0 } }),
+            }),
+          ),
+        ),
+      ],
       n('shadow', 'Shadow', 0, 100),
       field(
         'Background',
@@ -2428,20 +2048,31 @@ export function buildPanels(A) {
       animRows(T, set, n),
     ]);
   };
+  // a preset plays at its own pace until the length is changed by hand
+  const pace = (T, v) => (isMove(v) && (T.animD || 0.5) === 0.5 ? { animD: moveTime(v) } : {});
   const animRows = (T, set, n) => [
     field(
       'Comes in',
-      select(ANIMS, T.anim, v => set({ anim: v })),
+      select(ANIMS_IN, T.anim, v => set({ anim: v, ...pace(T, v) })),
     ),
     field(
       'Goes out',
-      select(
-        ANIMS.filter(a => !['type', 'words'].includes(a[0])),
-        T.animOut,
-        v => set({ animOut: v }),
+      select(ANIMS_OUT, T.animOut, v => set({ animOut: v, ...pace(T, v) })),
+    ),
+    !T.shape &&
+      (isMove(T.anim) || isMove(T.animOut) || isMove(T.loop)) &&
+      field(
+        'Moves',
+        select(UNITS, T.unit || 'all', v => set({ unit: v })),
+      ),
+    field(
+      'Keeps moving',
+      select(T.shape ? KEEPS.filter(k => !['glitch', 'glow'].includes(k[0])) : KEEPS, T.loop || '', v =>
+        set({ loop: v || undefined }),
       ),
     ),
     n('animD', 'Seconds', 0.1, 3, 0.05),
+    !T.shape && T.unit && T.unit !== 'all' && n('stagger', 'Seconds apart', 0, 0.5, 0.01),
   ];
 
   // ----- color: everything in one panel
@@ -2458,6 +2089,7 @@ export function buildPanels(A) {
         { class: 'chips', style: { marginTop: '8px' } },
         [
           ['wave', 'Waveform'],
+          ['rgb', 'RGB waveform'],
           ['parade', 'Parade'],
           ['vector', 'Vectorscope'],
           ['hist', 'Histogram'],
@@ -2496,24 +2128,7 @@ export function buildPanels(A) {
           icon('wand-sparkles'),
           'Auto',
         ),
-        h(
-          'button',
-          {
-            class: 'b' + (V.ref ? ' on' : ''),
-            onclick: () => {
-              if (!V.ref) {
-                V.ref = A.C.read(192, 108).px.slice();
-                toast('Reference stored. Go to another clip and press Match.');
-                right();
-              } else {
-                const o = AI.matchColor(clipPixels(c) || A.C.read(192, 108).px, V.ref);
-                V.ref = null;
-                setAll('Match color', x => Object.assign((x.p ??= {}), o));
-              }
-            },
-          },
-          V.ref ? 'Match to reference' : 'Use as reference',
-        ),
+        P.matchButton?.(c),
         btn(
           c.colorOff ? 'eye-off' : 'eye',
           'Compare with and without color',
@@ -2532,7 +2147,7 @@ export function buildPanels(A) {
                 if (x.p) delete x.p[n];
                 if (x.k) delete x.k[n];
               }
-              for (const k of ['curves', 'hsl', 'lut', 'colorOff']) delete x[k];
+              for (const k of ['curves', 'hsl', 'huec', 'ranges', 'lut', 'colorOff', 'log']) delete x[k];
             }),
           { class: 'b' },
         ),
@@ -2544,6 +2159,7 @@ export function buildPanels(A) {
         'basic',
         'Light and color',
         [
+          logField(c),
           p('temp', 'Temperature'),
           p('tint', 'Tint'),
           p('exp', 'Exposure', -4, 4, 0.01),
@@ -2589,6 +2205,40 @@ export function buildPanels(A) {
     );
     b.append(h('button', { class: 'b', onclick: () => P.savePreset(c) }, 'Save as preset'));
   };
+  const logField = c => [
+    field(
+      'Camera log',
+      select([['', 'Off (normal video)'], ...Object.entries(LOGS).map(([k, l]) => [k, l.name])], c.log?.id || '', v =>
+        setAll(v ? 'Convert camera log' : 'Remove log conversion', x => {
+          if (v) x.log = { ...x.log, id: v };
+          else delete x.log;
+        }),
+      ),
+    ),
+    c.log &&
+      check('Legal levels (try this if shadows look crushed)', c.log.legal, v =>
+        setAll('Log levels', x => {
+          if (x.log) x.log.legal = v;
+        }),
+      ),
+    c.log &&
+      h(
+        'button',
+        {
+          class: 'b',
+          style: { marginBottom: '8px' },
+          onclick: () => {
+            const m = A.media(c.m),
+              all = A.q.clips.filter(x => x.type === 'av' && M.track(A.q, x.tr).kind === 'video' && x.m === c.m);
+            A.edit('Convert log on every clip of this file', () => {
+              for (const x of all) x.log = { ...c.log };
+            });
+            toast(`${m?.name || 'This file'}: ${all.length} clip${all.length === 1 ? '' : 's'} converted`);
+          },
+        },
+        'Use on every clip of this file',
+      ),
+  ];
   const clipPixels = c => {
     const o = A.C.last;
     void o;
@@ -2605,8 +2255,10 @@ export function buildPanels(A) {
   };
   // film looks: tiles show the current frame through each look
   // each look is one row of a lossless PNG: size cubed pixels, red fastest
-  const lutPixels = async url => {
-    const b = await createImageBitmap(await (await fetch(url)).blob(), {
+  // The film looks are PNG pictures kept in one file, because the hosted page allows 256 files.
+  const lutPixels = async file => {
+    const png = (A.lutFilm ??= await fetch('luts/film.json').then(r => r.json()))[file],
+      b = await createImageBitmap(new Blob([Uint8Array.from(atob(png), x => x.charCodeAt(0))]), {
         colorSpaceConversion: 'none',
         premultiplyAlpha: 'none',
       }),
@@ -2627,7 +2279,7 @@ export function buildPanels(A) {
     const J = (A.lutIx ??= await fetch('luts/luts.json').then(r => r.json())),
       k = J.cats[i];
     if (!lutData[i]) {
-      const d = await lutPixels('luts/' + k.file),
+      const d = await lutPixels(k.file),
         n = J.size ** 3 * 3;
       lutData[i] = k.looks.map((name, j) => ({
         id: `${i}/${name}`,
@@ -2639,8 +2291,8 @@ export function buildPanels(A) {
     return lutData[i];
   };
   const useLut = l => {
-    if (!A.C.luts[l.id]) A.C.setLut(l.id, l.n, l.d);
-    A.cubes[l.id] = { n: l.n, d: l.d };
+    if (!A.C.luts[l.id] || A.cubes[l.id]?.d !== l.d) A.C.setLut(l.id, l.n, l.d, l);
+    A.cubes[l.id] = { n: l.n, d: l.d, lo: l.lo, hi: l.hi };
   };
   P.luts = async p => {
     const ids = new Set(
@@ -2652,7 +2304,7 @@ export function buildPanels(A) {
     for (const id of ids) {
       if (id.startsWith('my/')) {
         const u = p.cubes?.[id];
-        if (u) useLut({ id, n: u.n, d: Uint8Array.from(atob(u.d), x => x.charCodeAt(0)) });
+        if (u) useLut({ id, ...loadCube(u) });
         continue;
       }
       try {
@@ -2662,33 +2314,20 @@ export function buildPanels(A) {
     }
   };
   P.addCube = (name, txt) => {
-    let n = 0;
-    const v = [];
-    for (const s of txt.split('\n')) {
-      const l = s.trim();
-      if (l.startsWith('LUT_3D_SIZE')) n = +l.split(/\s+/)[1];
-      else if (/^[-\d.]/.test(l)) v.push(...l.split(/\s+/).slice(0, 3).map(Number));
+    let l;
+    try {
+      l = parseCube(txt);
+    } catch (e) {
+      return toast(e.message);
     }
-    if (!n || v.length < n ** 3 * 3) return toast('That is not a 3D .cube look.');
-    const N = Math.min(n, 33),
-      d = new Uint8Array(N ** 3 * 3);
-    for (let b = 0; b < N; b++)
-      for (let g = 0; g < N; g++)
-        for (let r = 0; r < N; r++) {
-          const f = x => Math.round((x * (n - 1)) / (N - 1));
-          for (let k = 0; k < 3; k++)
-            d[((b * N + g) * N + r) * 3 + k] = clamp(v[((f(b) * n + f(g)) * n + f(r)) * 3 + k], 0, 1) * 255;
-        }
-    const id = 'my/' + name;
-    useLut({ id, n: N, d });
-    let s = '';
-    for (let i = 0; i < d.length; i += 8192) s += String.fromCharCode(...d.subarray(i, i + 8192));
+    let id = 'my/' + name;
+    for (let i = 2; A.p.cubes?.[id]; i++) id = `my/${name} ${i}`;
+    useLut({ id, ...l });
     A.edit('Import look', () => {
-      (A.p.cubes ??= {})[id] = { n: N, d: btoa(s) };
-      const c = A.vclip;
-      if (c) c.lut = id;
+      (A.p.cubes ??= {})[id] = saveCube(l);
+      for (const c of kindSel(false)) c.lut = id;
     });
-    toast('Look added: ' + name);
+    toast('Look added: ' + id.slice(3));
   };
   const looks = c => {
     const chips = h('div', { class: 'chips' }),
@@ -2734,23 +2373,11 @@ export function buildPanels(A) {
         ...l.map(k => {
           const cv = h('canvas', { width: W, height: H });
           const go = () => {
-            const im = new ImageData(W, H),
-              N = k.n,
-              D = k.d;
-            for (let p = 0; p < W * H; p++) {
-              const r = Math.round((src[p * 4] / 255) * (N - 1)),
-                gg = Math.round((src[p * 4 + 1] / 255) * (N - 1)),
-                b = Math.round((src[p * 4 + 2] / 255) * (N - 1)),
-                o = ((b * N + gg) * N + r) * 3;
-              const f = (ch, v, n0) => {
-                const q = (v / 255) * (N - 1) - n0;
-                void q;
-                return D[o + ch];
-              };
-              im.data[p * 4] = f(0, src[p * 4], r);
-              im.data[p * 4 + 1] = f(1, src[p * 4 + 1], gg);
-              im.data[p * 4 + 2] = f(2, src[p * 4 + 2], b);
-              im.data[p * 4 + 3] = 255;
+            const im = new ImageData(W, H);
+            for (let p = 0; p < W * H * 4; p += 4) {
+              const o = lookAt(k, [src[p] / 255, src[p + 1] / 255, src[p + 2] / 255]);
+              for (let j = 0; j < 3; j++) im.data[p + j] = o[j] * 255;
+              im.data[p + 3] = 255;
             }
             cv.getContext('2d').putImageData(im, 0, 0);
           };
@@ -3087,104 +2714,7 @@ export function buildPanels(A) {
     draw();
     return box;
   };
-  P.scopes = force => {
-    const cv = $('#scope');
-    if (!cv || !cv.offsetParent || (S.playing && !force && mobile())) return;
-    const r = A.C.read(192, 108);
-    if (!r) return;
-    const x = cv.getContext('2d'),
-      W = 560,
-      H = 295,
-      d = r.px,
-      m = V.sm || 'wave',
-      im = x.createImageData(W, H),
-      D = im.data,
-      add = (X, Y, R, G, B) => {
-        const o = ((Y | 0) * W + (X | 0)) * 4;
-        if (o < 0 || o >= D.length) return;
-        D[o] = Math.min(255, D[o] + R);
-        D[o + 1] = Math.min(255, D[o + 1] + G);
-        D[o + 2] = Math.min(255, D[o + 2] + B);
-        D[o + 3] = 255;
-      };
-    const y = v => 8 + (H - 17) * (1 - v / 255);
-    if (m === 'hist') {
-      const h4 = [0, 1, 2].map(() => new Float32Array(256));
-      for (let i = 0; i < d.length; i += 4) for (let k = 0; k < 3; k++) h4[k][d[i + k]]++;
-      const mx = Math.max(...h4.map(a => [...a].sort((p, q) => q - p)[3])) || 1;
-      x.fillStyle = '#121213';
-      x.fillRect(0, 0, W, H);
-      x.globalCompositeOperation = 'lighter';
-      ['#b8433a', '#4c9444', '#3f6dba'].forEach((c, k) => {
-        x.fillStyle = c;
-        x.beginPath();
-        x.moveTo(0, H);
-        for (let i = 0; i < 256; i++) x.lineTo((i / 255) * W, H - Math.min(1, h4[k][i] / mx) * (H - 12));
-        x.lineTo(W, H);
-        x.fill();
-      });
-      x.globalCompositeOperation = 'source-over';
-      return;
-    }
-    for (let j = 0; j < 108; j++)
-      for (let i = 0; i < 192; i++) {
-        const o = (j * 192 + i) * 4,
-          R = d[o],
-          G = d[o + 1],
-          B = d[o + 2];
-        if (m === 'wave') {
-          const X = (i / 192) * W;
-          for (let k = 0; k < 2; k++) add(X + k, y(0.2126 * R + 0.7152 * G + 0.0722 * B), 34, 38, 34);
-        } else if (m === 'parade') {
-          const X = (i / 192) * (W / 3 - 8);
-          add(X + 4, y(R), 80, 22, 18);
-          add(X + W / 3 + 4, y(G), 20, 74, 20);
-          add(X + (W * 2) / 3 + 4, y(B), 26, 38, 92);
-        } else {
-          const cb = -0.1146 * R - 0.3854 * G + 0.5 * B,
-            cr = 0.5 * R - 0.4542 * G - 0.0458 * B;
-          add(W / 2 + cb * 1.1, H / 2 - cr * 1.1, 20 + R / 6, 20 + G / 6, 20 + B / 6);
-        }
-      }
-    x.putImageData(im, 0, 0);
-    x.globalCompositeOperation = 'destination-over';
-    x.fillStyle = '#121213';
-    x.fillRect(0, 0, W, H);
-    x.globalCompositeOperation = 'source-over';
-    x.strokeStyle = '#ffffff24';
-    x.fillStyle = '#8a8a8e';
-    x.font = '18px sans-serif';
-    if (m === 'vector') {
-      x.beginPath();
-      x.arc(W / 2, H / 2, 136, 0, 7);
-      x.stroke();
-      for (const [l, R, G, B] of [
-        ['R', 191, 0, 0],
-        ['Y', 191, 191, 0],
-        ['G', 0, 191, 0],
-        ['C', 0, 191, 191],
-        ['B', 0, 0, 191],
-        ['M', 191, 0, 191],
-      ]) {
-        const cb = -0.1146 * R - 0.3854 * G + 0.5 * B,
-          cr = 0.5 * R - 0.4542 * G - 0.0458 * B;
-        x.strokeRect(W / 2 + cb * 1.1 - 6, H / 2 - cr * 1.1 - 6, 12, 12);
-        x.fillText(l, W / 2 + cb * 1.3 - 6, H / 2 - cr * 1.25 + 6);
-      }
-      x.beginPath();
-      x.moveTo(W / 2, H / 2);
-      x.lineTo(W / 2 - 74, H / 2 - 104);
-      x.stroke();
-    } else
-      for (const v of [0, 25, 50, 75, 100]) {
-        const Y = y(v * 2.55);
-        x.beginPath();
-        x.moveTo(0, Y);
-        x.lineTo(W, Y);
-        x.stroke();
-        x.fillText(v, 4, clamp(Y - 3, 16, H));
-      }
-  };
+  P.scopes = () => {}; // drawn by color.js
 
   // ----- sound: clip, track and master in one panel
   V.sound = b => {
@@ -3253,20 +2783,7 @@ export function buildPanels(A) {
               'button',
               {
                 class: 'b',
-                onclick: async () => {
-                  const pr = progress('Listening for speech');
-                  try {
-                    const before = A.view(),
-                      n = await AI.duck(A.p, q);
-                    if (n) {
-                      A.commit('Duck music', before);
-                      toast(`Music now dips under ${n} stretch${n > 1 ? 'es' : ''} of speech`);
-                    } else toast('Set one clip to Dialogue and one to Music first.');
-                  } catch (e) {
-                    toast(e.message);
-                  }
-                  pr.close();
-                },
+                onclick: () => P.duck(),
               },
               'Duck music under speech',
             ),
@@ -3481,112 +2998,13 @@ export function buildPanels(A) {
               },
               'Add audio track',
             ),
-            recBtn(),
+            h('button', { class: 'b', onclick: () => P.record() }, icon('mic'), 'Voiceover'),
           ),
         ],
         null,
         true,
       ),
     );
-  };
-  P.duck = async () => {
-    const pr = progress('Listening for speech');
-    try {
-      const before = A.view(),
-        n = await AI.duck(A.p, A.q);
-      if (n) {
-        A.commit('Duck music', before);
-        toast(`Music now dips under ${n} stretch${n > 1 ? 'es' : ''} of speech`);
-      } else toast('Set one clip to Dialogue and one to Music first.');
-    } catch (e) {
-      toast(e.message);
-    }
-    pr.close();
-  };
-  // Voiceover: records from the playhead while the video plays, then places the take there.
-  let take = null;
-  P.recording = () => !!take;
-  P.record = async () => {
-    if (take) return take.stop();
-    let mic;
-    try {
-      mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false } });
-    } catch {
-      return toast('The microphone is not available. Check that this site is allowed to use it.');
-    }
-    const at = S.f,
-      parts = [],
-      rec = new MediaRecorder(mic);
-    rec.ondataavailable = e => parts.push(e.data);
-    rec.onstop = async () => {
-      take = null;
-      A.S.recording = false;
-      mic.getTracks().forEach(t => t.stop());
-      A.pause();
-      nav();
-      const type = parts[0]?.type || 'audio/webm',
-        ext = type.includes('mp4') ? 'm4a' : 'webm',
-        name = `Voiceover ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.${ext}`,
-        [m] = await A.importFiles([new File(parts, name, { type })]);
-      if (!m) return;
-      m.role = 'dialogue';
-      A.seek(at);
-      A.addSound(m, 'dialogue');
-    };
-    take = rec;
-    A.S.recording = true;
-    rec.start();
-    A.play();
-    nav();
-  };
-  const recBtn = () => {
-    let rec;
-    const b = h(
-      'button',
-      {
-        class: 'b',
-        onclick: async () => {
-          if (rec) return rec.stop();
-          let st;
-          try {
-            st = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false } });
-          } catch {
-            return toast('The microphone is not available here.');
-          }
-          const at = S.f,
-            ch = [];
-          rec = new MediaRecorder(st);
-          rec.ondataavailable = e => ch.push(e.data);
-          rec.onstop = async () => {
-            rec = null;
-            b.replaceChildren(icon('mic'), 'Voiceover');
-            b.classList.remove('on');
-            st.getTracks().forEach(t => t.stop());
-            A.pause();
-            const bl = new Blob(ch, { type: ch[0]?.type || 'audio/webm' }),
-              f = new File(
-                [bl],
-                `Voiceover ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.webm`,
-                { type: bl.type },
-              );
-            const [m] = await A.importFiles([f]);
-            if (m) {
-              m.role = 'dialogue';
-              S.f = at;
-              A.addMedia(m);
-              for (const c of A.sel) c.role = 'dialogue';
-            }
-          };
-          rec.start();
-          b.replaceChildren(icon('square'), 'Stop recording');
-          b.classList.add('on');
-          A.play();
-        },
-      },
-      icon('mic'),
-      'Voiceover',
-    );
-    return b;
   };
   P.meters = L2 => {
     for (const c of R.querySelectorAll('canvas[data-vu]')) {
@@ -3806,226 +3224,6 @@ export function buildPanels(A) {
       ],
     );
   };
-  P.exportDialog = async () => {
-    const q = A.q,
-      E = M.seqEnd(q),
-      o = { format: V.xf || 'mp4', pre: 0, mbps: 0, kbps: 256, from: S.in ?? 0, to: S.out ?? E, w: q.w, h: q.h };
-    const sup = await supported(Math.min(q.w, 1920), Math.min(q.h, 1920), q.fps);
-    if (!sup[o.format]) o.format = sup.webm ? 'webm' : 'gif';
-    const issues = M.preflight(A.p, q, { missing: MD.missing, fonts: fontSet, from: o.from, to: o.to }),
-      bad = issues.some(i => i.lvl === 'error');
-    const info = h('p', { class: 'note' }),
-      hd = h('span');
-    let burn = q.caps.on !== false;
-    const auto = () =>
-      Math.max(
-        1.5,
-        +((o.w * o.h * q.fps * (o.format === 'hevc' || o.format === 'av1' ? 0.09 : 0.16)) / 1e6).toFixed(1),
-      );
-    const calc = () => {
-      const p = PRESETS[o.pre][1],
-        as = q.w / q.h;
-      if (p.w) {
-        o.w = p.w;
-        o.h = p.hh;
-      } else if (p.h) {
-        const short = Math.min(q.w, q.h),
-          k = p.h / short;
-        o.w = Math.round((q.w * k) / 2) * 2;
-        o.h = Math.round((q.h * k) / 2) * 2;
-      } else {
-        o.w = q.w;
-        o.h = q.h;
-      }
-      o.mbps = p.mbps || auto();
-      const F = FORMATS[o.format],
-        s = (o.to - o.from) / q.fps,
-        diff = p.w && Math.abs(p.w / p.hh - as) > 0.02;
-      info.textContent =
-        [
-          F.v ? `${o.w} × ${o.h}, ${q.fps} fps` : '',
-          `${clock(s)} long`,
-          F.v ? `about ${bytes((s * (o.mbps * 1e6 + o.kbps * 1e3)) / 8)}` : '',
-        ]
-          .filter(Boolean)
-          .join(', ') +
-        '.' +
-        (diff
-          ? ' This shape differs from the sequence, so the picture will be stretched. Use “Make a vertical version” instead.'
-          : '');
-      go.disabled = bad || !!diff;
-      mb.value = o.mbps;
-    };
-    const mb = h('input', {
-      type: 'number',
-      min: 0.5,
-      max: 200,
-      step: 0.5,
-      'aria-label': 'Megabits per second',
-      style: { width: '80px' },
-      onchange: () => {
-        o.mbps = clamp(+mb.value || 8, 0.5, 200);
-      },
-    });
-    const go = h(
-      'button',
-      {
-        class: 'go',
-        onclick: async () => {
-          V.xf = o.format;
-          d.close();
-          const ac = new AbortController(),
-            p = progress('Exporting ' + A.p.name, () => ac.abort());
-          const proj = structuredClone(A.p),
-            seq = proj.seqs.find(s => s.id === q.id);
-          let wl;
-          try {
-            wl = await navigator.wakeLock?.request('screen');
-          } catch {}
-          const t0 = performance.now();
-          try {
-            const blob = await exportSeq(proj, seq, o, {
-              signal: ac.signal,
-              setup: A.setup,
-              burn,
-              onProgress: (f, left) =>
-                p.set(`${Math.round(f * 100)}%` + (left > 1 ? `, about ${clock(left)} left` : ''), f),
-            });
-            p.close();
-            A.lastExport = { blob, ms: performance.now() - t0 };
-            done(blob, FORMATS[o.format].ext);
-          } catch (e) {
-            p.close();
-            if (e.name !== 'AbortError') {
-              console.error(e);
-              dialog('Export stopped', h('p', null, e.message), null);
-            } else toast('Export cancelled');
-          }
-          wl?.release?.();
-        },
-      },
-      icon('download'),
-      bad ? 'Fix the problems first' : 'Export',
-    );
-    void hd;
-    const d = dialog(
-      'Export',
-      h(
-        'div',
-        null,
-        field(
-          'Format',
-          select(
-            Object.entries(FORMATS)
-              .filter(([k]) => sup[k])
-              .map(([k, f]) => [k, f.name]),
-            o.format,
-            v => {
-              o.format = v;
-              calc();
-            },
-          ),
-        ),
-        field(
-          'Size',
-          select(
-            PRESETS.map((p, i) => [i, p[0]]),
-            0,
-            v => {
-              o.pre = +v;
-              calc();
-            },
-          ),
-        ),
-        field('Quality', mb, 'Mbps'),
-        S.in != null || S.out != null
-          ? field(
-              'Range',
-              select(
-                [
-                  ['r', 'Between in and out'],
-                  ['all', 'Whole sequence'],
-                ],
-                'r',
-                v => {
-                  o.from = v === 'r' ? (S.in ?? 0) : 0;
-                  o.to = v === 'r' ? (S.out ?? E) : E;
-                  calc();
-                },
-              ),
-            )
-          : null,
-        q.caps.items.length
-          ? check('Draw captions into the picture', burn, v => {
-              burn = v;
-            })
-          : null,
-        info,
-        h('h3', null, issues.length ? 'Checks' : 'Checks: nothing to fix'),
-        issues.slice(0, 12).map(i =>
-          h(
-            'button',
-            {
-              class: 'chk ' + i.lvl,
-              onclick: () => {
-                d.close();
-                if (i.clip) A.select([i.clip]);
-                A.seek(i.f);
-                A.tl.follow();
-              },
-            },
-            icon(i.lvl === 'error' ? 'circle-alert' : i.lvl === 'warn' ? 'triangle-alert' : 'info'),
-            h('span', { style: { flex: '1', minWidth: 0 } }, i.msg),
-            h('span', { class: 'tc' }, M.tc(i.f, q.fps)),
-          ),
-        ),
-        issues.length > 12 ? h('p', { class: 'note' }, `And ${issues.length - 12} more.`) : null,
-      ),
-      [h('button', { class: 'b', onclick: () => d.close() }, 'Cancel'), go],
-    );
-    calc();
-  };
-  const done = (blob, ext) => {
-    const url = URL.createObjectURL(blob),
-      n = A.fname(ext),
-      v = blob.type.startsWith('video')
-        ? h('video', {
-            src: url,
-            controls: true,
-            playsInline: true,
-            style: { width: '100%', maxHeight: '50vh', background: '#000', borderRadius: '6px' },
-          })
-        : blob.type.startsWith('audio')
-          ? h('audio', { src: url, controls: true, style: { width: '100%' } })
-          : blob.type === 'image/gif'
-            ? h('img', { src: url, alt: 'Exported GIF', style: { maxWidth: '100%' } })
-            : null;
-    const b = h(
-      'button',
-      {
-        class: 'go',
-        onclick: async () => {
-          b.disabled = true;
-          try {
-            await A.saveBlob(n, blob);
-            toast('Saved ' + n);
-            d.close();
-          } catch (e) {
-            toast('It was not saved. Try again.');
-          }
-          b.disabled = false;
-        },
-      },
-      icon('download'),
-      'Save ' + n,
-    );
-    const d = dialog(
-      'Your export is ready',
-      h('div', null, v, h('p', { class: 'note', style: { margin: '10px 0 0' } }, bytes(blob.size))),
-      [b],
-      () => URL.revokeObjectURL(url),
-    );
-  };
   P.keys = () => {
     const T = [
       [
@@ -4037,7 +3235,7 @@ export function buildPanels(A) {
           ['↑ ↓', 'Previous or next cut'],
           ['I O', 'Mark in and out'],
           ['X', 'Mark the clip'],
-          ['M', 'Marker'],
+          ['M', 'Marker. Shift for the next one, Alt for the list'],
         ],
       ],
       [
@@ -4045,12 +3243,15 @@ export function buildPanels(A) {
         [
           ['Ctrl K', 'Split. Shift for all tracks'],
           ['Q W', 'Trim start or end to the playhead and close the gap'],
+          ['Shift T', 'Trim mode at the nearest cut. Shift click a clip edge to add it'],
+          ['[ ]', 'In trim mode, trim one frame. Shift for five'],
+          ['E', 'Move the edit to the playhead'],
           ['Del', 'Delete. Shift closes the gap'],
           ["; '", 'Lift or extract the marked range'],
           ['Alt ← →', 'Move clips one frame'],
           ['Ctrl drag', 'Insert instead of overwrite'],
           ['Alt drag', 'Duplicate'],
-          ['1 to 9', 'Cut to that camera angle'],
+          ['1 to 9', 'Cut to that camera angle. Shift 0 shows all cameras'],
         ],
       ],
       [
@@ -4315,10 +3516,7 @@ export function buildPanels(A) {
       ({
         transcribe: P.transcribe,
         pauses: P.pauses,
-        duck: async () => {
-          const b = A.view();
-          if (await AI.duck(A.p, A.q)) A.commit('Duck music', b);
-        },
+        duck: () => P.duckNow(),
         scene_cuts: () => A.scenes(),
         auto_color: () => {
           P.show('color');
@@ -4373,6 +3571,7 @@ export function buildPanels(A) {
     listSearch,
     cardFor,
     clipPixels,
+    setParam,
     vals: () => vals,
   };
   for (const mount of MODS) mount(A, P, P.kit);

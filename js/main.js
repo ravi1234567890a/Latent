@@ -31,7 +31,7 @@ import {
   rotate90,
   overlay,
 } from './stage.js';
-import { mountPanels, setTool, TOOLS, build, scopeBox } from './panels.js';
+import { mountPanels, setTool, TOOLS, build, scopeBox, addComp } from './panels.js';
 import * as Lib from './library.js';
 import {
   pickFiles,
@@ -84,6 +84,7 @@ async function show(v, arg) {
     D.before = false;
   }
   app.view = v;
+  if (v !== 'library') guardBack();
   const slot = ['library', 'develop'].includes(v) ? v : 'other';
   for (const k in V) V[k].hidden = k !== slot;
   document.body.dataset.view = v;
@@ -106,6 +107,18 @@ async function show(v, arg) {
     }
   }
 }
+// The phone's Back button returns to the library instead of closing the app.
+function guardBack() {
+  if (phone() && !history.state?.latent) history.pushState({ latent: 1 }, '');
+}
+addEventListener('popstate', () => {
+  if (history.state?.latent || app.view === 'library' || app.view == null) return;
+  const open = $('.menu') || $('dialog[open]');
+  if (open) {
+    open.matches('dialog') ? open.close() : open.remove();
+    guardBack();
+  } else show('library');
+});
 async function edit(rec) {
   if (!rec) return;
   if (!L.list.includes(rec)) Lib.compute();
@@ -119,6 +132,33 @@ async function edit(rec) {
   await openPhoto(rec);
   filmstrip(); // again, now that the new photo is the current one
   topbar();
+  if (phone() && !lib.settings.tips) tips();
+}
+// First-time guidance on phones: one short tip at a time over the edge of the photo, never blocking it.
+const TIPS = [
+  ['images', 'Swipe left or right for the next photo'],
+  ['eye', 'Hold the photo to see the original'],
+  ['zoom-in', 'Double-tap or pinch to zoom in'],
+  ['chevron-down', 'Tap the lit tool again to hide its controls and see your other photos'],
+];
+function tips(i = 0) {
+  $('.tip')?.remove();
+  const done = () => {
+    $('.tip')?.remove();
+    lib.settings.tips = true;
+    saveKV('settings');
+  };
+  const last = i === TIPS.length - 1;
+  V.develop.querySelector('.stage').append(
+    h(
+      'div.tip',
+      { role: 'note' },
+      icon(TIPS[i][0], 20),
+      h('span', TIPS[i][1]),
+      h('button', { type: 'button', onclick: () => (last ? done() : tips(i + 1)) }, last ? 'Done' : 'Next'),
+      !last && btn('x', 'Skip tips', done),
+    ),
+  );
 }
 const near = (d) => {
   const i = L.list.findIndex((r) => r.id === app.cur?.id);
@@ -147,12 +187,14 @@ function openVideo() {
           ),
         ),
       );
-  } else frame.contentWindow.studioShown?.();
+  }
   app.view = 'video';
+  guardBack();
   for (const k in V) V[k].hidden = k !== 'video';
   document.body.dataset.view = 'video';
   topbar();
   tabs('video');
+  if (frame) frame.contentWindow.studioShown?.(); // after the layout change, because the editor measures the space above it
 }
 window.studio = {
   save: (n, b) => save(n, b),
@@ -285,12 +327,14 @@ const moreLib = (e) =>
     '-',
     { label: 'Back up or restore', icon: 'archive', fn: () => settings('backup') },
     { label: 'Settings', icon: 'settings', fn: () => settings() },
-    { label: 'Keyboard shortcuts', icon: 'keyboard', fn: () => settings('keys') },
+    !phone() && { label: 'Keyboard shortcuts', icon: 'keyboard', fn: () => settings('keys') },
     { label: 'Credits', icon: 'info', fn: () => settings('credits') },
   ]);
 const moreDev = (e) =>
   menu(e.currentTarget, [
-    phone() && { label: 'Photo info and scopes', icon: 'chart-area', fn: () => dialog('Scopes', scopeBox()) },
+    phone() && { label: 'Split before and after', icon: 'columns-2', on: !!D.split, fn: () => run('split') },
+    phone() && { label: `Zoom: ${zoomLabel() || 'Fit'}`, icon: 'zoom-in', fn: () => zoomMenu({ currentTarget: $('#bar [aria-label=More]') }) },
+    phone() && { label: 'Scopes', icon: 'chart-area', fn: () => dialog('Scopes', scopeBox()) },
     { label: 'Show clipping', icon: 'triangle-alert', on: D.clip, fn: () => run('clip') },
     { label: 'Soft proof for print', icon: 'printer', on: D.proof, fn: () => run('proof') },
     { label: 'Show faces and focus', icon: 'scan-face', on: D.faces, fn: () => run('faces') },
@@ -314,6 +358,7 @@ const moreDev = (e) =>
     '-',
     { label: 'Enlarge with AI', icon: 'maximize-2', fn: () => upscaleDlg() },
     { label: 'Send to Video', icon: 'clapperboard', fn: () => Lib.toVideo([D.rec]) },
+    phone() && { label: 'Touch tips', icon: 'info', fn: () => tips() },
     { label: 'Settings', icon: 'settings', fn: () => settings() },
   ]);
 
@@ -330,12 +375,14 @@ const fio = new IntersectionObserver(
   { rootMargin: '300px' },
 );
 function filmstrip() {
-  if (phone()) return film.replaceChildren();
-  const want = L.list.map((r) => r.id).join();
+  // Very long lists show the few hundred photos around the open one.
+  const at = Math.floor(L.list.indexOf(app.cur) / 200),
+    part = L.list.length > 800 ? L.list.slice(Math.max(0, (at - 1) * 200), Math.max(1, at + 2) * 200) : L.list;
+  const want = part.map((r) => r.id).join();
   if (film.dataset.k !== want) {
     film.dataset.k = want;
     film.replaceChildren(
-      ...L.list.map((r) => {
+      ...part.map((r) => {
         const b = h(
           'button',
           {
@@ -380,8 +427,8 @@ const CMD = {
   develop: ['Edit photo', 'e', () => edit(selected()[0] || L.list[0])],
   next: ['Next photo', 'arrowright', dev(() => near(1))],
   prev: ['Previous photo', 'arrowleft', dev(() => near(-1))],
-  undo: ['Undo', 'mod+z', dev(() => undo(D.rec))],
-  redo: ['Redo', 'mod+shift+z', dev(() => redo(D.rec))],
+  undo: ['Undo', 'mod+z', () => (app.view === 'library' ? Lib.undoLast() : app.view === 'develop' && D.rec && undo(D.rec))],
+  redo: ['Redo', 'mod+shift+z', () => (app.view === 'library' ? Lib.redoLast() : app.view === 'develop' && D.rec && redo(D.rec))],
   zoom: ['Zoom in and out', 'z', dev(() => setZoom(D.zoom ? 0 : 1))],
   before: [
     'Before and after',
@@ -450,6 +497,19 @@ const CMD = {
   tcrop: ['Crop', 'r', dev(() => setTool('crop'))],
   tret: ['Retouch', 'q', dev(() => setTool('retouch'))],
   tmask: ['Masks', 'w', dev(() => setTool('masks'))],
+  mbrush: ['New brush mask', 'k', dev(() => addComp('brush', 'Brush'))],
+  mlinear: ['New linear gradient mask', 'm', dev(() => addComp('linear', 'Linear gradient'))],
+  mradial: ['New radial gradient mask', 'shift+m', dev(() => addComp('radial', 'Radial gradient'))],
+  mover: [
+    'Show or hide the mask overlay',
+    'o',
+    dev(() => {
+      if (D.tool !== 'masks') return;
+      D.showMask = D.showMask === 1 ? 0 : 1;
+      draw();
+      build();
+    }),
+  ],
   thist: ['History', 'h', dev(() => setTool('history'))],
   bigger: ['Bigger brush', ']', dev(() => bumpBrush(1.15))],
   smaller: ['Smaller brush', '[', dev(() => bumpBrush(1 / 1.15))],
@@ -603,16 +663,8 @@ addEventListener('keydown', (e) => {
   if (typing) return;
   const k = norm(e);
   if (t.type === 'range' && /^(arrow|shift\+arrow)/.test(k)) return;
-  if (app.view === 'library' && /^arrow/.test(k)) {
-    const g = V.library.querySelector('.grid'),
-      n = Math.max(1, getComputedStyle(g).gridTemplateColumns.split(' ').length),
-      i = L.list.findIndex((r) => app.sel.has(r.id)),
-      j = clamp(i < 0 ? 0 : i + { arrowright: 1, arrowleft: -1, arrowdown: n, arrowup: -n }[k], 0, L.list.length - 1);
-    if (L.list[j]) {
-      Lib.select([L.list[j].id]);
-      L.anchor = L.list[j].id;
-      g.children[j]?.scrollIntoView({ block: 'nearest' });
-    }
+  if (app.view === 'library' && /^(shift\+)?arrow/.test(k)) {
+    Lib.moveSel(k.replace('shift+', ''), k.startsWith('shift'));
     return e.preventDefault();
   }
   if (k === 'enter' && app.view === 'library' && !t.closest('button')) return run('develop');
@@ -1170,6 +1222,7 @@ async function start() {
           onclick: () => {
             if (D.phone && D.tool === k && !pn.classList.contains('min')) {
               pn.classList.add('min');
+              filmstrip();
               draw();
               return;
             }

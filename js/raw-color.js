@@ -1,5 +1,5 @@
 // Color science for RAW files: from a camera's own channels to linear sRGB, and from there to the look of the camera's preview.
-import { loadJSON, clamp } from './util.js';
+import { loadJSON, loadScript, clamp } from './util.js';
 import { encS, decS, spline } from './engine.js';
 
 // ---------- 3x3 matrices, row by row ----------
@@ -34,6 +34,10 @@ const SRGB_XYZ = [0.4124564, 0.3575761, 0.1804375, 0.2126729, 0.7151522, 0.07217
 const XYZ_PRO = inv(PRO_XYZ);
 export const PRO_SRGB = mul(inv(SRGB_XYZ), mul(adapt(D50, D65), PRO_XYZ));
 const SRGB_PRO = inv(PRO_SRGB);
+const P3_XYZ = [0.4865709, 0.2656677, 0.1982173, 0.2289746, 0.6917385, 0.0792869, 0, 0.0451134, 1.0439444];
+export const SRGB_P3 = mul(inv(P3_XYZ), SRGB_XYZ),
+  PRO_P3 = mul(SRGB_P3, PRO_SRGB);
+const XYZ50_P3 = mul(inv(P3_XYZ), adapt(D50, D65));
 
 // ---------- profiles ----------
 const SIZE = { 1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 7: 1, 9: 4, 10: 8, 11: 4, 12: 8 };
@@ -71,23 +75,25 @@ const key = (s) =>
     .replace('corporation', '')
     .replace(/[^a-z0-9]+/g, ' ')
     .trim();
-const table = (s) => {
-  const b = atob(s),
-    a = new Int16Array(b.length / 2),
-    o = new Float32Array(a.length);
-  for (let i = 0; i < a.length; i++) a[i] = b.charCodeAt(i * 2) | (b.charCodeAt(i * 2 + 1) << 8);
-  for (let i = 0; i < a.length; i++) o[i] = a[i] / (i % 3 ? 10000 : 100);
-  return o;
-};
+// Unpacks what tools/pack-camera-profiles.py wrote.
+async function tables(p) {
+  await loadScript(new URL('../vendor/fflate.js', import.meta.url).href);
+  const b = fflate.unzlibSync(Uint8Array.from(atob(p.z), (c) => c.charCodeAt(0))),
+    n = b.length / 2,
+    a = new Int16Array(n),
+    o = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    a[i] = (b[i] | (b[n + i] << 8)) + (i > 2 ? a[i - 3] : 0);
+    o[i] = a[i] / (i % 3 ? 10000 : 100);
+  }
+  const k = p.d[0] * p.d[1] * (p.d[2] || 1) * 3;
+  return { ...p, hs1: o.subarray(0, k), hs2: n > k ? o.subarray(k) : undefined };
+}
 export async function bundledProfile(info) {
   try {
-    const ix = await loadJSON('data/cameras/index.json'),
-      n = ix[key(`${info.nmake} ${info.nmodel}`)] || ix[key(`${info.make} ${info.model}`)] || ix[key(info.model)];
-    if (!n) return null;
-    const p = { ...(await loadJSON(`data/cameras/${n.split('-')[0]}.json`))[n] }; // one file per make
-    if (typeof p.hs1 === 'string') p.hs1 = table(p.hs1);
-    if (typeof p.hs2 === 'string') p.hs2 = table(p.hs2);
-    return p;
+    const { names, profiles } = await loadJSON('data/cameras.json'),
+      p = profiles[names[key(`${info.nmake} ${info.nmodel}`)] || names[key(`${info.make} ${info.model}`)] || names[key(info.model)]];
+    return !p ? null : p.z ? await tables(p) : p;
   } catch {
     return null;
   }
@@ -134,6 +140,66 @@ export function cameraMatrix(info, prof) {
   let hs = null;
   if (prof.hs1 && prof.d) hs = { data: Float32Array.from(lerp(prof.hs1, prof.hs2, w)), dims: [prof.d[0], prof.d[1], prof.d[2] || 1], srgb: prof.srgb };
   return { m: pad(mul(XYZ_PRO, M.map((v) => v / y))), hs, kelvin: Math.round(T / 50) * 50 };
+}
+
+// ---------- color profiles inside picture files ----------
+const be = (u, p) => ((u[p] << 24) | (u[p + 1] << 16) | (u[p + 2] << 8) | u[p + 3]) >>> 0;
+const tag4 = (u, p) => String.fromCharCode(u[p], u[p + 1], u[p + 2], u[p + 3]);
+// An ICC profile made of three primaries and tone curves: a matrix to linear P3 and three functions to linear light. Null for other kinds.
+export function readIcc(u) {
+  try {
+    if (tag4(u, 16) !== 'RGB ') return null;
+    const t = {},
+      n = be(u, 128);
+    for (let i = 0; i < n && i < 100; i++) t[tag4(u, 132 + i * 12)] = be(u, 136 + i * 12);
+    const s15 = (p) => (be(u, p) | 0) / 65536,
+      xyz = ['rXYZ', 'gXYZ', 'bXYZ'].map((k) => [8, 12, 16].map((o) => s15(t[k] + o))),
+      curve = (p) => {
+        if (tag4(u, p) === 'curv') {
+          const c = be(u, p + 8),
+            at = (i) => ((u[p + 12 + i * 2] << 8) | u[p + 13 + i * 2]) / 65535;
+          if (!c) return (x) => x;
+          if (c === 1) return (x) => x ** (((u[p + 12] << 8) | u[p + 13]) / 256);
+          return (x) => {
+            const v = x * (c - 1),
+              i = Math.min(v | 0, c - 2);
+            return at(i) + (at(i + 1) - at(i)) * (v - i);
+          };
+        }
+        if (tag4(u, p) !== 'para') throw 0;
+        const k = (u[p + 8] << 8) | u[p + 9],
+          q = Array.from({ length: [1, 3, 4, 5, 7][k] }, (_, i) => s15(p + 12 + i * 4)),
+          [g, a = 1, b = 0, c = 0, d = 0, e = 0, f = 0] = q;
+        if (k === 0) return (x) => x ** g;
+        if (k === 1) return (x) => (x >= -b / a ? (a * x + b) ** g : 0);
+        if (k === 2) return (x) => (x >= -b / a ? (a * x + b) ** g + c : c);
+        return (x) => (x >= d ? (a * x + b) ** g + e : c * x + f);
+      };
+    const m = mul(XYZ50_P3, [xyz[0][0], xyz[1][0], xyz[2][0], xyz[0][1], xyz[1][1], xyz[2][1], xyz[0][2], xyz[1][2], xyz[2][2]]);
+    if (!m.every(isFinite)) return null;
+    return profileOf(m, [curve(t.rTRC), curve(t.gTRC), curve(t.bTRC)]);
+  } catch {
+    return null;
+  }
+}
+const PQ = (x) => {
+  const p = x ** (1 / 78.84375);
+  return (Math.max(p - 0.8359375, 0) / (18.8515625 - 18.6875 * p)) ** (1 / 0.1593017578125) * (10000 / 203);
+};
+const HLG = (x) => ((x <= 0.5 ? (x * x) / 3 : (Math.exp((x - 0.55991073) / 0.17883277) + 0.28466892) / 12) * 1000) / 203;
+// The numbered color description HEIF and AVIF files use.
+export function readNclx(prim, tr) {
+  const X = prim === 12 ? P3_XYZ : prim === 9 ? [0.636958, 0.1446169, 0.1688809, 0.2627002, 0.6779981, 0.0593017, 0, 0.0280727, 1.0609851] : SRGB_XYZ,
+    f = tr === 16 ? PQ : tr === 18 ? HLG : tr === 8 ? (x) => x : decS;
+  return { ...profileOf(mul(inv(P3_XYZ), X), [f, f, f]), hdr: tr === 16 || tr === 18, system: tr === 18 };
+}
+export const toP3 = (p) => p.m,
+  toSrgb = (p) => mul(inv(SRGB_P3), p.m);
+const near = (a, b, e) => a.every((v, i) => Math.abs(v - b[i]) < e);
+function profileOf(m, curves) {
+  const plain = curves.every((f) => [0.02, 0.2, 0.5, 0.8].every((x) => Math.abs(encS(Math.max(f(x), 0)) - x) < 0.006));
+  // wide: holds colors sRGB cannot. p3: its numbers are already what the editor's wide mode uses.
+  return { m, curves, wide: Math.min(...mul(inv(SRGB_P3), m)) < -0.02, p3: plain && near(m, [1, 0, 0, 0, 1, 0, 0, 0, 1], 0.012), srgb: plain && near(m, SRGB_P3, 0.012) };
 }
 
 // ---------- matching the camera's preview ----------

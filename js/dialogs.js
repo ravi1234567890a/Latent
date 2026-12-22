@@ -2,18 +2,18 @@
 import { upscale as enlarge } from './detail-enlarge.js';
 import { app, engine, load, withPhoto, prepare, commit, renderCanvas, refreshThumb, batch, unpin, AI } from './core.js';
 import { D, refresh, setBusy } from './stage.js';
-import { lib, addPhoto, dbPut, dbKeys, thumbURL, saveKV, savePhoto, emit } from './store.js';
-import { ACCEPT, RAW_EXT, IMG_EXT, kindOf, readExif, rawThumb, decode } from './decode.js';
-import { L, selected, refreshLib, setAll, rateRow, phash, ham, go, analyze } from './library.js';
+import { lib, addPhoto, dbGet, dbPut, dbDel, dbKeys, thumbURL, saveKV, savePhoto, emit } from './store.js';
+import { ACCEPT, RAW_EXT, IMG_EXT, kindOf, readExif, rawThumb, decode, MAXDIM } from './decode.js';
+import { L, selected, refreshLib, setAll, rateRow, phash, ham, go, analyze, lookalikes, tellUndo } from './library.js';
 import { matchTo, allPresets, presetRecipe } from './panels.js';
-import { EXPORT_DEF, FORMATS, exportOne, saveAll, nameFor } from './export.js';
-import { complete, defaults } from './params.js';
+import { EXPORT_DEF, FORMATS, SPACES, can, exportOne, saveAll, nameFor } from './export.js';
+import { complete, defaults, effective, isEdited } from './params.js';
 import { h, btn, tbtn, toast, dialog, job, clone, uid, canvas, toBlob, clamp, sleep, fmtShutter } from './util.js';
 
 const sha = async (b) => [...new Uint8Array(await crypto.subtle.digest('SHA-1', b))].map((x) => x.toString(16).padStart(2, '0')).join('');
 async function quickThumb(blob, name) {
   const k = kindOf(name);
-  let src;
+  let src, wide;
   if (k === 'raw') {
     const t = await rawThumb(blob);
     if (!t) return null;
@@ -23,12 +23,15 @@ async function quickThumb(blob, name) {
     const d = await decode(blob, name, 2048);
     if (d.img.data) return null;
     src = d.img;
+    wide = d.wide;
   }
   const s = Math.min(1, 560 / Math.max(src.width, src.height)),
     c = canvas(src.width * s, src.height * s),
     x = c.getContext('2d', { willReadFrequently: true });
   x.imageSmoothingQuality = 'high';
   x.drawImage(src, 0, 0, c.width, c.height);
+  if (wide)
+    x.putImageData(new ImageData(x.getImageData(0, 0, c.width, c.height).data, c.width, c.height, { colorSpace: 'display-p3' }), 0, 0);
   const r = { blob: await toBlob(c, 'image/jpeg', 0.82), w: src.width, h: src.height, ph: phash(c) };
   src.close?.();
   return r;
@@ -257,6 +260,7 @@ async function doImport(files, o, side = []) {
         name: f.name,
         file: id,
         kind: kindOf(f.name),
+        rv: kindOf(f.name) === 'raw' ? undefined : 3, // read with its color profile
         w: t?.w,
         h: t?.h,
         size: f.size,
@@ -365,6 +369,7 @@ export async function addResult(blob, name, from, extra = {}) {
     name,
     file: id,
     kind: kindOf(name),
+    rv: kindOf(name) === 'raw' ? undefined : 3, // read with its color profile
     size: blob.size,
     added: Date.now(),
     taken: from?.taken || Date.now(),
@@ -377,12 +382,19 @@ export async function addResult(blob, name, from, extra = {}) {
 }
 
 // ---------- export ----------
+const PART = 3e8; // bigger exports are saved as several ZIP files, so phones do not run out of memory
 export function exportDlg() {
   const rs = selected();
   if (!rs.length) return toast('Select some photos first.');
   const o = { ...clone(EXPORT_DEF), ...clone(lib.settings.exp || {}) };
   o.wm = { ...EXPORT_DEF.wm, ...o.wm };
   const b = h('div.exp');
+  dbGet('kv', 'wmImage').then((x) => {
+    if (x && !o.wm.file) {
+      o.wm.file = x;
+      f();
+    }
+  });
   const sets = (lib.settings.expSets ||= []);
   const sel = (l, k, opts, ob = o) =>
     h(
@@ -441,7 +453,8 @@ export function exportDlg() {
   const f = () => {
     const lossy = ['jpeg', 'hdrjpeg', 'webp'].includes(o.fmt),
       raster = !['original', 'xmp'].includes(o.fmt),
-      canv = ['jpeg', 'hdrjpeg', 'png', 'webp'].includes(o.fmt);
+      canv = can.finish(o.fmt);
+    if (o.space === 'prophoto' && !can.deep(o.fmt)) o.space = 'adobe';
     const ext = FORMATS[o.fmt][1] || rs[0].name.split('.').pop();
     b.replaceChildren(
       ...[
@@ -485,20 +498,21 @@ export function exportDlg() {
             ['mp', 'Megapixels'],
           ]),
         raster && o.size !== 'full' && num(o.size === 'mp' ? 'Megapixels' : 'Pixels', 'px', 1, 16000),
-        canv &&
-          o.fmt !== 'hdrjpeg' &&
+        can.up(o.fmt) &&
           sel('AI enlarge', 'up', [
             [1, 'Off'],
             [2, '2×'],
             [3, '3×'],
             [4, '4×'],
           ]),
-        canv &&
-          o.fmt !== 'hdrjpeg' &&
-          sel('Color space', 'space', [
-            ['srgb', 'sRGB (works everywhere)'],
-            ['p3', 'Display P3 (wider color)'],
-          ]),
+        can.space(o.fmt) &&
+          sel(
+            'Color space',
+            'space',
+            Object.entries(SPACES)
+              .filter(([k]) => k !== 'prophoto' || can.deep(o.fmt))
+              .map(([k, v]) => [k, v.name]),
+          ),
         canv &&
           sel('Output sharpening', 'sharp', [
             ['none', 'None'],
@@ -506,7 +520,7 @@ export function exportDlg() {
             ['glossy', 'For glossy paper'],
             ['matte', 'For matte paper'],
           ]),
-        ['jpeg', 'hdrjpeg'].includes(o.fmt) &&
+        can.meta(o.fmt) &&
           sel('Metadata', 'meta', [
             ['all', 'Everything'],
             ['nogps', 'Everything except location'],
@@ -544,15 +558,23 @@ export function exportDlg() {
             ),
             h(
               'label.fl',
-              'Or an image (PNG)',
+              o.wm.file ? `Image: ${o.wm.file.name || 'your last logo'}. It is used instead of the text.` : 'Or an image (PNG)',
               h('input', {
                 type: 'file',
                 accept: 'image/*',
                 onchange: (e) => {
                   o.wm.file = e.target.files[0];
+                  if (o.wm.file) dbPut('kv', 'wmImage', o.wm.file).catch(() => {});
+                  f();
                 },
               }),
             ),
+            o.wm.file &&
+              tbtn('Remove the image', () => {
+                delete o.wm.file;
+                dbDel('kv', 'wmImage');
+                f();
+              }),
             sel(
               'Position',
               'pos',
@@ -560,7 +582,9 @@ export function exportDlg() {
                 ['tl', 'Top left'],
                 ['tc', 'Top center'],
                 ['tr', 'Top right'],
+                ['ml', 'Middle left'],
                 ['mc', 'Center'],
+                ['mr', 'Middle right'],
                 ['bl', 'Bottom left'],
                 ['bc', 'Bottom center'],
                 ['br', 'Bottom right'],
@@ -598,14 +622,33 @@ export function exportDlg() {
   const run = async (share) => {
     lib.settings.exp = clone(keepIt());
     saveKV('settings');
-    const files = [];
-    let i = 0;
-    await batch('Exporting', rs, async (r, j) => {
-      const k = i++;
-      const out = await exportOne(r, o, k, (v) => j.set((k + v) / rs.length), j.signal);
-      files.push(...out);
-    });
-    if (!files.length) return;
+    let files = [],
+      size = 0,
+      part = 0;
+    const flush = async (last) => {
+      if (!files.length) return;
+      const l = files;
+      files = [];
+      size = 0;
+      if (!last || part) part++;
+      await deliver(l, share, part ? `Latent export part ${part}` : undefined);
+    };
+    // Stopping saves what is finished; Resume then saves the rest.
+    await batch(
+      'Exporting',
+      rs,
+      async (r, j) => {
+        const k = rs.indexOf(r);
+        const out = await exportOne(r, o, k, (v) => j.set((k + v) / rs.length), j.signal);
+        const add = out.reduce((n, f) => n + f[1].size, 0);
+        if (!share && size && size + add > PART) await flush();
+        files.push(...out);
+        size += add;
+      },
+      (res) => flush(!res.stopped),
+    );
+  };
+  const deliver = async (files, share, name) => {
     if (share && navigator.canShare) {
       const fs = files.map(([n, bl]) => new File([bl], n, { type: bl.type }));
       if (navigator.canShare({ files: fs })) {
@@ -619,9 +662,9 @@ export function exportDlg() {
     }
     toast(files.length > 1 ? `${files.length} files are ready.` : `${files[0][0]} is ready.`, 9000, {
       label: 'Save',
-      fn: () => saveAll(files),
+      fn: () => saveAll(files, name),
     });
-    saveAll(files).then((ok) => ok && toast('Saved.'));
+    saveAll(files, name).then((ok) => ok && toast('Saved.'));
   };
   dialog(
     `Export ${rs.length} photo${rs.length > 1 ? 's' : ''}`,
@@ -662,7 +705,7 @@ export function exportDlg() {
 export function mergeDlg() {
   const rs = selected();
   if (rs.length < 2) return toast('Select two or more photos to merge.');
-  const o = { align: true, deghost: true, projection: 'cylindrical', warp: 100 };
+  const o = { align: true, deghost: true, projection: 'auto', warp: 100 };
   const ck = (l, k) =>
     h(
       'label.ck',
@@ -703,8 +746,10 @@ export function mergeDlg() {
               o.projection = e.target.value;
             },
           },
+          h('option', { value: 'auto' }, 'Automatic'),
+          h('option', { value: 'spherical' }, 'Very wide or several rows (spherical)'),
           h('option', { value: 'cylindrical' }, 'Wide (cylindrical)'),
-          h('option', { value: 'perspective' }, 'Flat (perspective)'),
+          h('option', { value: 'perspective' }, 'Flat, straight lines (perspective)'),
         ),
       ),
       h(
@@ -741,12 +786,34 @@ async function runMerge(kind, rs, o) {
       const items = [];
       for (const r of rs) items.push({ s: await load(r, true), rec: r });
       try {
-        const m = await M.mergeHDR(engine(), items, { ...o, onp: (v) => j.set(v) });
+        const m = await M.mergeHDR(engine(), items, {
+          ...o,
+          side: MAXDIM,
+          area: MAXDIM > 4096 ? 5e7 : 1.6e7,
+          signal: j.signal,
+          onp: (v) => j.set(v),
+        });
         rec = await addResult(m.blob, nm + '-HDR.hdr', rs[0], { w: m.w, h: m.h });
         toast(`HDR merged from ${rs.length} photos covering ${m.stops} stops.`, 5000);
       } finally {
         rs.forEach(unpin);
       }
+    } else if (kind === 'pano') {
+      const load = (i, long) =>
+        withPhoto(rs[i], async (s) => ({ size: engine().size(s, effective(rs[i].p)), canvas: await renderCanvas(rs[i], long) }));
+      const m = await M.mergePano(rs.length, load, {
+        ...o,
+        side: MAXDIM,
+        area: MAXDIM > 4096 ? 6e7 : 1.6e7,
+        signal: j.signal,
+        onp: (v) => j.set(v),
+      });
+      rec = await addResult(await toBlob(m.canvas, 'image/jpeg', 0.95), nm + '-pano.jpg', rs[0], { w: m.canvas.width, h: m.canvas.height });
+      const left = m.total - m.used;
+      toast(
+        `Stitched ${m.used} of ${m.total} photos.` + (left ? ` ${left === 1 ? 'One did' : left + ' did'} not overlap the others.` : ''),
+        5000,
+      );
     } else {
       const cv = [];
       const long = rs.length > 6 ? 1600 : 2400;
@@ -754,29 +821,20 @@ async function runMerge(kind, rs, o) {
         cv.push(await renderCanvas(r, long));
         j.set((0.1 * cv.length) / rs.length);
       }
-      if (kind === 'pano') {
-        const m = await M.mergePano(cv, { ...o, onp: (v) => j.set(v) });
-        rec = await addResult(await toBlob(m.canvas, 'image/jpeg', 0.95), nm + '-pano.jpg', rs[0], {
-          w: m.canvas.width,
-          h: m.canvas.height,
-        });
-        toast(`Stitched ${m.used} of ${m.total} photos.`, 5000);
-      } else {
-        const w = cv[0].width,
-          hh = cv[0].height;
-        const c2 = cv.map((c) => {
-          if (c.width === w && c.height === hh) return c;
-          const t = canvas(w, hh);
-          t.getContext('2d').drawImage(c, 0, 0, w, hh);
-          return t;
-        });
-        const c = await M.mergeFocus(c2, { onp: (v) => j.set(v) });
-        rec = await addResult(await toBlob(c, 'image/jpeg', 0.95), nm + '-focus.jpg', rs[0], { w: c.width, h: c.height });
-      }
+      const w = cv[0].width,
+        hh = cv[0].height;
+      const c2 = cv.map((c) => {
+        if (c.width === w && c.height === hh) return c;
+        const t = canvas(w, hh);
+        t.getContext('2d').drawImage(c, 0, 0, w, hh);
+        return t;
+      });
+      const c = await M.mergeFocus(c2, { onp: (v) => j.set(v) });
+      rec = await addResult(await toBlob(c, 'image/jpeg', 0.95), nm + '-focus.jpg', rs[0], { w: c.width, h: c.height });
     }
     if (rec) emit('goto', rec);
   } catch (e) {
-    toast(e.message, 7000);
+    if (e.name !== 'AbortError') toast(e.message, 7000);
   }
   j.done();
 }
@@ -1269,70 +1327,121 @@ export async function duplicates(root) {
       r.phash = phash(c);
       savePhoto(r, true);
     });
-  const used = new Set(),
-    G = [];
-  for (const a of all) {
-    if (used.has(a.id) || !a.phash) continue;
-    const g = [a];
-    for (const b of all)
-      if (
-        b !== a &&
-        !used.has(b.id) &&
-        b.phash &&
-        ham(a.phash, b.phash) < 6 &&
-        Math.abs((a.w || 1) / (a.h || 1) - (b.w || 1) / (b.h || 1)) < 0.05
-      )
-        g.push(b);
-    if (g.length > 1) {
-      g.forEach((x) => used.add(x.id));
-      g.sort((x, y) => (y.w || 0) * (y.h || 0) - (x.w || 0) * (x.h || 0) || (y.size || 0) - (x.size || 0));
-      G.push(g);
-    }
+  // The copy you worked on is the one to keep: picked, then rated, then edited, then RAW, then the most pixels.
+  const worth = (r) => [r.flag || 0, r.rating || 0, +isEdited(r.p), +(r.kind === 'raw'), (r.w || 0) * (r.h || 0), r.size || 0];
+  const better = (a, b) => {
+    const x = worth(a),
+      y = worth(b),
+      i = x.findIndex((v, k) => v !== y[k]);
+    return i < 0 ? 0 : y[i] - x[i];
+  };
+  const apart = (lib.settings.notDup ||= []);
+  let G = lookalikes(all.filter((r) => r.phash)).filter((g) => !apart.some((s) => g.every((r) => s.includes(r.id))));
+  G.forEach((g) => g.sort(better));
+  const keep = new Set(G.map((g) => g[0].id));
+  const shown = 60;
+  const group = (g) => {
+    const cells = g.map((r) => {
+      const im = h('img', { alt: r.name });
+      thumbURL(r).then((u) => {
+        im.src = u || '';
+      });
+      const st = h('small');
+      const b = h(
+        'button.ic',
+        {
+          title: 'Keep or drop this one',
+          onclick: () => {
+            keep.has(r.id) ? keep.delete(r.id) : keep.add(r.id);
+            if (!g.some((x) => keep.has(x.id))) keep.add(r.id); // one of each group always stays
+            mark();
+          },
+        },
+        im,
+        h('span', r.name),
+        h(
+          'small',
+          [`${r.w || '?'} × ${r.h || '?'}`, r.kind === 'raw' && 'RAW', r.rating && '★'.repeat(r.rating), isEdited(r.p) && 'Edited']
+            .filter(Boolean)
+            .join('  '),
+        ),
+        st,
+      );
+      return { b, r, st };
+    });
+    const mark = () => {
+      for (const { b, r, st } of cells) {
+        const k = keep.has(r.id);
+        b.classList.toggle('s', k);
+        b.setAttribute('aria-pressed', k);
+        st.textContent = k ? 'Keep' : 'Extra';
+      }
+      count();
+    };
+    const row = h(
+      'div.dg',
+      cells.map((c) => c.b),
+      h(
+        'div.dga',
+        tbtn('Compare', () => {
+          app.sel = new Set(g.map((r) => r.id));
+          emit('compare');
+        }),
+        tbtn('Stack', () => {
+          setAll(g, { stack: uid(), cover: undefined });
+          drop();
+          tellUndo(`Stacked ${g.length} photos.`);
+        }),
+        tbtn('Not the same', () => {
+          apart.push(g.map((r) => r.id));
+          saveKV('settings');
+          drop();
+        }),
+      ),
+    );
+    const drop = () => {
+      G = G.filter((x) => x !== g);
+      row.remove();
+      count();
+    };
+    mark();
+    return row;
+  };
+  const extras = () => G.flatMap((g) => g.filter((r) => !keep.has(r.id)));
+  const title = h('b'),
+    pickBtn = tbtn('Review extras', () => {
+      const ids = extras().map((r) => r.id);
+      go({ type: 'ids', ids, name: 'Duplicates' });
+      app.sel = new Set(ids);
+      L.selecting = true;
+      emit('view', 'library');
+      refreshLib();
+    });
+  function count() {
+    const n = extras().length;
+    title.textContent = G.length ? `${G.length} group${G.length > 1 ? 's' : ''} of look-alikes` : 'No duplicates found';
+    pickBtn.hidden = !n;
+    pickBtn.lastChild.textContent = `Select ${n} extra${n === 1 ? '' : 's'}`;
   }
+  const list = h('div.dups');
+  const more = tbtn('Show more', () => fill());
+  let at = 0;
+  const fill = () => {
+    list.append(...G.slice(at, (at += shown)).map(group));
+    more.hidden = at >= G.length;
+    list.append(more);
+  };
   root.replaceChildren(
     h(
       'div.vh',
       btn('arrow-left', 'Back to library', () => emit('view', 'library')),
-      h('b', G.length ? `${G.length} group${G.length > 1 ? 's' : ''} of look-alikes` : 'No duplicates found'),
+      title,
       h('span.sp'),
-      G.length > 0 &&
-        tbtn('Select all but the largest', () => {
-          app.sel = new Set(G.flatMap((g) => g.slice(1).map((r) => r.id)));
-          go2();
-        }),
+      pickBtn,
     ),
-    h(
-      'div.dups',
-      G.map((g) =>
-        h(
-          'div.dg',
-          g.map((r, i) => {
-            const im = h('img', { alt: r.name });
-            thumbURL(r).then((u) => {
-              im.src = u || '';
-            });
-            return h(
-              'button.ic',
-              { onclick: () => emit('goto', r) },
-              im,
-              h('span', `${r.name}${i ? '' : ' (largest)'}`),
-              h('small', `${r.w || '?'} × ${r.h || '?'}`),
-            );
-          }),
-          tbtn('Compare', () => {
-            app.sel = new Set(g.map((r) => r.id));
-            emit('compare');
-          }),
-        ),
-      ),
-    ),
+    h('p.hint.duh', { hidden: !G.length }, 'Tap a photo to keep it or mark it as an extra. Nothing is deleted from here.'),
+    list,
   );
-  function go2() {
-    const ids = [...app.sel];
-    go({ type: 'ids', ids, name: 'Smaller duplicates' });
-    app.sel = new Set(ids);
-    L.selecting = true;
-    emit('view', 'library');
-    refreshLib();
-  }
+  fill();
+  count();
 }

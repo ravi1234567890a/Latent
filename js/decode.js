@@ -1,7 +1,8 @@
 // Opens anything a photographer is likely to have: camera RAW, DNG, HEIC, TIFF, Radiance HDR and the web formats.
 import { canvas, loadScript, clamp } from './util.js';
-import { toHalf, decS } from './engine.js';
+import { toHalf, decS, encS } from './engine.js';
 import { decodeRaw, rawExif } from './raw.js';
+import { readIcc, readNclx, toP3, toSrgb } from './raw-color.js';
 export { rawThumb } from './raw.js';
 export const RAW_EXT =
   /\.(3fr|ari|arw|bay|cap|cr2|cr3|crw|dcr|dcs|dng|erf|fff|gpr|iiq|k25|kdc|mdc|mef|mos|mrw|nef|nrw|orf|pef|ptx|raf|raw|rw2|rwl|sr2|srf|srw|x3f)$/i;
@@ -50,7 +51,101 @@ async function readTags(blob) {
     return {};
   }
 }
-async function decodeTiff(blob) {
+// ---------- color profiles ----------
+// The color profile stored in a JPEG, PNG, WebP, HEIC or AVIF file, or null when it has none (which means sRGB).
+async function profileIn(blob) {
+  const u = new Uint8Array(await blob.slice(0, 2 ** 20).arrayBuffer()),
+    v = new DataView(u.buffer),
+    name = (p, n = 4) => String.fromCharCode(...u.subarray(p, p + n));
+  try {
+    if (v.getUint16(0) === 0xffd8) {
+      const parts = [];
+      for (let p = 2; u[p] === 0xff && u[p + 1] !== 0xda; p += 2 + v.getUint16(p + 2)) if (u[p + 1] === 0xe2 && name(p + 4, 11) === 'ICC_PROFILE') parts[u[p + 16]] = u.subarray(p + 18, p + 2 + v.getUint16(p + 2));
+      return parts.length ? readIcc(new Uint8Array(await new Blob(parts.filter(Boolean)).arrayBuffer())) : null;
+    }
+    if (name(1, 3) === 'PNG') {
+      let icc = null;
+      for (let p = 8; p < u.length - 12 && name(p + 4) !== 'IDAT'; p += 12 + v.getUint32(p)) {
+        if (name(p + 4) === 'cICP') return readNclx(u[p + 8], u[p + 9]);
+        if (name(p + 4) !== 'iCCP') continue;
+        await loadScript(vendor('fflate.js'));
+        icc = readIcc(fflate.unzlibSync(u.subarray(u.indexOf(0, p + 8) + 2, p + 8 + v.getUint32(p))));
+      }
+      return icc;
+    }
+    if (name(0) === 'RIFF' && name(8) === 'WEBP') {
+      for (let p = 12; p < u.length - 8; p += 8 + v.getUint32(p + 4, true) + (v.getUint32(p + 4, true) & 1)) if (name(p) === 'ICCP') return readIcc(u.subarray(p + 8, p + 8 + v.getUint32(p + 4, true)));
+      return null;
+    }
+    if (name(4) === 'ftyp') {
+      let p = 0;
+      while (p < u.length - 8 && name(p + 4) !== 'meta') p += v.getUint32(p) || u.length;
+      const end = Math.min(p + v.getUint32(p), u.length - 12);
+      let r = null,
+        bits = 8;
+      for (p += 8; p < end; p++) {
+        if (u[p] === 0x70 && name(p) === 'pixi') bits = Math.max(bits, u[p + 9]);
+        if (u[p] !== 0x63 || name(p) !== 'colr') continue;
+        const kind = name(p + 4);
+        if (kind === 'prof' || kind === 'rICC') r = (!r?.icc && readIcc(u.subarray(p + 8, p - 4 + v.getUint32(p - 4)))) || r;
+        else if (kind === 'nclx') r ||= readNclx(v.getUint16(p + 8), v.getUint16(p + 10));
+      }
+      return bits > 8 ? { ...(r || readNclx(1, 13)), bits } : r;
+    }
+  } catch {}
+  return null;
+}
+// The browser converts any profile while drawing. A Display P3 canvas keeps the colors sRGB has no room for.
+async function drawWide(blob, max) {
+  const im = new Image(),
+    url = URL.createObjectURL(blob);
+  try {
+    im.src = url;
+    await im.decode();
+    const s = Math.min(1, max / Math.max(im.naturalWidth, im.naturalHeight)),
+      c = canvas(Math.round(im.naturalWidth * s), Math.round(im.naturalHeight * s)),
+      x = c.getContext('2d', { colorSpace: 'display-p3', willReadFrequently: true });
+    if (x.getContextAttributes?.().colorSpace !== 'display-p3') return null;
+    x.imageSmoothingQuality = 'high';
+    x.drawImage(im, 0, 0, c.width, c.height);
+    const d = x.getImageData(0, 0, c.width, c.height, { colorSpace: 'display-p3' }).data;
+    // Same numbers without the label, so nothing converts them back on the way to the GPU.
+    const img = await createImageBitmap(new ImageData(d, c.width, c.height));
+    c.width = 0;
+    return { img, w: im.naturalWidth, h: im.naturalHeight, wide: true, rv: 3 };
+  } catch {
+    return null;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+// Turns numbers in the file's own color space into linear light for the editor. at(i) reads channel value i, top is the largest one.
+function linearize(at, top, n, step, prof) {
+  const o = new Uint16Array(n * 4),
+    m = prof.wide ? toP3(prof) : toSrgb(prof),
+    lut = prof.curves.map((f) => Float32Array.from({ length: top + 1 }, (_, i) => f(i / top)));
+  let mx = 1;
+  for (let i = 0; i < n; i++) {
+    let r = lut[0][at(i * step)],
+      g = lut[1][at(i * step + 1)],
+      b = lut[2][at(i * step + 2)];
+    if (prof.system) {
+      const k = Math.max(0.2627 * r + 0.678 * g + 0.0593 * b, 1e-6) ** 0.2 * HLG_SCALE; // HLG is stored as scene light; this is its picture on a 1000 nit screen
+      r *= k;
+      g *= k;
+      b *= k;
+    }
+    for (let c = 0; c < 3; c++) {
+      const v = Math.max(m[c * 3] * r + m[c * 3 + 1] * g + m[c * 3 + 2] * b, 0);
+      if (v > mx) mx = v;
+      o[i * 4 + c] = toHalf(v);
+    }
+    o[i * 4 + 3] = 0x3c00;
+  }
+  return { data: o, headroom: prof.hdr ? Math.min(mx, 64) : 1 };
+}
+const HLG_SCALE = (203 / 1000) ** 0.2;
+async function decodeTiff(blob, old) {
   await loadScript(vendor('fflate.js'));
   window.pako ||= { inflate: (d) => fflate.unzlibSync(d), inflateRaw: (d) => fflate.inflateSync(d) };
   await loadScript(vendor('utif.js'));
@@ -74,7 +169,12 @@ async function decodeTiff(blob) {
     const v = new DataView(big.data.buffer, big.data.byteOffset),
       le = big.isLE !== false,
       o = new Uint16Array(w * h * 4),
-      linear = !!big.t50706 || big.t34892;
+      linear = !!big.t50706 || big.t34892,
+      prof = !old && !linear && big.t34675 && readIcc(Uint8Array.from(big.t34675));
+    if (prof && !prof.srgb) {
+      const f = linearize((i) => v.getUint16(i * 2, le), 65535, w * h, spp, prof);
+      return { img: { data: f.data, w, h }, w, h, wide: prof.wide, rv: 3 };
+    }
     const lut = new Uint16Array(65536);
     for (let i = 0; i < 65536; i++) lut[i] = toHalf(linear ? i / 65535 : decS(i / 65535));
     for (let i = 0; i < w * h; i++) {
@@ -83,11 +183,71 @@ async function decodeTiff(blob) {
     }
     return { img: { data: o, w, h }, w, h };
   }
-  const px = UTIF.toRGBA8(big);
+  const px = UTIF.toRGBA8(big),
+    prof = !old && spp >= 3 && big.t262?.[0] === 2 && big.t34675 && readIcc(Uint8Array.from(big.t34675));
+  if (prof && !prof.srgb) return { ...(await convert8(px, w, h, prof)), rv: 3 };
   return { img: await createImageBitmap(new ImageData(new Uint8ClampedArray(px.buffer, px.byteOffset, w * h * 4), w, h)), w, h };
 }
-async function decodeHeic(blob) {
+// 8-bit numbers in the file's own color space, as 8-bit Display P3 or sRGB.
+async function convert8(px, w, h, prof) {
+  const d = new Uint8ClampedArray(px.buffer, px.byteOffset, w * h * 4),
+    m = prof.wide ? toP3(prof) : toSrgb(prof),
+    lut = prof.curves.map((f) => Float32Array.from({ length: 256 }, (_, i) => f(i / 255))),
+    back = Uint8Array.from({ length: 16385 }, (_, i) => Math.round(encS(i / 16384) * 255));
+  if (!prof.p3)
+    for (let i = 0; i < d.length; i += 4) {
+      const r = lut[0][d[i]],
+        g = lut[1][d[i + 1]],
+        b = lut[2][d[i + 2]];
+      for (let c = 0; c < 3; c++) d[i + c] = back[Math.round(clamp(m[c * 3] * r + m[c * 3 + 1] * g + m[c * 3 + 2] * b) * 16384)];
+    }
+  return { img: await createImageBitmap(new ImageData(d, w, h)), w, h, wide: prof.wide };
+}
+// HEIF files with more than 8 bits per color, from cameras and HDR phones, keep all of them.
+function decodeDeep(L, bytes, prof) {
+  const ctx = L._heif_context_alloc(),
+    err = L._malloc(64),
+    out = L._malloc(8),
+    buf = L._malloc(bytes.length),
+    ok = () => {
+      if (new Int32Array(L.HEAPU8.buffer, err, 1)[0]) throw new Error('This HEIF file could not be read.');
+      return new Uint32Array(L.HEAPU8.buffer, out, 1)[0];
+    };
+  let hd = 0,
+    im = 0;
   try {
+    L.HEAPU8.set(bytes, buf);
+    L._heif_context_read_from_memory_without_copy(err, ctx, buf, bytes.length, 0);
+    ok();
+    L._heif_context_get_primary_image_handle(err, ctx, out);
+    hd = ok();
+    L._heif_decode_image(err, hd, out, 1, 14, 0); // RGB, three little endian 16-bit numbers per pixel
+    im = ok();
+    const w = L._heif_image_get_width(im, 10),
+      h = L._heif_image_get_height(im, 10),
+      bits = L._heif_image_get_bits_per_pixel_range(im, 10),
+      p = L._heif_image_get_plane_readonly(im, 10, out),
+      row = new Int32Array(L.HEAPU8.buffer, out, 1)[0] / 2,
+      u = new Uint16Array(L.HEAPU8.buffer, p, row * h),
+      top = 2 ** bits - 1,
+      gap = row - w * 3,
+      f = linearize(gap ? (i) => u[i + ((i / (w * 3)) | 0) * gap] & top : (i) => u[i] & top, top, w * h, 3, prof);
+    return { img: { data: f.data, w, h }, w, h, headroom: f.headroom, wide: prof.wide, rv: 3 };
+  } finally {
+    if (im) L._heif_image_release(im);
+    if (hd) L._heif_image_handle_release(hd);
+    L._heif_context_free(ctx);
+    for (const q of [err, out, buf]) L._free(q);
+  }
+}
+async function decodeHeic(blob, max, old) {
+  const prof = old ? null : await profileIn(blob),
+    deep = prof?.bits > 8 && !phone;
+  if (!deep && prof?.wide) {
+    const r = await drawWide(blob, max);
+    if (r) return r;
+  }
+  if (!deep) try {
     const b = await createImageBitmap(blob);
     return { img: b, w: b.width, h: b.height };
   } catch {}
@@ -96,12 +256,19 @@ async function decodeHeic(blob) {
   if (typeof L === 'function') L = L();
   if (L?.then) L = await L;
   if (L.ready) await L.ready;
+  if (prof?.bits > 8)
+    try {
+      return decodeDeep(L, new Uint8Array(await blob.arrayBuffer()), prof);
+    } catch (e) {
+      console.warn('heif', e.message);
+    }
   const im = new L.HeifDecoder().decode(new Uint8Array(await blob.arrayBuffer()))[0];
   if (!im) throw new Error('This HEIC file has no readable image.');
   const w = im.get_width(),
     h = im.get_height(),
     id = new ImageData(w, h);
   await new Promise((r, j) => im.display(id, (x) => (x ? r() : j(new Error('HEIC decoding failed.')))));
+  if (prof && !prof.srgb) return { ...(await convert8(id.data, w, h, prof)), rv: 3 };
   return { img: await createImageBitmap(id), w, h };
 }
 export function decodeHdr(u8) {
@@ -172,15 +339,17 @@ export function encodeHdr(f, w, h) {
   return new Blob([o], { type: 'image/vnd.radiance' });
 }
 
-// old: develop a RAW file the way the first version of the app did, for photos edited back then.
+// old: 1 reads a file the way the first version of the app did, 2 the way the RAW decoder did before wide color. For photos edited back then.
 export async function decode(blob, name, max = MAXDIM, old = false) {
   const k = kindOf(name);
   let r;
   if (k === 'raw') r = await decodeRaw(blob, name, max, old, phone);
   else if (k === 'hdr') r = decodeHdr(new Uint8Array(await blob.arrayBuffer()));
-  else if (k === 'tiff') r = await decodeTiff(blob);
-  else if (k === 'heic') r = await decodeHeic(blob);
-  else {
+  else if (k === 'tiff') r = await decodeTiff(blob, old);
+  else if (k === 'heic') r = await decodeHeic(blob, max, old);
+  else if (!old && (await profileIn(blob))?.wide && (r = await drawWide(blob, max))) {
+    // read as Display P3
+  } else {
     let b;
     try {
       b = await createImageBitmap(blob, { imageOrientation: 'from-image' });

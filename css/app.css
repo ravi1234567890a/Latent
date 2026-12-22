@@ -550,6 +550,37 @@ input[role='switch']:checked::after {
 .lh .ib:nth-of-type(2) {
   margin-left: auto;
 }
+.fchips {
+  display: flex;
+  gap: 6px;
+  padding: 2px 8px 6px 14px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.fchips button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 16px;
+  background: var(--raise);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.fchips .clr {
+  background: none;
+  color: var(--dim);
+}
+.fgrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 0 12px;
+}
+.fgrid > * {
+  min-width: 0;
+}
 .note {
   display: flex;
   align-items: center;
@@ -591,21 +622,15 @@ input[role='switch']:checked::after {
 }
 .grid {
   overflow-y: auto;
-  display: grid;
-  grid-template-columns: var(--cols);
-  grid-auto-rows: max-content;
-  gap: 4px;
-  padding: 4px 8px 80px;
-  align-content: start;
+  overflow-x: hidden;
   scrollbar-width: thin;
   outline: 0;
 }
-.grid.none {
-  display: block;
+.gv {
+  position: relative;
 }
 .c {
-  position: relative;
-  aspect-ratio: 1;
+  position: absolute;
   background: #202021;
   border-radius: 3px;
   overflow: hidden;
@@ -645,6 +670,27 @@ input[role='switch']:checked::after {
   padding: 0 5px;
   font-size: 10px;
   line-height: 15px;
+}
+.c .stk {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+.c .stk svg {
+  color: inherit;
+}
+.c .stk::after {
+  content: '';
+  position: absolute;
+  inset: -14px -10px -6px;
+}
+.c.st {
+  background: #2b3036;
+}
+.kwm {
+  margin-top: 8px;
+  min-height: 40vh;
 }
 .c.s {
   background: #4a4a4e;
@@ -1358,6 +1404,31 @@ i.lab {
   text-overflow: ellipsis;
   max-width: 40%;
 }
+.duh {
+  padding: 0 16px;
+}
+.dga {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+  flex: none;
+}
+.kw.face {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+}
+.kw.face canvas {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+}
+.dg .ic small {
+  display: block;
+  padding: 0 6px 3px;
+  font-size: 11px;
+}
 .dg img {
   height: 130px;
   width: auto;
@@ -1463,6 +1534,13 @@ dialog::backdrop {
   border-top: 1px solid var(--line);
 }
 #toasts {
+  inset: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: visible;
+  background: none;
+  color: inherit;
   position: fixed;
   left: 50%;
   bottom: calc(24px + env(safe-area-inset-bottom));
@@ -1607,6 +1685,7 @@ dialog .ic:only-child {
 }
 .pp {
   display: grid;
+  align-content: start;
   gap: 6px;
   text-align: center;
 }
@@ -1956,7 +2035,23 @@ dialog.dlg.side {
     top: 14px;
   }
   .menu button {
-    min-height: 44px;
+    min-height: 48px;
+  }
+  .scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 59;
+    background: #0008;
+  }
+  .menu.sheet {
+    inset: auto 0 0;
+    max-width: none;
+    max-height: 70dvh;
+    padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
+    border: 0;
+    border-radius: 14px 14px 0 0;
+    font-size: 15px;
+    overscroll-behavior: contain;
   }
   .sl .v {
     font-size: 14px;
@@ -2015,10 +2110,6 @@ dialog.dlg.side {
     width: 44px;
     height: 44px;
   }
-  .grid {
-    gap: 2px;
-    padding: 2px 2px 90px;
-  }
   .c {
     border-radius: 0;
   }
@@ -2040,6 +2131,10 @@ dialog.dlg.side {
   .lh {
     padding: 4px;
   }
+  .fchips button {
+    min-height: 44px;
+    border-radius: 22px;
+  }
   .srch {
     margin: 0 2px;
   }
@@ -2060,13 +2155,54 @@ dialog.dlg.side {
     grid-template-rows: minmax(0, 1fr) auto auto;
     grid-template-areas: 's' 'p' 't';
   }
+  /* the thumbnails take the panel's place while it is hidden */
   .film {
     display: none;
+  }
+  .dev:has(> .pan.min) > .film {
+    display: flex;
+    grid-area: p;
+    scrollbar-width: none;
+  }
+  .tip {
+    position: absolute;
+    left: 8px;
+    right: 8px;
+    bottom: 8px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 4px 0 12px;
+    min-height: 52px;
+    border-radius: var(--r);
+    background: var(--panel);
+  }
+  .tip span {
+    flex: 1;
+    line-height: 1.3;
+    padding: 6px 0;
+  }
+  .tip button {
+    min-width: 52px;
+    min-height: 44px;
+    font-weight: 600;
+  }
+  .tip .ib {
+    min-width: 44px;
+  }
+  body[data-view='video']:has(.vid iframe) #bar {
+    display: none;
+  }
+  body[data-view='video']:has(.vid iframe) #app {
+    grid-template-rows: minmax(0, 1fr);
   }
   .pan {
     border: 0;
     border-top: 1px solid #000;
     height: min(38dvh, 330px);
+  }
+  .pan:has(.curve) {
+    height: min(60dvh, 440px);
   }
   .pan.min {
     height: 0;
@@ -2103,7 +2239,7 @@ dialog.dlg.side {
     gap: 0;
   }
   .tools button {
-    flex: 1 0 62px;
+    flex: 1 0 44px;
     padding: 7px 0 6px;
   }
   .secnav {
@@ -2152,9 +2288,10 @@ dialog.dlg.side {
     height: 22px;
     border-radius: 11px;
   }
-  .curve {
-    max-width: 300px;
-    margin: auto;
+  .curve,
+  .pb .csplit {
+    max-width: clamp(170px, calc(60dvh - 212px), 230px); /* with the rows above it, the whole graph fits the panel */
+    margin-inline: auto;
   }
   .prs {
     display: flex;
@@ -2174,12 +2311,32 @@ dialog.dlg.side {
     max-width: 100vw;
     margin: auto 0 0;
     border-radius: 14px 14px 0 0;
-    max-height: 90dvh;
+    max-height: calc(90dvh - var(--kb, 0px));
+    margin-bottom: var(--kb, 0px);
+  }
+  .dlg > header {
+    position: relative;
+    padding-top: 14px;
+    touch-action: none;
+  }
+  .dlg > header::before {
+    content: '';
+    position: absolute;
+    left: calc(50% - 18px);
+    top: 6px;
+    width: 36px;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--line);
+  }
+  .job button {
+    width: 44px;
+    height: 44px;
   }
   dialog.dlg.side {
-    margin: auto 0 0;
+    margin: auto 0 var(--kb, 0px);
     width: 100vw;
-    height: 62dvh;
+    height: min(62dvh, calc(100dvh - 60px - var(--kb, 0px)));
   }
   .dlg > footer {
     padding-bottom: calc(12px + env(safe-area-inset-bottom));
@@ -2188,7 +2345,7 @@ dialog.dlg.side {
     flex: 1;
   }
   #toasts {
-    bottom: calc(76px + env(safe-area-inset-bottom));
+    bottom: calc(76px + env(safe-area-inset-bottom) + var(--kb, 0px));
   }
   #jobs {
     bottom: calc(72px + env(safe-area-inset-bottom));
@@ -2201,6 +2358,42 @@ dialog.dlg.side {
     flex-direction: column;
   }
 }
+/* A phone on its side: controls beside the photo, not under it */
+@media (max-width: 899px) and (max-height: 500px) and (orientation: landscape) {
+  #app {
+    padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+  }
+  .dev {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: minmax(0, 1fr) auto auto;
+    grid-template-areas: 's p' 'f p' 't t';
+  }
+  .pan,
+  .pan:has(.curve) {
+    width: 320px;
+    height: auto;
+    border: 0;
+    border-left: 1px solid #000;
+  }
+  .pan.min {
+    width: 0;
+  }
+  .dev:has(> .pan.min) > .film {
+    grid-area: f;
+    padding: 4px;
+  }
+  .film button {
+    height: 48px;
+  }
+  .tools button {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 6px;
+    min-height: 44px;
+    padding: 0;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   *,
   ::after,
@@ -2211,4 +2404,48 @@ dialog.dlg.side {
   .busy::after {
     animation-duration: 2s !important;
   }
+}
+
+/* Masks */
+.mk .n {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 10px;
+  align-items: center;
+  align-content: center;
+}
+.mk .mt {
+  grid-row: span 2;
+  width: 44px;
+  height: 36px;
+  object-fit: cover;
+  border-radius: 3px;
+  background: #000;
+}
+.pps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 8px 0;
+}
+.pp {
+  display: grid;
+  gap: 6px;
+  justify-items: center;
+  font-size: 12px;
+  color: var(--dim);
+}
+.pp canvas {
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  background: var(--raise);
+}
+.pp[aria-pressed='true'] {
+  color: var(--ink);
+}
+.pp[aria-pressed='true'] canvas {
+  box-shadow:
+    0 0 0 2px var(--panel),
+    0 0 0 4px var(--accent);
 }

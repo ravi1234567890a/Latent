@@ -1,34 +1,58 @@
 // People, map, slideshow, PDF print and book, and web galleries.
-import { app, renderCanvas, batch } from './core.js';
-import { lib, thumbURL, saveKV, savePhoto, emit } from './store.js';
-import { selected, go, analyze, L, setAll } from './library.js';
-import { saveAll, save, nameFor } from './export.js';
+import { app, renderCanvas, batch, AI } from './core.js';
+import { lib, thumbURL, saveKV, savePhoto, on, emit } from './store.js';
+import { selected, go, analyze, L, setAll, faceCrop, mergePeople, personName } from './library.js';
+import { saveAll, save, nameFor, iccOf } from './export.js';
 import { h, icon, btn, tbtn, toast, dialog, canvas, toBlob, clamp, loadScript, loadJSON } from './util.js';
 const back = () => btn('arrow-left', 'Back to library', () => emit('view', 'library'));
 
 // ---------- people ----------
+let seenOnce = false,
+  shownIn = null;
+on((t) => t === 'faces' && app.view === 'people' && shownIn && people(shownIn));
 export async function people(root) {
+  shownIn = root;
   const all = [...lib.photos.values()],
     G = new Map();
   for (const r of all) for (const f of r.faces || []) if (f.person) (G.get(f.person) || G.set(f.person, []).get(f.person)).push([r, f]);
-  const list = [...G].sort((a, b) => b[1].length - a[1].length),
+  // Named people first, then the ones seen most. People seen in one photo only wait behind a button.
+  const full = [...G].sort((a, b) => !!personName(b[0]) - !!personName(a[0]) || b[1].length - a[1].length),
+    once = full.filter(([id, l]) => l.length < 2 && !personName(id)),
+    list = seenOnce || full.length - once.length < 1 ? full : full.filter((x) => !once.includes(x)),
     un = all.filter((r) => !r.faces);
   const pick = new Set();
-  const face = async (c, r, f) => {
-    const u = await thumbURL(r);
-    if (!u) return;
-    const b = await createImageBitmap(await (await fetch(u)).blob()),
-      z = Math.max(f.box[2] * b.width, f.box[3] * b.height) * 1.6,
-      x = (f.box[0] + f.box[2] / 2) * b.width - z / 2,
-      y = (f.box[1] + f.box[3] / 2) * b.height - z / 2;
-    c.getContext('2d').drawImage(b, x, y, z, z, 0, 0, c.width, c.height);
+  // The average face of each person, to suggest that an unnamed group is someone already named.
+  const mean = ([, fs]) => {
+    const l = fs.filter((x) => x[1].emb).slice(0, 40);
+    if (!l.length) return null;
+    const m = l[0][1].emb.map((_, i) => l.reduce((a, x) => a + x[1].emb[i], 0)),
+      n = Math.hypot(...m) || 1;
+    return m.map((v) => v / n);
+  };
+  const known = full.filter(([id]) => personName(id)).map((x) => [x[0], mean(x)]);
+  const guess = (x) => {
+    if (personName(x[0]) || !known.length) return null;
+    const m = mean(x),
+      not = new Set(x[1].flatMap(([, f]) => f.not || []));
+    let best = null,
+      bs = 0.42;
+    for (const [id, k] of known) {
+      if (!m || !k || not.has(id)) continue;
+      const v = AI.samePerson(m, k);
+      if (v > bs) {
+        bs = v;
+        best = id;
+      }
+    }
+    return best;
   };
   const g = h(
     'div.ppl',
     list.map(([id, fs]) => {
       const p = lib.people.find((q) => q.id === id) || (lib.people.push({ id, name: '' }), lib.people.at(-1)),
         c = h('canvas', { width: 180, height: 180 });
-      face(c, ...fs[0]).catch(() => {});
+      faceCrop(c, ...fs[0]).catch(() => {});
+      const sure = guess([id, fs]);
       const e = h(
         'div.pp',
         h(
@@ -63,29 +87,27 @@ export async function people(root) {
           },
         }),
         h('small', fs.length + (fs.length === 1 ? ' photo' : ' photos')),
+        sure && tbtn(`Is this ${personName(sure)}?`, () => join([sure, id])),
       );
       return e;
     }),
   );
   let mrg = false;
   function join(ids) {
-    const [to, ...rest] = ids;
-    for (const r of all) {
-      let ch = false;
-      for (const f of r.faces || [])
-        if (rest.includes(f.person)) {
-          f.person = to;
-          ch = true;
-        }
-      if (ch) savePhoto(r);
-    }
-    const nm = ids.map((i) => lib.people.find((p) => p.id === i)?.name).find(Boolean);
-    lib.people = lib.people.filter((p) => !rest.includes(p.id));
-    const t = lib.people.find((p) => p.id === to);
-    if (t && nm) t.name = nm;
-    saveKV('people');
+    mergePeople(ids[0], ids.slice(1));
     people(root);
   }
+  if (list.length < full.length)
+    g.append(
+      h(
+        'div.empty',
+        { style: { gridColumn: '1 / -1' } },
+        tbtn(`Show ${once.length} ${once.length === 1 ? 'person' : 'people'} seen once`, () => {
+          seenOnce = true;
+          people(root);
+        }),
+      ),
+    );
   root.replaceChildren(
     h(
       'div.vh',
@@ -402,10 +424,26 @@ export function slideshow(rs) {
 }
 
 // ---------- PDF ----------
+const INK = [0.15, 0.15, 0.15];
+const ruler = canvas(1, 1).getContext('2d');
+const textW = (t, s) => {
+  ruler.font = `${s * 10}px Helvetica, Arial, sans-serif`;
+  return ruler.measureText(t).width / 10;
+};
+// Shorten a caption that is wider than its space.
+const fitText = (t, s, w) => {
+  t = String(t ?? '').replace(/\s+/g, ' ');
+  if (textW(t, s) <= w) return t;
+  const l = [...t];
+  while (l.length > 1 && textW(l.join('') + '...', s) > w) l.pop();
+  return l.join('').trimEnd() + '...';
+};
 class PDF {
   constructor() {
     this.o = [null, null, null];
     this.pages = [];
+    const icc = iccOf('srgb');
+    this.icc = this.add([`<</N 3/Alternate/DeviceRGB/Length ${icc.length}>>\nstream\n`, icc, '\nendstream']);
   }
   add(x) {
     this.o.push(x);
@@ -413,12 +451,43 @@ class PDF {
   }
   img(b, w, h2) {
     return this.add([
-      `<</Type/XObject/Subtype/Image/Width ${w}/Height ${h2}/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length ${b.length}>>\nstream\n`,
+      `<</Type/XObject/Subtype/Image/Width ${w}/Height ${h2}/ColorSpace[/ICCBased ${this.icc} 0 R]/BitsPerComponent 8/Filter/DCTDecode/Length ${b.length}>>\nstream\n`,
       b,
       '\nendstream',
     ]);
   }
+  // Text outside Western Latin is drawn with the device's own fonts, so every script and emoji-free name prints as typed.
+  words(i) {
+    const k = 300 / 72,
+      f = `${i.s * k}px Geist, system-ui, sans-serif`,
+      c = canvas(1, 1);
+    let x = c.getContext('2d', { willReadFrequently: true });
+    x.font = f;
+    const W = Math.ceil(x.measureText(i.text).width) + 4,
+      H = Math.ceil(i.s * k * 1.9),
+      base = i.s * k * 1.3;
+    c.width = W;
+    c.height = H;
+    x.font = f;
+    x.fillText(i.text, x.direction === 'rtl' ? W - 2 : 2, base);
+    const d = x.getImageData(0, 0, W, H).data,
+      a = new Uint8Array(W * H);
+    for (let n = 0; n < a.length; n++) a[n] = d[n * 4 + 3];
+    const m = this.add([
+        `<</Type/XObject/Subtype/Image/Width ${W}/Height ${H}/ColorSpace/DeviceGray/BitsPerComponent 8/Length ${a.length}>>\nstream\n`,
+        a,
+        '\nendstream',
+      ]),
+      rgb = Uint8Array.from(i.c || INK, (v) => v * 255),
+      id = this.add([
+        `<</Type/XObject/Subtype/Image/Width 1/Height 1/ColorSpace/DeviceRGB/BitsPerComponent 8/SMask ${m} 0 R/Length 3>>\nstream\n`,
+        rgb,
+        '\nendstream',
+      ]);
+    return { img: id, w: W / k, h: H / k, x: i.a === 'c' ? i.x - W / k / 2 : i.x, y: i.y - base / k };
+  }
   page(w, h2, items, bg) {
+    items = items.map((i) => (i.text != null && /[^\x20-\x7e\xa0-\xff]/.test(i.text) ? this.words(i) : i));
     let s = bg ? `${bg.join(' ')} rg 0 0 ${w} ${h2} re f\n` : '';
     const X = [];
     for (const i of items) {
@@ -432,11 +501,9 @@ class PDF {
           .join(' ')
           .replace(/^(\S+ \S+) /, '$1 m ')} l S\n`;
       else {
-        const t = String(i.text)
-            .replace(/[^\x20-\x7e\xa0-\xff]/g, '?')
-            .replace(/[\\()]/g, '\\$&'),
-          sw = i.text.length * i.s * 0.5;
-        s += `BT /F1 ${i.s} Tf ${(i.c || [0.15, 0.15, 0.15]).join(' ')} rg ${(i.a === 'c' ? i.x - sw / 2 : i.x).toFixed(1)} ${(h2 - i.y).toFixed(1)} Td (${t}) Tj ET\n`;
+        const t = i.text.replace(/[\\()]/g, '\\$&'),
+          sw = textW(i.text, i.s);
+        s += `BT /F1 ${i.s} Tf ${(i.c || INK).join(' ')} rg ${(i.a === 'c' ? i.x - sw / 2 : i.x).toFixed(1)} ${(h2 - i.y).toFixed(1)} Td (${t}) Tj ET\n`;
       }
     }
     const lat = Uint8Array.from(s, (c) => c.charCodeAt(0)),
@@ -530,50 +597,132 @@ const ck = (l, o, k) =>
     }),
     l,
   );
-function printDlg(rs) {
-  const o = { paper: 'Letter', per: 1, land: false, margin: 36, fill: false, names: false, marks: false, dpi: 300 };
-  dialog(
-    `Print ${rs.length} photo${rs.length > 1 ? 's' : ''}`,
-    [
-      h('p.hint', 'Makes a print-ready PDF. Open it and print from there.'),
-      selF('Paper', o, 'paper', Object.keys(PAPER)),
-      ck('Landscape page', o, 'land'),
-      selF('Photos per page', o, 'per', [
-        [1, '1'],
-        [2, '2'],
-        [4, '4'],
-        [6, '6'],
-        [9, '9'],
-        [12, '12'],
-        [20, '20 (contact sheet)'],
-        [30, '30 (contact sheet)'],
-      ]),
-      selF('Margin', o, 'margin', [
-        [0, 'None'],
-        [18, '¼ inch'],
-        [36, '½ inch'],
-        [72, '1 inch'],
-      ]),
-      selF('Resolution', o, 'dpi', [
-        [150, '150 dpi'],
-        [300, '300 dpi'],
-      ]),
-      ck('Fill each space (crops the photo)', o, 'fill'),
-      ck('File names', o, 'names'),
-      ck('Cut lines', o, 'marks'),
-    ],
-    [
-      { label: 'Cancel' },
-      {
-        label: 'Make PDF',
-        primary: true,
-        fn: () => {
-          run();
-        },
-      },
-    ],
+// A layout is a list of pages: { bg, items }. An item is a photo slot { r, x, y, w, h, fill }, { text } or { line }.
+async function makePdf(label, plan, dpi, file) {
+  const pdf = new PDF(),
+    [W, H] = plan.size,
+    slots = plan.pages.flatMap((p) => p.items.filter((i) => i.r)),
+    done = new Map();
+  await batch(
+    label,
+    slots,
+    async (i) => {
+      done.set(i, await pdfImg(pdf, i.r, i.w, i.h, i.fill, dpi));
+    },
+    (res) => {
+      if (res.stopped || !done.size) return;
+      for (const p of plan.pages)
+        pdf.page(
+          W,
+          H,
+          p.items.flatMap((i) => {
+            const m = done.get(i);
+            return !i.r ? [i] : m ? [{ ...m, x: i.x + m.dx, y: i.y + m.dy }] : [];
+          }),
+          p.bg,
+        );
+      return save(file, pdf.blob());
+    },
   );
-  async function run() {
+}
+// Live page preview from thumbnails.
+function pagePreview(layout) {
+  const c = h('canvas', { style: { display: 'block', maxWidth: '100%', margin: '0 auto', borderRadius: '2px' }, role: 'img' }),
+    n = h('span', { style: { minWidth: '7em', textAlign: 'center' } }),
+    pics = new Map();
+  let at = 0,
+    run = 0;
+  const pic = (r) => {
+    if (!pics.has(r.id))
+      pics.set(
+        r.id,
+        thumbURL(r)
+          .then((u) => fetch(u))
+          .then((q) => q.blob())
+          .then((b) => createImageBitmap(b))
+          .catch(() => null),
+      );
+    return pics.get(r.id);
+  };
+  const paint = async () => {
+    const me = ++run,
+      { size, pages } = layout();
+    at = clamp(at, 0, pages.length - 1);
+    const p = pages[at],
+      ims = await Promise.all(p.items.map((i) => i.r && pic(i.r)));
+    if (me !== run) return;
+    const [W, H] = size,
+      css = Math.min(300 / W, 260 / H),
+      k = css * Math.min(2, devicePixelRatio || 1),
+      rgb = (v) => `rgb(${v.map((q) => q * 255).join()})`;
+    c.width = W * k;
+    c.height = H * k;
+    c.style.width = W * css + 'px';
+    const x = c.getContext('2d');
+    x.fillStyle = rgb(p.bg || [1, 1, 1]);
+    x.fillRect(0, 0, c.width, c.height);
+    x.scale(k, k);
+    x.imageSmoothingQuality = 'high';
+    p.items.forEach((i, j) => {
+      if (i.r) {
+        const b = ims[j];
+        if (!b) return;
+        const s = (i.fill ? Math.max : Math.min)(i.w / b.width, i.h / b.height),
+          w = b.width * s,
+          v = b.height * s;
+        x.save();
+        x.beginPath();
+        x.rect(i.x, i.y, i.w, i.h);
+        x.clip();
+        x.drawImage(b, i.x + (i.w - w) / 2, i.y + (i.h - v) / 2, w, v);
+        x.restore();
+      } else if (i.line) {
+        x.strokeStyle = '#999';
+        x.lineWidth = 0.6;
+        x.beginPath();
+        x.moveTo(i.line[0], i.line[1]);
+        x.lineTo(i.line[2], i.line[3]);
+        x.stroke();
+      } else {
+        x.fillStyle = rgb(i.c || INK);
+        x.font = `${i.s}px Helvetica, Arial, sans-serif`;
+        x.textAlign = i.a === 'c' ? 'center' : 'left';
+        x.fillText(i.text, i.x, i.y);
+      }
+    });
+    n.textContent = `Page ${at + 1} of ${pages.length}`;
+    c.setAttribute('aria-label', `Preview of page ${at + 1} of ${pages.length}`);
+    nav.style.display = pages.length > 1 ? 'flex' : 'none';
+  };
+  const go = (d) => {
+      const l = layout().pages.length;
+      at = (at + d + l) % l;
+      paint();
+    },
+    nav = h(
+      'div',
+      { style: { alignItems: 'center', justifyContent: 'center', gap: '8px' } },
+      btn('chevron-left', 'Previous page', () => go(-1)),
+      n,
+      btn('chevron-right', 'Next page', () => go(1)),
+    );
+  paint();
+  return { el: h('div', c, nav), paint };
+}
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+function printDlg(rs) {
+  const o = {
+    paper: 'Letter',
+    per: 1,
+    land: false,
+    margin: 36,
+    fill: false,
+    names: false,
+    marks: false,
+    dpi: 300,
+    ...lib.settings.print,
+  };
+  const layout = () => {
     let [W, H] = PAPER[o.paper];
     if (o.land) [W, H] = [H, W];
     const n = o.per;
@@ -591,72 +740,140 @@ function printDlg(rs) {
       gap = n > 1 ? 8 : 0,
       cap = o.names ? 12 : 0,
       cw = (W - 2 * o.margin - gap * (cols - 1)) / cols,
-      chh = (H - 2 * o.margin - gap * (rows - 1)) / rows - cap;
-    const pdf = new PDF();
-    let items = [],
-      k = 0;
-    const res = await batch('Preparing pages', rs, async (r) => {
-      const c = (k % n) % cols,
-        y = Math.floor((k % n) / cols),
-        x0 = o.margin + c * (cw + gap),
-        y0 = o.margin + y * (chh + cap + gap),
-        m = await pdfImg(pdf, r, cw, chh, o.fill, o.dpi);
-      items.push({ ...m, x: x0 + m.dx, y: y0 + m.dy });
-      if (o.names) items.push({ text: r.name, x: x0 + cw / 2, y: y0 + chh + 10, s: 7, a: 'c' });
+      ch = (H - 2 * o.margin - gap * (rows - 1)) / rows - cap,
+      pages = [];
+    rs.forEach((r, k) => {
+      if (k % n === 0) pages.push({ items: [] });
+      const x = o.margin + ((k % n) % cols) * (cw + gap),
+        y = o.margin + Math.floor((k % n) / cols) * (ch + cap + gap),
+        l = pages.at(-1).items;
+      l.push({ r, x, y, w: cw, h: ch, fill: o.fill });
+      if (o.names) l.push({ text: fitText(r.name, 7, cw), x: x + cw / 2, y: y + ch + 10, s: 7, a: 'c' });
       if (o.marks)
-        items.push(
-          ...[
-            [x0, y0],
-            [x0 + cw, y0],
-            [x0, y0 + chh],
-            [x0 + cw, y0 + chh],
-          ].map(([a, b]) => ({ line: [a - 6, b, a + 6, b] })),
-        );
-      k++;
-      if (k % n === 0) {
-        pdf.page(W, H, items);
-        items = [];
-      }
+        for (const a of [x, x + cw]) for (const b of [y, y + ch]) l.push({ line: [a - 6, b, a + 6, b] }, { line: [a, b - 6, a, b + 6] });
     });
-    if (items.length) pdf.page(W, H, items);
-    if (res.done) save('latent-print.pdf', pdf.blob());
-  }
+    return { size: [W, H], pages };
+  };
+  const pv = pagePreview(layout);
+  dialog(
+    `Print ${plural(rs.length, 'photo')}`,
+    [
+      pv.el,
+      h(
+        'div',
+        { onchange: () => pv.paint() },
+        h('p.hint', 'Makes a print-ready PDF. Open it and print from there.'),
+        selF('Paper', o, 'paper', Object.keys(PAPER)),
+        ck('Landscape page', o, 'land'),
+        selF('Photos per page', o, 'per', [1, 2, 4, 6, 9, 12, [20, '20 (contact sheet)'], [30, '30 (contact sheet)']]),
+        selF('Margin', o, 'margin', [
+          [0, 'None'],
+          [18, '¼ inch'],
+          [36, '½ inch'],
+          [72, '1 inch'],
+        ]),
+        selF('Resolution', o, 'dpi', [
+          [150, '150 dpi'],
+          [300, '300 dpi'],
+        ]),
+        ck('Fill each space (crops the photo)', o, 'fill'),
+        ck('File names', o, 'names'),
+        ck('Cut lines', o, 'marks'),
+      ),
+    ],
+    [
+      { label: 'Cancel' },
+      {
+        label: 'Make PDF',
+        primary: true,
+        fn: () => {
+          lib.settings.print = { ...o };
+          saveKV('settings');
+          makePdf('Preparing pages', layout(), o.dpi, 'latent-print.pdf');
+        },
+      },
+    ],
+  );
 }
 function bookDlg(rs) {
   const o = { title: 'Photo book', by: lib.settings.copyright || '', size: '12 × 12 in', style: 'mixed', bg: 'white', caps: true };
-  const t = h('input', {
-      type: 'text',
-      value: o.title,
-      oninput: (e) => {
-        o.title = e.target.value;
-      },
-    }),
-    b = h('input', {
-      type: 'text',
-      value: o.by,
-      oninput: (e) => {
-        o.by = e.target.value;
-      },
-    });
+  const layout = () => {
+    const [W, H] = PAPER[o.size],
+      bg = { white: [1, 1, 1], black: [0.06, 0.06, 0.06], cream: [0.97, 0.95, 0.9] }[o.bg],
+      c = o.bg === 'black' ? [0.9, 0.9, 0.9] : INK,
+      M = W * 0.09,
+      cap = (r, y) => (o.caps && r.title ? [{ text: fitText(r.title, 10, W - 2 * M), x: W / 2, y, s: 10, a: 'c', c }] : []),
+      pages = [
+        {
+          bg,
+          items: [
+            { r: rs[0], x: 0, y: 0, w: W, h: H * 0.78, fill: true },
+            { text: fitText(o.title, 30, W - 2 * M), x: M, y: H * 0.88, s: 30, c },
+            { text: fitText(o.by, 13, W - 2 * M), x: M, y: H * 0.92, s: 13, c },
+          ],
+        },
+      ];
+    for (let i = 1, n = 0; i < rs.length; n++) {
+      const st = o.style === 'mixed' ? ['full', 'framed', 'two'][n % 3] : o.style,
+        r = rs[i];
+      if (st === 'full') pages.push({ bg, items: [{ r, x: 0, y: 0, w: W, h: H, fill: true }] });
+      else if (st === 'two' && i + 1 < rs.length) {
+        const hh = (H - 2.5 * M) / 2 - (o.caps ? 14 : 0),
+          items = [0, 1].flatMap((k) => {
+            const y = M + k * ((H - 2.5 * M) / 2 + M * 0.5);
+            return [{ r: rs[i + k], x: M, y, w: W - 2 * M, h: hh }, ...cap(rs[i + k], y + hh + 13)];
+          });
+        pages.push({ bg, items });
+        i++;
+      } else {
+        const w = W - 2 * M,
+          hh = H - 2.6 * M,
+          a = ((r.w || 3) * r.p.crop.w) / ((r.h || 2) * r.p.crop.h),
+          v = Math.min(hh, w / (r.p.orient % 2 ? 1 / a : a));
+        pages.push({ bg, items: [{ r, x: M, y: M, w, h: hh }, ...cap(r, M + (hh + (r.w ? v : hh)) / 2 + 20)] });
+      }
+      i++;
+    }
+    return { size: [W, H], pages };
+  };
+  const pv = pagePreview(layout),
+    text = (l, k) =>
+      h(
+        'label.fl',
+        l,
+        h('input', {
+          type: 'text',
+          value: o[k],
+          oninput: (e) => {
+            o[k] = e.target.value;
+            pv.paint();
+          },
+        }),
+      );
   dialog(
-    `Book from ${rs.length} photos`,
+    `Book from ${plural(rs.length, 'photo')}`,
     [
-      h('p.hint', 'The first photo becomes the cover. You get a PDF that photo-book printers accept.'),
-      h('label.fl', 'Title', t),
-      h('label.fl', 'By', b),
-      selF('Page size', o, 'size', ['12 × 12 in', 'A4', 'Letter', '8 × 10 in']),
-      selF('Layout', o, 'style', [
-        ['mixed', 'Mixed'],
-        ['full', 'One photo to the edge'],
-        ['framed', 'One framed photo'],
-        ['two', 'Two per page'],
-      ]),
-      selF('Paper color', o, 'bg', [
-        ['white', 'White'],
-        ['black', 'Black'],
-        ['cream', 'Cream'],
-      ]),
-      ck('Captions from photo titles', o, 'caps'),
+      pv.el,
+      h(
+        'div',
+        { onchange: () => pv.paint() },
+        h('p.hint', 'The first photo becomes the cover. You get a PDF you can print or send to a photo-book printer.'),
+        text('Title', 'title'),
+        text('By', 'by'),
+        selF('Page size', o, 'size', ['12 × 12 in', 'A4', 'Letter', '8 × 10 in']),
+        selF('Layout', o, 'style', [
+          ['mixed', 'Mixed'],
+          ['full', 'One photo to the edge'],
+          ['framed', 'One framed photo'],
+          ['two', 'Two per page'],
+        ]),
+        selF('Paper color', o, 'bg', [
+          ['white', 'White'],
+          ['black', 'Black'],
+          ['cream', 'Cream'],
+        ]),
+        ck('Captions from photo titles', o, 'caps'),
+      ),
     ],
     [
       { label: 'Cancel' },
@@ -664,60 +881,17 @@ function bookDlg(rs) {
         label: 'Make book',
         primary: true,
         fn: () => {
-          run();
+          makePdf('Laying out the book', layout(), 250, fileName(o.title, 'book') + '.pdf');
         },
       },
     ],
   );
-  async function run() {
-    const [W, H] = PAPER[o.size],
-      pdf = new PDF(),
-      bg = { white: [1, 1, 1], black: [0.06, 0.06, 0.06], cream: [0.97, 0.95, 0.9] }[o.bg],
-      ink = o.bg === 'black' ? [0.9, 0.9, 0.9] : [0.15, 0.15, 0.15],
-      M = W * 0.09;
-    const cap = (r, x, y) => (o.caps && r.title ? [{ text: r.title, x, y, s: 10, a: 'c', c: ink }] : []);
-    const c = await pdfImg(pdf, rs[0], W, H * 0.78, true, 250);
-    pdf.page(
-      W,
-      H,
-      [
-        { ...c, x: 0, y: 0 },
-        { text: o.title, x: M, y: H * 0.88, s: 30, c: ink },
-        { text: o.by, x: M, y: H * 0.92, s: 13, c: ink },
-      ],
-      bg,
-    );
-    const q = rs.slice(1);
-    let i = 0,
-      n = 0;
-    const units = [];
-    while (i < q.length) {
-      const st = o.style === 'mixed' ? ['full', 'framed', 'two'][n % 3] : o.style;
-      const k = st === 'two' && q.length - i > 1 ? 2 : 1;
-      units.push([st === 'two' && k === 1 ? 'framed' : st, q.slice(i, i + k)]);
-      i += k;
-      n++;
-    }
-    await batch('Laying out the book', units, async ([st, l]) => {
-      if (st === 'full') {
-        const m = await pdfImg(pdf, l[0], W, H, true, 250);
-        pdf.page(W, H, [{ ...m, x: 0, y: 0 }], bg);
-      } else if (st === 'framed') {
-        const m = await pdfImg(pdf, l[0], W - 2 * M, H - 2.6 * M, false, 250);
-        pdf.page(W, H, [{ ...m, x: M + m.dx, y: M + m.dy }, ...cap(l[0], W / 2, M + m.dy + m.h + 20)], bg);
-      } else {
-        const hh = (H - 2.5 * M) / 2,
-          its = [];
-        for (let k = 0; k < 2; k++) {
-          const m = await pdfImg(pdf, l[k], W - 2 * M, hh, false, 250);
-          its.push({ ...m, x: M + m.dx, y: M + k * (hh + M * 0.5) + m.dy });
-        }
-        pdf.page(W, H, its, bg);
-      }
-    });
-    save((o.title.replace(/[^\w -]+/g, '') || 'book') + '.pdf', pdf.blob());
-  }
 }
+const fileName = (t, or) =>
+  t
+    .replace(/[\\/:*?"<>|\x00-\x1f]+/g, '-')
+    .trim()
+    .slice(0, 80) || or;
 
 // ---------- web gallery ----------
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -777,7 +951,7 @@ function galleryDlg(rs) {
         f.onload = () => r(f.result);
         f.readAsDataURL(b);
       });
-    await batch('Building gallery', rs, async (r) => {
+    const each = async (r) => {
       const c = await renderCanvas(r, o.px),
         s = Math.min(1, 700 / Math.max(c.width, c.height)),
         t = canvas(c.width * s, c.height * s);
@@ -792,13 +966,16 @@ function galleryDlg(rs) {
         b = await b64(sm);
       } else files.push([a, big], [b, sm]);
       it.push({ a, b, w: c.width, h: c.height, t: r.title || '', c: r.caption || '' });
-    });
-    if (!it.length) return;
-    const D = o.theme === 'dark';
-    const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(o.title)}</title><style>*{box-sizing:border-box}body{margin:0;background:${D ? '#151516' : '#fafafa'};color:${D ? '#eee' : '#222'};font:16px/1.5 system-ui,sans-serif}h1{font-weight:600;font-size:clamp(24px,5vw,40px);margin:0;padding:8vh 16px 4vh;max-width:1600px}main{display:flex;flex-wrap:wrap;gap:6px;padding:0 6px 10vh}main a{flex:var(--r) 1 calc(var(--r)*260px);display:block;position:relative}main img{width:100%;height:100%;object-fit:cover;display:block}dialog{border:0;padding:0;background:#000e;width:100vw;height:100dvh;max-width:none;max-height:none;color:#eee}dialog img{width:100%;height:calc(100% - 64px);object-fit:contain}dialog p{margin:0;height:64px;display:flex;align-items:center;gap:16px;padding:0 16px}dialog p span{flex:1}button,dialog a{background:none;border:0;color:inherit;font:inherit;padding:10px;cursor:pointer}</style></head><body><h1>${esc(o.title)}</h1><main>${it.map((x, i) => `<a href="${x.a}" data-i="${i}" style="--r:${(x.w / x.h).toFixed(3)};aspect-ratio:${x.w}/${x.h}"><img src="${x.b}" alt="${esc(x.t)}" loading="lazy"></a>`).join('')}</main><dialog><img alt=""><p><span></span>${o.dl ? '<a download>Download</a>' : ''}<button data-d="-1">Previous</button><button data-d="1">Next</button><button data-d="0">Close</button></p></dialog><script>const A=[...document.querySelectorAll('main a')],T=${JSON.stringify(it.map((x) => [x.t, x.c].filter(Boolean).join('. '))).replace(/</g, '\\u003c')},d=document.querySelector('dialog');let i=0;function s(n){i=(n+A.length)%A.length;d.querySelector('img').src=A[i].href;d.querySelector('span').textContent=T[i];const l=d.querySelector('a');if(l)l.href=A[i].href;d.open||d.showModal()}A.forEach((a,n)=>a.onclick=e=>{e.preventDefault();s(n)});d.onclick=e=>{const v=e.target.dataset.d;v==='0'?d.close():v&&s(i+ +v)};addEventListener('keydown',e=>{if(d.open)e.key==='ArrowRight'?s(i+1):e.key==='ArrowLeft'&&s(i-1)})</script></body></html>`;
-    const f = new Blob([html], { type: 'text/html' });
-    if (o.one) save((o.title.replace(/[^\w -]+/g, '') || 'gallery') + '.html', f);
-    else saveAll([['index.html', f], ...files], o.title.replace(/[^\w -]+/g, '') || 'gallery');
+    };
+    await batch('Building gallery', rs, each, (res) => res.stopped || finish());
+    function finish() {
+      if (!it.length) return;
+      const D = o.theme === 'dark';
+      const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(o.title)}</title><style>*{box-sizing:border-box}body{margin:0;background:${D ? '#151516' : '#fafafa'};color:${D ? '#eee' : '#222'};font:16px/1.5 system-ui,sans-serif}h1{font-weight:600;font-size:clamp(24px,5vw,40px);margin:0;padding:8vh 16px 4vh;max-width:1600px}main{display:flex;flex-wrap:wrap;gap:6px;padding:0 6px 10vh}main a{flex:var(--r) 1 calc(var(--r)*260px);display:block;position:relative}main img{width:100%;height:100%;object-fit:cover;display:block}dialog{border:0;padding:0;background:#000e;width:100vw;height:100dvh;max-width:none;max-height:none;color:#eee}dialog img{width:100%;height:calc(100% - 64px);object-fit:contain}dialog p{margin:0;height:64px;display:flex;align-items:center;gap:16px;padding:0 16px}dialog p span{flex:1}button,dialog a{background:none;border:0;color:inherit;font:inherit;padding:10px;cursor:pointer}</style></head><body><h1>${esc(o.title)}</h1><main>${it.map((x, i) => `<a href="${x.a}" data-i="${i}" style="--r:${(x.w / x.h).toFixed(3)};aspect-ratio:${x.w}/${x.h}"><img src="${x.b}" alt="${esc(x.t)}" loading="lazy"></a>`).join('')}</main><dialog><img alt=""><p><span></span>${o.dl ? '<a download>Download</a>' : ''}<button data-d="-1">Previous</button><button data-d="1">Next</button><button data-d="0">Close</button></p></dialog><script>const A=[...document.querySelectorAll('main a')],T=${JSON.stringify(it.map((x) => [x.t, x.c].filter(Boolean).join('. '))).replace(/</g, '\\u003c')},d=document.querySelector('dialog');let i=0;function s(n){i=(n+A.length)%A.length;d.querySelector('img').src=A[i].href;d.querySelector('span').textContent=T[i];const l=d.querySelector('a');if(l)l.href=A[i].href;d.open||d.showModal()}A.forEach((a,n)=>a.onclick=e=>{e.preventDefault();s(n)});d.onclick=e=>{const v=e.target.dataset.d;v==='0'?d.close():v&&s(i+ +v)};addEventListener('keydown',e=>{if(d.open)e.key==='ArrowRight'?s(i+1):e.key==='ArrowLeft'&&s(i-1)})</script></body></html>`;
+      const f = new Blob([html], { type: 'text/html' });
+      if (o.one) save(fileName(o.title, 'gallery') + '.html', f);
+      else saveAll([['index.html', f], ...files], fileName(o.title, 'gallery'));
+    }
   }
 }
 export function outputs() {
