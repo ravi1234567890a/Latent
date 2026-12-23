@@ -73,8 +73,21 @@ export function observationsCSV(p){
 }
 export const safeName=n=>String(n||'source').normalize('NFKD').replace(/[^\w.-]+/g,'_').replace(/^\./g,'_').replace(/\.\./g,'_').slice(0,120)||'source';
 export function spatialAnnotations(p){
-  return {schema:'https://latent.studio/schemas/spatial-annotations/1.0',coordinateSystem:'image-pixel-origin-top-left',coordinateNote:'Coordinates are pixels in the unmodified source image. They are not geographic coordinates.',
-    sources:(p.assets||[]).filter(a=>a.kind==='image').map(s=>({id:s.id,name:s.name,sha256:s.sha256,width:s.width,height:s.height,annotations:(p.annotations||[]).filter(a=>a.assetId===s.id&&a.kind==='spatial').map(a=>({id:a.id,code:a.code,label:a.label,observer:a.observer,note:a.note,geometry:a.geometry,measurement:a.measurement,createdAt:a.createdAt}))}))};
+  return {
+    schema:'https://latent.studio/schemas/spatial-annotations/1.0',
+    coordinateSystem:'source-pixel-origin-top-left',
+    coordinateNote:'Geometry is exported in source pixels, with normalized source coordinates preserved separately. Coordinates are not geographic.',
+    sources:(p.assets||[]).filter(s=>s.kind==='image'||s.kind==='video').map(s=>({
+      id:s.id,name:s.name,kind:s.kind,sha256:s.sha256,width:s.width,height:s.height,
+      annotations:(p.annotations||[]).filter(a=>a.assetId===s.id&&a.kind==='spatial').map(a=>{
+        const g=a.geometry,w=s.width||0,h=s.height||0;
+        const px=g?.type==='point'?{type:'Point',x:g.x*w,y:g.y*h}
+          :g?.type==='line'?{type:'LineString',points:g.points.map(q=>[q[0]*w,q[1]*h])}
+          :g?.type==='rect'?{type:'Rectangle',x:g.x*w,y:g.y*h,width:g.w*w,height:g.h*h}:null;
+        return {id:a.id,code:a.code,label:a.label,observer:a.observer,note:a.note,geometryNormalized:g,geometryPixels:px,frameMs:a.frameMs,measurement:a.measurement,createdAt:a.createdAt};
+      })
+    }))
+  };
 }
 const xml=s=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&apos;');
 export function toEAF(p,asset){
