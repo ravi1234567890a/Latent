@@ -24,6 +24,7 @@
     <aside class="left-panel panel">
       <section class="panel-section">
         <div class="section-heading"><div><span class="eyebrow">WORKSPACE</span><h2>Study record</h2></div><button id="saveStudy" class="icon-button" title="Save study metadata" disabled>Save</button></div>
+        <label>Open saved study<select id="studyPicker"><option value="">No saved studies</option></select></label>
         <label>Study title<input id="studyTitle" placeholder="e.g. Field observations — transect 04"></label>
         <div class="two-col">
           <label>Discipline<input id="discipline" placeholder="Ecology, materials…"></label>
@@ -111,6 +112,8 @@
     <div class="audit-row"><span><b>Append-only activity log</b> <span id="auditCount" class="muted">0 events</span></span><details><summary>View provenance events</summary><pre id="auditLog"></pre></details></div>
   </footer>
 
+
+  <dialog id="studyDialog" class="study-dialog"><form id="studyForm" method="dialog"><div class="section-heading"><div><span class="eyebrow">NEW WORKSPACE</span><h2>Create research study</h2></div><button type="button" id="closeStudyDialog" class="icon-button">Close</button></div><label>Study title<input id="newStudyTitle" required maxlength="140" placeholder="Study or project title"></label><label>Discipline<input id="newStudyDiscipline" placeholder="e.g. Ecology, materials science, linguistics"></label><label>Researcher / observer<input id="newStudyResearcher" placeholder="Name or study alias"></label><div class="dialog-actions"><button type="button" id="cancelStudy" class="button">Cancel</button><button type="submit" class="button primary">Create study</button></div></form></dialog>
   <input id="fileInput" type="file" accept="image/*,video/*" multiple hidden>
   <input id="projectImport" type="file" accept=".json,application/json" hidden>
   <div id="toast" role="status" aria-live="polite"></div>
