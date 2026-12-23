@@ -70,8 +70,10 @@ test('spatial export explicitly identifies pixel coordinates, not geographic coo
   project.assets.push({ id: 'i1', name: 'sample.png', sha256: 'def456', width: 120, height: 80, kind: 'image' });
   project.annotations.push({ id: 'p1', assetId: 'i1', kind: 'spatial', code: 'anomaly', geometry: { type: 'point', x: 0.5, y: 0.25 } });
   const output = spatialAnnotations(project);
-  assert.equal(output.coordinateSystem, 'image-pixel-origin-top-left');
+  assert.equal(output.coordinateSystem, 'source-pixel-origin-top-left');
   assert.match(output.coordinateNote, /not geographic/);
+  assert.equal(output.sources[0].annotations[0].geometryPixels.x, 60);
+  assert.equal(output.sources[0].annotations[0].geometryPixels.y, 20);
 });
 
 test('RO-Crate export includes hashed original sources and research sidecars', async () => {
@@ -93,4 +95,5 @@ test('RO-Crate export includes hashed original sources and research sidecars', a
   const crate = JSON.parse(await files.find(x => x.name === 'ro-crate-metadata.json').blob.text());
   assert.equal(crate['@context'], 'https://w3id.org/ro/crate/1.1/context');
   assert.ok(crate['@graph'].some(x => x['@id'] === 'study.json' && x.sha256));
+  await assert.rejects(buildCrateFiles(project, new Map([['i1', new Blob(['changed-source-bytes'], { type: 'image/png' })]])), /integrity verification failed/);
 });
