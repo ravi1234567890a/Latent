@@ -1,6 +1,6 @@
 # Latent
 
-A free photo and video studio that runs entirely in the browser. The Photo side covers the jobs people use Lightroom for. The Video side is a timeline editor for the jobs people use Premiere Pro for, and has its own [README](video/README.md).
+A free photo and video studio that runs entirely in the browser. The Photo side covers the jobs people use Lightroom for. The Video side is a timeline editor for the jobs people use Premiere Pro for, and has its own [README](video/README.md). Research Desk adds source provenance, coded observations, calibrated image measurements, time-coded video events, and RO-Crate exports; see [research/README.md](research/README.md).
 
 There is no build step and no server code. It is plain JavaScript modules, WebGL shaders and AI models that run on your own device.
 
@@ -48,6 +48,7 @@ Under Settings > AI you can add your own Google, OpenAI or Anthropic key for gen
 | `js/ai.js`, `js/heal.js`, `js/merge.js` | Masks, removal, merges |
 | `js/decode.js`, `js/export.js` | File import and export |
 | `models/`, `looks/` | AI models and film looks, stored as base64 JSON |
+| `research/` | Research Desk application, provenance core, exports, and tests |
 | `data/`, `photos/`, `vendor/`, `fonts/` | Lens and map data, sample photos, libraries, typeface |
 
 To work on the code, read [CONTRIBUTING.md](CONTRIBUTING.md). Credits and licences for third-party material are in [CREDITS.md](CREDITS.md).

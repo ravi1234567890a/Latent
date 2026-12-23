@@ -1,0 +1,31 @@
+name: Research Desk checks
+
+on:
+  push:
+    paths:
+      - "research/**"
+      - "js/main.js"
+      - "README.md"
+      - ".github/workflows/research-checks.yml"
+  pull_request:
+    paths:
+      - "research/**"
+      - "js/main.js"
+      - "README.md"
+      - ".github/workflows/research-checks.yml"
+
+jobs:
+  research-desk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check research module syntax
+        run: |
+          node --experimental-default-type=module --check research/core.js
+          node --experimental-default-type=module --check research/app.js
+          node --check research/tests/core.test.mjs
+      - name: Test research integrity and export core
+        run: node --experimental-default-type=module --test research/tests/core.test.mjs

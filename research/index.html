@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#13171d">
+  <meta name="description" content="A local-first research workspace for traceable photo and video observations, measurements, coding, and reproducible exports.">
+  <title>Latent Research Desk</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="../index.html" aria-label="Latent home"><span class="brand-mark">L</span><span>LATENT <small>RESEARCH DESK</small></span></a>
+    <div class="top-meta"><span class="local-pill"><i></i> Local-first</span><span id="saveStatus" class="muted">No study open</span></div>
+    <div class="top-actions">
+      <button id="newStudy" class="button">New study</button>
+      <button id="importMedia" class="button primary" disabled>Import sources</button>
+      <button id="exportCrate" class="button" disabled>Export research crate</button>
+    </div>
+  </header>
+
+  <main class="app-grid">
+    <aside class="left-panel panel">
+      <section class="panel-section">
+        <div class="section-heading"><div><span class="eyebrow">WORKSPACE</span><h2>Study record</h2></div><button id="saveStudy" class="icon-button" title="Save study metadata" disabled>Save</button></div>
+        <label>Open saved study<select id="studyPicker"><option value="">No saved studies</option></select></label>
+        <label>Study title<input id="studyTitle" placeholder="e.g. Field observations — transect 04"></label>
+        <div class="two-col">
+          <label>Discipline<input id="discipline" placeholder="Ecology, materials…"></label>
+          <label>Researcher / observer<input id="researcher" placeholder="Name or study alias"></label>
+        </div>
+        <label>Institution / group<input id="institution" placeholder="Optional"></label>
+        <div class="two-col">
+          <label>Protocol ID<input id="protocolId" placeholder="Protocol reference"></label>
+          <label>Ethics reference<input id="ethicsReference" placeholder="Approval reference"></label>
+        </div>
+        <label>Study description<textarea id="studyDescription" rows="3" placeholder="Research question, scope, and context"></textarea></label>
+        <label>Methods and acquisition notes<textarea id="methods" rows="4" placeholder="Describe acquisition conditions, instruments, settings, and analysis methods."></textarea></label>
+        <p class="small-note">Use study IDs rather than participant names or other identifying information. This workspace is not a regulated clinical-record system.</p>
+      </section>
+      <section class="panel-section source-section">
+        <div class="section-heading"><div><span class="eyebrow">EVIDENCE</span><h2>Source material</h2></div><span id="assetCount" class="count">0</span></div>
+        <button id="addSource" class="drop-target" disabled><span class="plus">＋</span><span><b>Add photographs or recordings</b><small>Original files are retained unchanged and hashed on import.</small></span></button>
+        <div id="assetList" class="asset-list"><p class="empty-text">Create a study to start collecting sources.</p></div>
+      </section>
+    </aside>
+
+    <section class="center-panel">
+      <div class="viewer-header">
+        <div class="viewer-title"><span class="eyebrow">SOURCE REVIEW</span><h1 id="sourceTitle">Research workspace</h1><p id="sourceMeta" class="muted">Create a study, then import source material.</p></div>
+        <div class="viewer-tools" role="group" aria-label="Annotation tools">
+          <button data-tool="select" class="tool active" title="Select">Select</button>
+          <button data-tool="point" class="tool" disabled title="Mark a point">Point</button>
+          <button data-tool="line" class="tool" disabled title="Measure a line">Line</button>
+          <button data-tool="rect" class="tool" disabled title="Mark a rectangular region">Rectangle</button>
+          <button data-tool="polygon" class="tool" disabled title="Draw a polygonal region">Polygon</button>
+          <button id="finishPolygon" class="tool" hidden disabled type="button">Close polygon</button>
+          <button data-tool="event" class="tool" disabled title="Create a time-coded event">Event</button>
+        </div>
+      </div>
+      <div id="stage" class="stage">
+        <div id="stageEmpty" class="stage-empty"><div class="empty-symbol">⌁</div><h2>Build an evidence record</h2><p>Import original photographs or recordings. Mark spatial observations, time-coded events, and calibrated measurements without altering the source.</p><button id="emptyImport" class="button primary" disabled>Import source material</button></div>
+        <div id="mediaFrame" class="media-frame" hidden>
+          <img id="imageView" alt="Selected research source" hidden>
+          <video id="videoView" controls playsinline preload="metadata" hidden></video>
+          <svg id="annotationLayer" role="img" aria-label="Source annotation overlay"></svg>
+        </div>
+      </div>
+      <div class="viewer-footer">
+        <div class="source-facts" id="sourceFacts">No source selected</div>
+        <div class="viewer-controls">
+          <label class="inline-field">Calibration distance<input id="calibrationLength" type="number" min="0.000001" step="any" placeholder="Known length"></label>
+          <label class="inline-field">Unit<select id="calibrationUnit"><option>mm</option><option>cm</option><option>µm</option><option>m</option><option>in</option><option>ft</option></select></label>
+          <button id="calibrate" class="button" disabled>Calibrate from line</button>
+        </div>
+      </div>
+      <div class="event-bar" id="eventBar" hidden>
+        <div><b>Time-coded observation</b><span id="eventTime" class="muted">00:00.000</span></div>
+        <div class="row-actions"><button id="markStart" class="button">Set start at playhead</button><button id="markEnd" class="button">Set end at playhead</button></div>
+      </div>
+      <div id="drawHint" class="draw-hint" hidden></div>
+    </section>
+
+    <aside class="right-panel panel">
+      <section class="panel-section">
+        <div class="section-heading"><div><span class="eyebrow">CODING SCHEME</span><h2>Observation codes</h2></div></div>
+        <div id="codebook" class="codebook"></div>
+        <form id="addCodeForm" class="add-code-form">
+          <input id="newCode" placeholder="Code name" aria-label="New observation code" maxlength="28" required>
+          <button class="button" type="submit">Add code</button>
+        </form>
+      </section>
+      <section class="panel-section annotation-form-section">
+        <div class="section-heading"><div><span class="eyebrow">DATA ENTRY</span><h2>Record observation</h2></div></div>
+        <label>Code<select id="annotationCode" disabled></select></label>
+        <label>Label<input id="annotationLabel" placeholder="Short, descriptive label" disabled></label>
+        <label>Observer<input id="annotationObserver" placeholder="Observer ID" disabled></label>
+        <label>Note<textarea id="annotationNote" rows="4" placeholder="Describe what is visible or audible; separate observation from interpretation." disabled></textarea></label>
+        <div id="pendingSummary" class="pending-summary">Choose Point, Line, or Region and mark the source. For a video event, set start and end times.</div>
+        <button id="saveAnnotation" class="button primary full" disabled>Save observation</button>
+        <button id="clearPending" class="text-button full" disabled>Clear draft</button>
+      </section>
+      <section class="panel-section">
+        <div class="section-heading"><div><span class="eyebrow">TRACEABILITY</span><h2>Source integrity</h2></div></div>
+        <div id="integrity" class="integrity empty-text">Import a source to calculate its SHA-256 digest.</div>
+      </section>
+    </aside>
+  </main>
+
+  <footer class="bottom-panel">
+    <div class="bottom-heading"><div><span class="eyebrow">OBSERVATION REGISTER</span><h2>Study annotations <span id="annotationCount" class="count">0</span></h2></div><div class="register-actions"><button id="exportCSV" class="button" disabled>CSV</button><button id="exportEAF" class="button" disabled>ELAN EAF</button><button id="exportJSON" class="button" disabled>JSON</button></div></div>
+    <div id="annotationList" class="annotation-list"><p class="empty-text">Observations will appear here with source links, observer IDs, timestamps, and measurements.</p></div>
+    <div class="audit-row"><span><b>Append-only activity log</b> <span id="auditCount" class="muted">0 events</span></span><details><summary>View provenance events</summary><pre id="auditLog"></pre></details></div>
+  </footer>
+
+
+  <dialog id="studyDialog" class="study-dialog"><form id="studyForm" method="dialog"><div class="section-heading"><div><span class="eyebrow">NEW WORKSPACE</span><h2>Create research study</h2></div><button type="button" id="closeStudyDialog" class="icon-button">Close</button></div><label>Study title<input id="newStudyTitle" required maxlength="140" placeholder="Study or project title"></label><label>Discipline<input id="newStudyDiscipline" placeholder="e.g. Ecology, materials science, linguistics"></label><label>Researcher / observer<input id="newStudyResearcher" placeholder="Name or study alias"></label><div class="dialog-actions"><button type="button" id="cancelStudy" class="button">Cancel</button><button type="submit" class="button primary">Create study</button></div></form></dialog>
+  <input id="fileInput" type="file" accept="image/*,video/*" multiple hidden>
+  <input id="projectImport" type="file" accept=".json,application/json" hidden>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
