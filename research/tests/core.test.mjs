@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  appendAudit, buildCrateFiles, createProject, hashBlob, measurementFor,
+  analysisSummary, appendAudit, buildCrateFiles, createProject, hashBlob, measurementFor,
   observationsCSV, spatialAnnotations, toEAF, validateProject
 } from '../core.js';
 
@@ -91,9 +91,56 @@ test('RO-Crate export includes hashed original sources and research sidecars', a
   assert.ok(names.includes('observations.csv'));
   assert.ok(names.includes('spatial-annotations.json'));
   assert.ok(names.includes('provenance.jsonl'));
+  assert.ok(names.includes('analysis-summary.json'));
   assert.ok(names.some(x => x.startsWith('assets/i1-')));
   const crate = JSON.parse(await files.find(x => x.name === 'ro-crate-metadata.json').blob.text());
   assert.equal(crate['@context'], 'https://w3id.org/ro/crate/1.1/context');
   assert.ok(crate['@graph'].some(x => x['@id'] === 'study.json' && x.sha256));
   await assert.rejects(buildCrateFiles(project, new Map([['i1', new Blob(['changed-source-bytes'], { type: 'image/png' })]])), /integrity verification failed/);
+});
+
+test('calibrated polygon area uses the shoelace formula in source pixels', () => {
+  const asset = { width: 100, height: 100 };
+  const polygon = { type: 'polygon', points: [[0.1, 0.1], [0.5, 0.1], [0.5, 0.4], [0.1, 0.4]] };
+  const px = measurementFor({ geometry: polygon }, asset, null);
+  assert.equal(px.areaPx, 1200);
+  assert.equal(px.unit, 'px²');
+  const calibrated = measurementFor({ geometry: polygon }, asset, { pixelsPerUnit: 10, unit: 'mm' });
+  assert.equal(calibrated.value, 12);
+  assert.equal(calibrated.unit, 'mm²');
+});
+
+test('validation rejects malformed polygons, invalid codes and duplicate IDs', () => {
+  const project = createProject({ name: 'Strict validation' });
+  project.assets.push({ id: 'a1', name: 'sample.png', kind: 'image', sha256: 'a'.repeat(64), size: 1 });
+  project.annotations.push({ id: 'bad', assetId: 'a1', kind: 'spatial', code: 'not-in-codebook', geometry: { type: 'polygon', points: [[0,0],[1,1]] } });
+  project.annotations.push({ id: 'bad', assetId: 'a1', kind: 'spatial', code: 'observation', geometry: { type: 'point', x: 0.5, y: 0.5 } });
+  const errors = validateProject(project);
+  assert.ok(errors.some(x => x.includes('invalid or unsupported geometry')));
+  assert.ok(errors.some(x => x.includes('unknown code')));
+  assert.ok(errors.some(x => x.includes('Duplicate annotation ID')));
+});
+
+test('analysis summary contains descriptive counts and documents interval semantics', () => {
+  const project = createProject({ name: 'Summary test' });
+  project.assets.push({ id: 'v1', name: 'clip.mp4', kind: 'video', duration: 10 });
+  project.annotations.push(
+    { id: 'e1', assetId: 'v1', kind: 'event', code: 'observation', observer: 'coder-A', startMs: 1000, endMs: 3000 },
+    { id: 'e2', assetId: 'v1', kind: 'event', code: 'observation', observer: 'coder-B', startMs: 2000, endMs: 4000 },
+    { id: 'e3', assetId: 'v1', kind: 'spatial', code: 'anomaly', observer: 'coder-A', geometry: { type: 'point', x: 0.2, y: 0.3 } }
+  );
+  const summary = analysisSummary(project);
+  assert.equal(summary.annotationCount, 3);
+  assert.equal(summary.countsByObserver['coder-A'], 2);
+  assert.equal(summary.countsByCode.observation, 2);
+  assert.equal(summary.summedEventDurationMs, 4000);
+  assert.match(summary.eventDurationNote, /overlapping events are counted independently/);
+});
+
+test('polygon geometry exports as source-pixel coordinates', () => {
+  const project = createProject({ name: 'Polygon export' });
+  project.assets.push({ id: 'i1', name: 'sample.png', kind: 'image', width: 200, height: 100 });
+  project.annotations.push({ id: 'p1', assetId: 'i1', kind: 'spatial', code: 'observation', geometry: { type: 'polygon', points: [[0,0],[1,0],[1,1],[0,1]] } });
+  const output = spatialAnnotations(project);
+  assert.deepEqual(output.sources[0].annotations[0].geometryPixels, { type: 'Polygon', points: [[0,0],[200,0],[200,100],[0,100]] });
 });
