@@ -67,8 +67,8 @@ export function measurementFor(a,asset,cal){
 }
 const cell=v=>{const s=v==null?'':typeof v==='object'?JSON.stringify(v):String(v);return /[",\r\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s;};
 export function observationsCSV(p){
-  const rows=[['annotation_id','source_id','source_filename','source_sha256','kind','code','label','observer','start_ms','end_ms','geometry_json','measurement_json','note','created_at']];
-  for(const a of p.annotations||[]){const s=p.assets.find(x=>x.id===a.assetId);rows.push([a.id,a.assetId,s?.name,s?.sha256,a.kind,a.code,a.label,a.observer,a.startMs,a.endMs,a.geometry,a.measurement,a.note,a.createdAt]);}
+  const rows=[['annotation_id','source_id','source_filename','source_sha256','kind','code','label','observer','start_ms','end_ms','frame_ms','geometry_json','measurement_json','note','created_at']];
+  for(const a of p.annotations||[]){const s=p.assets.find(x=>x.id===a.assetId);rows.push([a.id,a.assetId,s?.name,s?.sha256,a.kind,a.code,a.label,a.observer,a.startMs,a.endMs,a.frameMs,a.geometry,a.measurement,a.note,a.createdAt]);}
   return rows.map(r=>r.map(cell).join(',')).join('\r\n')+'\r\n';
 }
 export const safeName=n=>String(n||'source').normalize('NFKD').replace(/[^\w.-]+/g,'_').replace(/^\./g,'_').replace(/\.\./g,'_').slice(0,120)||'source';
