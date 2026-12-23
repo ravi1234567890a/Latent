@@ -12,7 +12,7 @@ From the Latent home workspace, choose **Research**. You can also serve the repo
 
 - Study metadata: title, discipline, researcher/observer, institution, protocol reference, ethics reference, description, and methods.
 - Original source files: local copies of imported photo/video files, file metadata, import time, and a streamed SHA-256 digest.
-- Spatial observations: point, line, and rectangular-region annotations in normalized source-image coordinates.
+- Spatial observations: point, line, rectangular-region, and polygon annotations in normalized source-image coordinates. Polygon regions support calibrated area measurements.
 - Video observations: time-bounded coded events and spatial observations attached to a video playhead timestamp.
 - Calibration: a user-drawn reference line, known distance, and unit for per-image pixel-to-unit conversion.
 - Observer-coded registers: customizable codebook, observer IDs, labels, and free-text notes.
@@ -27,6 +27,7 @@ On browsers that support the File System Access API, **Export research crate** w
 - ro-crate-metadata.json — RO-Crate 1.1 JSON-LD metadata.
 - study.json and annotations.json — project metadata and structured records.
 - observations.csv — analysis-friendly tabular data, including source hash, observer, event times, video-frame time, geometry, and measurement.
+- analysis-summary.json — descriptive counts by code, observer, annotation kind, geometry, and source, plus summed coded-event duration (overlaps counted independently).
 - spatial-annotations.json — image-space geometry expressed in source pixels, with an explicit pixel coordinate-system declaration.
 - provenance.jsonl — one audit event per line.
 - assets/ — unchanged original source files.
@@ -49,7 +50,7 @@ For video, spatial notes store the media element's current playhead time in mill
 - Browser IndexedDB is not encrypted storage. Keep sensitive or identifying participant data out of this workspace; use study IDs and follow your institution's approved data-management process.
 - Editing, denoising, segmentation, or generative alteration of evidence should never be represented as an original observation. This workspace records annotations separately and does not silently apply image edits.
 - The research workspace currently focuses on ordinary browser-readable images and videos. It is not yet a microscopy/whole-slide platform and does not claim support for OME-TIFF metadata, Z-stacks, CZI/ND2 acquisition metadata, DICOM, NIfTI, hyperspectral cubes, or gigapixel pyramids.
-- It does not yet implement inter-rater reliability statistics, blinded coding, multi-user review, uncertainty propagation, instrument-specific calibration, or domain-validated analysis pipelines.
+- It does not yet implement inter-rater reliability statistics, blinded coding, multi-user review, uncertainty propagation, instrument-specific calibration, or domain-validated analysis pipelines. Polygon area is a planar pixel-space estimate and inherits the same scale and image-geometry assumptions as rectangular area.
 
 ## Interoperability and scope
 
