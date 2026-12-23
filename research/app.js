@@ -74,9 +74,6 @@ function exportEAF(){if(!project)return;const videos=project.assets.filter(a=>a.
 function exportJSON(){if(!project)return;downloadBlob(new Blob([JSON.stringify(project,null,2)],{type:'application/json'}),'latent-research-study.json');appendAudit(project,'study-json-exported',project.id,{});persist().then(renderAudit);}
 function renderEventButtons(){const t=el.video.currentTime*1000;el.eventTime.textContent=timeText(t);el.markStart.textContent=draftEvent&&Number.isFinite(draftEvent.startMs)?'Start '+timeText(draftEvent.startMs):'Set start at playhead';el.markEnd.textContent=draftEvent&&Number.isFinite(draftEvent.endMs)?'End '+timeText(draftEvent.endMs):'Set end at playhead';}
 function setEventTime(which){if(activeAsset?.kind!=='video')return;draftEvent||={};draftEvent[which]=Math.round(el.video.currentTime*1000);if(Number.isFinite(draftEvent.startMs)&&Number.isFinite(draftEvent.endMs)&&draftEvent.endMs<draftEvent.startMs){const t=draftEvent.startMs;draftEvent.startMs=draftEvent.endMs;draftEvent.endMs=t;}setTool('event');updatePending();renderEventButtons();}
-function onPointerDown(e){if(!activeAsset||!['point','line','rect','calibrate'].includes(tool))return;e.preventDefault();const p=coord(e);if(tool==='point'){draftGeometry=makeGeometry(p,p);renderOverlay();updatePending();return;}dragStart=p;el.svg.setPointerCapture?.(e.pointerId);}
-function onPointerMove(e){if(!dragStart)return;previewShape=makeGeometry(dragStart,coord(e));renderOverlay();}
-function onPointerUp(e){if(!dragStart)return;draftGeometry=makeGeometry(dragStart,coord(e));dragStart=null;previewShape=null;if(tool==='calibrate'){completeCalibration(draftGeometry).catch(e=>notify(e.message));return;}renderOverlay();updatePending();}
 function onResize(){if(!activeAsset)return;const s=sourceSize();fitFrame(s.w,s.h);}
 
 el.newStudy.addEventListener('click',showDialog);
