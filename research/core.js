@@ -83,7 +83,7 @@ export function toEAF(p,asset){
   const slots=times.map((t,i)=>'<TIME_SLOT TIME_SLOT_ID="ts'+(i+1)+'" TIME_VALUE="'+t+'"/>').join(''),media='../assets/'+asset.id+'-'+safeName(asset.name);
   return '<?xml version="1.0" encoding="UTF-8"?>\n<ANNOTATION_DOCUMENT AUTHOR="'+xml(p.metadata?.researcher||'')+'" DATE="'+xml(isoNow())+'" FORMAT="3.0" VERSION="3.0"><HEADER MEDIA_FILE="" TIME_UNITS="milliseconds"><MEDIA_DESCRIPTOR MEDIA_URL="'+xml(media)+'" MIME_TYPE="'+xml(asset.mimeType||'video/mp4')+'" RELATIVE_MEDIA_URL="'+xml(media)+'"/></HEADER><TIME_ORDER>'+slots+'</TIME_ORDER>'+tiers+'<LINGUISTIC_TYPE LINGUISTIC_TYPE_ID="default-lt" TIME_ALIGNABLE="true" GRAPHIC_REFERENCES="false"/></ANNOTATION_DOCUMENT>';
 }
-export async function buildCrateFiles(p,assetBlobs){
+export async function buildCrateFiles(p,assetBlobs,onProgress=()=>{}){
   const entries=[
     {name:'study.json',blob:new Blob([JSON.stringify(p,null,2)],{type:'application/json'}),encodingFormat:'application/json'},
     {name:'annotations.json',blob:new Blob([JSON.stringify({schemaVersion:1,studyId:p.id,annotations:p.annotations},null,2)],{type:'application/json'}),encodingFormat:'application/json'},
@@ -91,7 +91,7 @@ export async function buildCrateFiles(p,assetBlobs){
     {name:'spatial-annotations.json',blob:new Blob([JSON.stringify(spatialAnnotations(p),null,2)],{type:'application/json'}),encodingFormat:'application/json'},
     {name:'provenance.jsonl',blob:new Blob([(p.audit||[]).map(x=>JSON.stringify(x)).join('\n')+'\n'],{type:'application/x-ndjson'}),encodingFormat:'application/x-ndjson'}
   ];
-  for(const a of p.assets||[]){const blob=assetBlobs.get(a.id);if(!blob)throw new Error('Original source file is missing: '+a.name);entries.push({name:'assets/'+a.id+'-'+safeName(a.name),blob,encodingFormat:a.mimeType||'application/octet-stream',sha256:a.sha256});if(a.kind==='video'&&(p.annotations||[]).some(x=>x.assetId===a.id&&x.kind==='event'))entries.push({name:'annotations/'+a.id+'.eaf',blob:new Blob([toEAF(p,a)],{type:'application/xml'}),encodingFormat:'application/xml'});}
+  const assets=p.assets||[];let checked=0;for(const a of assets){const blob=assetBlobs.get(a.id);if(!blob)throw new Error('Original source file is missing: '+a.name);const digest=await hashBlob(blob,q=>onProgress((checked+q)/Math.max(1,assets.length)));if(a.sha256&&digest!==a.sha256)throw new Error('Source integrity verification failed for '+a.name+'. The stored file does not match its import-time SHA-256 digest.');entries.push({name:'assets/'+a.id+'-'+safeName(a.name),blob,encodingFormat:a.mimeType||'application/octet-stream',sha256:digest});if(a.kind==='video'&&(p.annotations||[]).some(x=>x.assetId===a.id&&x.kind==='event'))entries.push({name:'annotations/'+a.id+'.eaf',blob:new Blob([toEAF(p,a)],{type:'application/xml'}),encodingFormat:'application/xml'});checked++;onProgress(checked/Math.max(1,assets.length));}
   const nodes=[];for(const e of entries){e.sha256||=await hashBlob(e.blob);nodes.push({'@id':e.name,'@type':'File',name:e.name,encodingFormat:e.encodingFormat,contentSize:e.blob.size,sha256:e.sha256});}
   const root={'@id':'./','@type':'Dataset',name:p.metadata?.title||p.name,description:p.metadata?.studyDescription||'Research media, annotations, observations, and provenance exported from Latent.',datePublished:p.createdAt,dateModified:p.updatedAt,hasPart:entries.map(e=>({'@id':e.name}))};
   if(p.metadata?.researcher)root.creator=[{'@id':'#researcher'}];
