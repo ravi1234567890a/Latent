@@ -55,14 +55,44 @@ export function appendAudit(p,action,subjectId,details={},actor){
   p.audit||=[];p.audit.push(e);p.updatedAt=e.at;p.revision=(p.revision||0)+1;return e;
 }
 export function validateProject(p){
-  const e=[];if(!p||typeof p!=='object')return ['Project is not an object.'];if(p.schemaVersion!==1)e.push('Unsupported project schema: '+p.schemaVersion+'.');if(!p.id)e.push('Project ID is missing.');
-  if(!Array.isArray(p.assets)||!Array.isArray(p.annotations)||!Array.isArray(p.audit))e.push('Project collections are invalid.');
-  const ids=new Set((p.assets||[]).map(x=>x.id));for(const a of p.annotations||[]){if(!a.id||!ids.has(a.assetId))e.push('Annotation '+(a.id||'(unnamed)')+' refers to a missing source.');if(a.kind==='event'&&(!Number.isFinite(a.startMs)||!Number.isFinite(a.endMs)||a.endMs<a.startMs))e.push('Event '+a.id+' has invalid time bounds.');}return e;
+  const e=[];if(!p||typeof p!=='object')return ['Project is not an object.'];
+  if(p.schemaVersion!==1)e.push('Unsupported project schema: '+p.schemaVersion+'.');
+  if(!p.id)e.push('Project ID is missing.');
+  for(const key of ['assets','annotations','audit','codebook'])if(!Array.isArray(p[key]))e.push('Project '+key+' collection is invalid.');
+  if(!Array.isArray(p.assets)||!Array.isArray(p.annotations)||!Array.isArray(p.codebook))return e;
+  const unique=(items,key,label)=>{const seen=new Set();for(const item of items||[]){const id=item?.[key];if(!id)e.push(label+' is missing an ID.');else if(seen.has(id))e.push('Duplicate '+label.toLowerCase()+' ID: '+id+'.');else seen.add(id);}};
+  unique(p.assets,'id','Source');unique(p.annotations,'id','Annotation');unique(p.codebook,'id','Code');
+  const assets=new Map((p.assets||[]).map(x=>[x.id,x])),codes=new Set((p.codebook||[]).map(x=>x.id));
+  const unit=n=>Number.isFinite(n)&&n>=0&&n<=1;
+  const point=q=>Array.isArray(q)&&q.length===2&&unit(q[0])&&unit(q[1]);
+  const polygonArea=pts=>{let sum=0;for(let i=0;i<pts.length;i++){const a=pts[i],b=pts[(i+1)%pts.length];sum+=a[0]*b[1]-b[0]*a[1];}return Math.abs(sum)/2;};
+  for(const s of p.assets||[]){if(!s.name)e.push('Source '+s.id+' has no filename.');if(s.sha256&&!/^[a-f0-9]{64}$/i.test(s.sha256))e.push('Source '+s.id+' has an invalid SHA-256 digest.');if(s.size!=null&&(!Number.isFinite(s.size)||s.size<0))e.push('Source '+s.id+' has an invalid byte size.');}
+  for(const a of p.annotations||[]){
+    const source=assets.get(a.assetId);
+    if(!a.id||!source)e.push('Annotation '+(a.id||'(unnamed)')+' refers to a missing source.');
+    if(a.code&&!codes.has(a.code))e.push('Annotation '+a.id+' refers to an unknown code: '+a.code+'.');
+    if(a.kind==='event'){
+      if(source?.kind!=='video')e.push('Event '+a.id+' must reference a video source.');
+      if(!Number.isFinite(a.startMs)||!Number.isFinite(a.endMs)||a.startMs<0||a.endMs<a.startMs)e.push('Event '+a.id+' has invalid time bounds.');
+      else if(Number.isFinite(source?.duration)&&a.endMs>source.duration*1000+1000)e.push('Event '+a.id+' exceeds the source duration.');
+    }else if(a.kind==='spatial'){
+      const g=a.geometry;let valid=false;
+      if(g?.type==='point')valid=unit(g.x)&&unit(g.y);
+      else if(g?.type==='line')valid=Array.isArray(g.points)&&g.points.length===2&&g.points.every(point)&&Math.hypot(g.points[1][0]-g.points[0][0],g.points[1][1]-g.points[0][1])>0;
+      else if(g?.type==='rect')valid=[g.x,g.y,g.w,g.h].every(Number.isFinite)&&g.x>=0&&g.y>=0&&g.w>0&&g.h>0&&g.x+g.w<=1&&g.y+g.h<=1;
+      else if(g?.type==='polygon')valid=Array.isArray(g.points)&&g.points.length>=3&&g.points.every(point)&&polygonArea(g.points)>1e-10;
+      if(!valid)e.push('Spatial annotation '+a.id+' has invalid or unsupported geometry.');
+      if(a.frameMs!=null&&(!Number.isFinite(a.frameMs)||a.frameMs<0||(Number.isFinite(source?.duration)&&a.frameMs>source.duration*1000+1000)))e.push('Spatial annotation '+a.id+' has an invalid video timestamp.');
+    }else e.push('Annotation '+a.id+' has an unknown kind.');
+  }
+  for(const [id,c] of Object.entries(p.calibrations||{}))if(!assets.has(id)||!Number.isFinite(c?.pixelsPerUnit)||c.pixelsPerUnit<=0||!c.unit)e.push('Calibration for source '+id+' is invalid.');
+  return e;
 }
 export function measurementFor(a,asset,cal){
   if(!asset||!a?.geometry)return null;const g=a.geometry,w=asset.width||0,h=asset.height||0,dist=(p,q)=>Math.hypot((q[0]-p[0])*w,(q[1]-p[1])*h);
   if(g.type==='line'&&g.points?.length===2){const px=dist(g.points[0],g.points[1]);return cal?.pixelsPerUnit?{pixels:+px.toFixed(3),value:+(px/cal.pixelsPerUnit).toFixed(6),unit:cal.unit}:{pixels:+px.toFixed(3),value:null,unit:'px'};}
   if(g.type==='rect'){const x=Math.abs(g.w*w),y=Math.abs(g.h*h),area=x*y;return cal?.pixelsPerUnit?{widthPx:+x.toFixed(3),heightPx:+y.toFixed(3),value:+(area/cal.pixelsPerUnit**2).toFixed(6),unit:cal.unit+'²'}:{widthPx:+x.toFixed(3),heightPx:+y.toFixed(3),areaPx:+area.toFixed(3),value:null,unit:'px²'};}
+  if(g.type==='polygon'&&Array.isArray(g.points)&&g.points.length>=3){const pts=g.points.map(p=>[p[0]*w,p[1]*h]);let sum=0;for(let i=0;i<pts.length;i++){const a=pts[i],b=pts[(i+1)%pts.length];sum+=a[0]*b[1]-b[0]*a[1];}const px=Math.abs(sum)/2;return cal?.pixelsPerUnit?{areaPx:+px.toFixed(3),value:+(px/cal.pixelsPerUnit**2).toFixed(6),unit:cal.unit+'²'}:{areaPx:+px.toFixed(3),value:null,unit:'px²'};}
   return null;
 }
 const cell=v=>{const s=v==null?'':typeof v==='object'?JSON.stringify(v):String(v);return /[",\r\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s;};
@@ -83,7 +113,8 @@ export function spatialAnnotations(p){
         const g=a.geometry,w=s.width||0,h=s.height||0;
         const px=g?.type==='point'?{type:'Point',x:g.x*w,y:g.y*h}
           :g?.type==='line'?{type:'LineString',points:g.points.map(q=>[q[0]*w,q[1]*h])}
-          :g?.type==='rect'?{type:'Rectangle',x:g.x*w,y:g.y*h,width:g.w*w,height:g.h*h}:null;
+          :g?.type==='rect'?{type:'Rectangle',x:g.x*w,y:g.y*h,width:g.w*w,height:g.h*h}
+          :g?.type==='polygon'?{type:'Polygon',points:g.points.map(q=>[q[0]*w,q[1]*h])}:null;
         return {id:a.id,code:a.code,label:a.label,observer:a.observer,note:a.note,geometryNormalized:g,geometryPixels:px,frameMs:a.frameMs,measurement:a.measurement,createdAt:a.createdAt};
       })
     }))
@@ -96,13 +127,27 @@ export function toEAF(p,asset){
   const slots=times.map((t,i)=>'<TIME_SLOT TIME_SLOT_ID="ts'+(i+1)+'" TIME_VALUE="'+t+'"/>').join(''),media='../assets/'+asset.id+'-'+safeName(asset.name);
   return '<?xml version="1.0" encoding="UTF-8"?>\n<ANNOTATION_DOCUMENT AUTHOR="'+xml(p.metadata?.researcher||'')+'" DATE="'+xml(isoNow())+'" FORMAT="3.0" VERSION="3.0"><HEADER MEDIA_FILE="" TIME_UNITS="milliseconds"><MEDIA_DESCRIPTOR MEDIA_URL="'+xml(media)+'" MIME_TYPE="'+xml(asset.mimeType||'video/mp4')+'" RELATIVE_MEDIA_URL="'+xml(media)+'"/></HEADER><TIME_ORDER>'+slots+'</TIME_ORDER>'+tiers+'<LINGUISTIC_TYPE LINGUISTIC_TYPE_ID="default-lt" TIME_ALIGNABLE="true" GRAPHIC_REFERENCES="false"/></ANNOTATION_DOCUMENT>';
 }
+export function analysisSummary(p){
+  const annotations=(p.annotations||[]).filter(a=>!a.deletedAt);
+  const countBy=key=>annotations.reduce((out,a)=>{const value=String(a[key]||'Unspecified');out[value]=(out[value]||0)+1;return out;},{});
+  const bySource=(p.assets||[]).map(s=>({sourceId:s.id,name:s.name,kind:s.kind,annotationCount:annotations.filter(a=>a.assetId===s.id).length}));
+  const events=annotations.filter(a=>a.kind==='event'&&Number.isFinite(a.startMs)&&Number.isFinite(a.endMs));
+  return {schemaVersion:1,generatedAt:isoNow(),studyId:p.id,title:p.metadata?.title||p.name,
+    sourceCount:(p.assets||[]).length,annotationCount:annotations.length,
+    countsByCode:countBy('code'),countsByObserver:countBy('observer'),countsByKind:countBy('kind'),
+    countsByGeometry:annotations.filter(a=>a.geometry).reduce((out,a)=>{const t=a.geometry.type;out[t]=(out[t]||0)+1;return out;},{}),
+    sources:bySource,summedEventDurationMs:events.reduce((total,a)=>total+Math.max(0,a.endMs-a.startMs),0),
+    eventDurationNote:'Summed coded interval duration; overlapping events are counted independently and this is not wall-clock coverage.',
+    interpretationNote:'Descriptive record counts only. This summary does not calculate inferential statistics or establish scientific validity.'};
+}
 export async function buildCrateFiles(p,assetBlobs,onProgress=()=>{}){
   const entries=[
     {name:'study.json',blob:new Blob([JSON.stringify(p,null,2)],{type:'application/json'}),encodingFormat:'application/json'},
     {name:'annotations.json',blob:new Blob([JSON.stringify({schemaVersion:1,studyId:p.id,annotations:p.annotations},null,2)],{type:'application/json'}),encodingFormat:'application/json'},
     {name:'observations.csv',blob:new Blob([observationsCSV(p)],{type:'text/csv;charset=utf-8'}),encodingFormat:'text/csv'},
     {name:'spatial-annotations.json',blob:new Blob([JSON.stringify(spatialAnnotations(p),null,2)],{type:'application/json'}),encodingFormat:'application/json'},
-    {name:'provenance.jsonl',blob:new Blob([(p.audit||[]).map(x=>JSON.stringify(x)).join('\n')+'\n'],{type:'application/x-ndjson'}),encodingFormat:'application/x-ndjson'}
+    {name:'provenance.jsonl',blob:new Blob([(p.audit||[]).map(x=>JSON.stringify(x)).join('\n')+'\n'],{type:'application/x-ndjson'}),encodingFormat:'application/x-ndjson'},
+    {name:'analysis-summary.json',blob:new Blob([JSON.stringify(analysisSummary(p),null,2)],{type:'application/json'}),encodingFormat:'application/json'}
   ];
   const assets=p.assets||[];let checked=0;for(const a of assets){const blob=assetBlobs.get(a.id);if(!blob)throw new Error('Original source file is missing: '+a.name);const digest=await hashBlob(blob,q=>onProgress((checked+q)/Math.max(1,assets.length)));if(a.sha256&&digest!==a.sha256)throw new Error('Source integrity verification failed for '+a.name+'. The stored file does not match its import-time SHA-256 digest.');entries.push({name:'assets/'+a.id+'-'+safeName(a.name),blob,encodingFormat:a.mimeType||'application/octet-stream',sha256:digest});if(a.kind==='video'&&(p.annotations||[]).some(x=>x.assetId===a.id&&x.kind==='event'))entries.push({name:'annotations/'+a.id+'.eaf',blob:new Blob([toEAF(p,a)],{type:'application/xml'}),encodingFormat:'application/xml'});checked++;onProgress(checked/Math.max(1,assets.length));}
   const nodes=[];for(const e of entries){e.sha256||=await hashBlob(e.blob);nodes.push({'@id':e.name,'@type':'File',name:e.name,encodingFormat:e.encodingFormat,contentSize:e.blob.size,sha256:e.sha256});}
