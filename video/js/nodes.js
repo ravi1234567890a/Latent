@@ -92,8 +92,8 @@ export function addNode(c, i, kind) {
 function moveGrade(c, n) {
   const p = {},
     k = {};
-  for (const x in c.p || {}) if (GRADE.has(x)) (p[x] = c.p[x]), delete c.p[x];
-  for (const x in c.k || {}) if (GRADE.has(x)) (k[x] = c.k[x]), delete c.k[x];
+  for (const x in c.p || {}) if (GRADE.has(x)) ((p[x] = c.p[x]), delete c.p[x]);
+  for (const x in c.k || {}) if (GRADE.has(x)) ((k[x] = c.k[x]), delete c.k[x]);
   n.p = p;
   if (Object.keys(k).length) n.k = k;
   for (const x of OWN)
@@ -140,7 +140,18 @@ export function putGrade(c, g, { log = true } = {}) {
   for (const o of [c.p, c.k]) for (const n in o || {}) if (GRADE.has(n)) delete o[n];
   c.p = { ...c.p, ...g.p };
   if (Object.keys(g.k || {}).length) c.k = { ...c.k, ...g.k };
-  for (const k of ['curves', 'hsl', 'huec', 'ranges', 'lut', 'key', 'nodes', 'nodeOff', 'colorOff', ...(log ? ['log'] : [])])
+  for (const k of [
+    'curves',
+    'hsl',
+    'huec',
+    'ranges',
+    'lut',
+    'key',
+    'nodes',
+    'nodeOff',
+    'colorOff',
+    ...(log ? ['log'] : []),
+  ])
     if (g[k] !== undefined) c[k] = g[k];
     else delete c[k];
   const own = (c.masks || []).filter(m => !m.to || m.to === 'clip' || m.to === 'fx');

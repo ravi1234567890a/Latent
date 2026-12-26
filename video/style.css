@@ -164,8 +164,10 @@ input[type='range']::-moz-range-thumb {
 #app {
   display: grid;
   height: 100%;
-  grid-template: 46px minmax(0, 1fr) 5px var(--tlh) / var(--lw, 330px) auto minmax(0, 1fr) var(--rw, 330px);
-  grid-template-areas: 'top top top top' 'left src mon right' 'split split split split' 'time time time time';
+  grid-template: 46px minmax(0, 1fr) auto 5px var(--tlh) 42px / var(--lw, 330px) auto minmax(0, 1fr) var(--rw, 330px);
+  grid-template-areas:
+    'top top top top' 'left src mon right' 'cut cut cut cut' 'split split split split' 'time time time time'
+    'pages pages pages pages';
   position: relative;
 }
 #top {
@@ -1287,6 +1289,9 @@ label.ck input {
 }
 body.big #top,
 body.big #time,
+body.big #spaces,
+body.big #deck,
+body.big #cutd,
 body.big #nav,
 body.big #msplit,
 body.big #hsplit,
@@ -1605,7 +1610,7 @@ body.big #stage {
   .vsplit {
     position: absolute;
     top: 46px;
-    bottom: calc(var(--tlh) + 5px);
+    bottom: calc(var(--tlh) + 47px);
     width: 9px;
     cursor: col-resize;
     touch-action: none;
@@ -1621,16 +1626,26 @@ body.big #stage {
   #vr {
     right: calc(var(--rw) - 5px);
   }
+  #app.noright #right,
+  #app.noright #vr {
+    display: none;
+  }
   #spaces {
+    grid-area: pages;
     display: flex;
-    background: var(--bg);
-    border-radius: 6px;
-    padding: 2px;
-    flex: none;
+    justify-content: center;
+    gap: 2px;
+    background: var(--panel);
+    border-top: 1px solid var(--line);
+    padding: 3px 8px;
+    overflow: hidden;
   }
   #spaces button {
-    padding: 4px 14px;
-    min-height: 30px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 4px 16px;
+    min-height: 34px;
     color: var(--dim);
   }
   #spaces button[aria-selected='true'] {

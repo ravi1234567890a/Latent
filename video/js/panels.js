@@ -40,6 +40,7 @@ const LT = [
     ['titles', 'Titles', 'type'],
     ['captions', 'Captions', 'captions'],
     ['audio', 'Audio', 'music'],
+    ['stills', 'Stills', 'camera'],
   ],
   RT = [
     ['clip', 'Clip'],
@@ -1078,6 +1079,7 @@ export function buildPanels(A) {
         const k = Math.round(1 / step);
         return k > 1 ? Math.round(v * k) / k : Math.round(v / step) * step;
       };
+    if (def != null) n.dataset.d = rd(def);
     const sync = () => {
       const v = get();
       if (document.activeElement !== n) n.value = rd(v);
@@ -1222,19 +1224,8 @@ export function buildPanels(A) {
       { ...o, key: ANIM.has(name) && o.key !== false ? keyBtn(c, name, c, label) : null },
     );
   };
-  // builds controls outside the inspector and returns what keeps their values fresh
-  P.collect = f => {
-    const o = vals;
-    vals = [];
-    f();
-    const r = vals;
-    vals = o;
-    return r;
-  };
-  P.more = [];
   P.values = () => {
     for (const f of vals) f();
-    for (const f of P.more) f();
     if (mobile()) ph.sync();
   };
   P.time = () => {
@@ -1245,6 +1236,8 @@ export function buildPanels(A) {
   };
   function right() {
     vals = [];
+    // the Color page draws the inspector its own way
+    if (P.deck && !mobile()) return P.deck(R);
     R.dataset.k = S.itab;
     const b = h('div', { class: 'body' });
     V[S.itab](b);
@@ -2101,10 +2094,8 @@ export function buildPanels(A) {
     A.edit(l, () => {
       for (const x of gsel()) f(x);
     });
-  V.color = b => {
-    const c = A.gclip;
-    b.append(
-      h('canvas', { class: 'scope', id: 'scope', width: 560, height: 295, 'aria-label': 'Video scope' }),
+  const scopeBox = () => [
+h('canvas', { class: 'scope', id: 'scope', width: 560, height: 295, 'aria-label': 'Video scope' }),
       h(
         'div',
         { class: 'chips', style: { marginTop: '8px' } },
@@ -2129,10 +2120,9 @@ export function buildPanels(A) {
           ),
         ),
       ),
-    );
-    if (!c || S.source) return b.append(h('p', { class: 'empty' }, 'Select a clip or adjustment layer to grade it.'));
-    b.append(
-      h(
+  ];
+  const colorBar = c =>
+h(
         'div',
         { class: 'bar' },
         h(
@@ -2172,8 +2162,13 @@ export function buildPanels(A) {
             }),
           { class: 'b' },
         ),
-      ),
-    );
+      );
+  V.color = b => {
+    const c = A.gclip;
+    b.append(...scopeBox());
+    if (!c || S.source) return b.append(h('p', { class: 'empty' }, 'Select a clip or adjustment layer to grade it.'));
+    b.append(colorBar(c));
+    if (P.kit.color.nodes) b.append(section('nodes', 'Nodes', P.kit.color.nodes(c), null, !!c.nodes?.length));
     const p = (n, l, a = -100, z = 100, s = 1, o) => param(c, n, l, a, z, s, o);
     b.append(
       section(
@@ -2185,7 +2180,7 @@ export function buildPanels(A) {
           p('tint', 'Tint'),
           p('exp', 'Exposure', -4, 4, 0.01),
           p('con', 'Contrast'),
-          p('piv', 'Contrast pivot', 5, 95),
+          p('piv', 'Pivot', 5, 95),
           p('hi', 'Highlights'),
           p('sh', 'Shadows'),
           p('wh', 'Whites'),
@@ -3679,7 +3674,6 @@ export function buildPanels(A) {
       keepScroll(L, left);
       keepScroll(R, right);
     }
-    P.after?.();
     P.time();
   };
   P.left = left;
@@ -3712,7 +3706,7 @@ export function buildPanels(A) {
     setParam,
     gsel,
     maskRow,
-    color: { looks, curves, wheels, hslUI, logField },
+    color: { looks, curves, wheels, hslUI, logField, scopeBox, colorBar },
     vals: () => vals,
   };
   for (const mount of MODS) mount(A, P, P.kit);

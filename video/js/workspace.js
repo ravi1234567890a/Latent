@@ -1,14 +1,18 @@
-// Desktop workspaces: each one remembers its own panel sizes and tabs.
-import { $, h, mobile } from './ui.js';
+// The pages at the bottom of the desktop editor. Each one remembers its own panel sizes and tabs.
+import { $, h, icon, mobile } from './ui.js';
 
 const SPACES = {
-  edit: { name: 'Edit', left: 'media', right: 'clip', lw: 330, rw: 330, tl: 0.36 },
-  color: { name: 'Color', left: 'media', right: 'color', lw: 0, rw: 430, tl: 0.24 },
-  effects: { name: 'Effects', left: 'effects', right: 'clip', lw: 320, rw: 400, tl: 0.3 },
-  audio: { name: 'Audio', left: 'audio', right: 'sound', lw: 300, rw: 390, tl: 0.5 },
-  captions: { name: 'Text', left: 'captions', right: 'clip', lw: 440, rw: 330, tl: 0.26 },
+  media: { name: 'Media', icon: 'folder', left: 'media', right: 'clip', lw: 680, rw: 330, tl: 0.2 },
+  cut: { name: 'Cut', icon: 'scissors', left: 'media', right: 'clip', lw: 420, rw: 0, tl: 0.34 },
+  edit: { name: 'Edit', icon: 'film', left: 'media', right: 'clip', lw: 330, rw: 330, tl: 0.36 },
+  captions: { name: 'Text', icon: 'type', left: 'captions', right: 'clip', lw: 440, rw: 330, tl: 0.26 },
+  effects: { name: 'Effects', icon: 'wand-sparkles', left: 'effects', right: 'clip', lw: 320, rw: 400, tl: 0.3 },
+  color: { name: 'Color', icon: 'palette', left: 'stills', right: 'color', lw: 230, rw: 460, tl: 0.42 },
+  audio: { name: 'Audio', icon: 'audio-lines', left: 'audio', right: 'sound', lw: 300, rw: 390, tl: 0.5 },
+  deliver: { name: 'Deliver', icon: 'upload', left: 'deliver', right: 'queue', lw: 600, rw: 330, tl: 0.2 },
 };
-const KEY = 'latent-video-spaces';
+const KEY = 'latent-video-pages';
+const BAR = 42; // height of the page bar at the bottom
 
 export function mount(A, P) {
   let saved = {};
@@ -33,27 +37,39 @@ export function mount(A, P) {
     const s = size(),
       spare = room() - 360,
       k = Math.min(1, spare / Math.max(1, s.lw + s.rw)),
-      tl = Math.min(innerHeight - 280, Math.max(150, Math.round(innerHeight * s.tl)));
+      tl = Math.min(innerHeight - 280 - BAR, Math.max(150, Math.round(innerHeight * s.tl)));
     root.style.setProperty('--lw', Math.round(s.lw * k) + 'px');
     root.style.setProperty('--rw', Math.round(s.rw * k) + 'px');
     root.style.setProperty('--tlh', tl + 'px');
     app.dataset.ws = cur;
     app.classList.toggle('noleft', !s.lw);
+    app.classList.toggle('noright', !s.rw);
   };
-  const bar = h('div', { id: 'spaces', class: 'only-d', role: 'tablist', 'aria-label': 'Workspace' });
+  const bar = h('nav', { id: 'spaces', class: 'only-d', role: 'tablist', 'aria-label': 'Pages' });
+  app.append(bar);
   const draw = () =>
     bar.replaceChildren(
       ...Object.entries(SPACES).map(([k, s]) =>
-        h('button', { role: 'tab', 'aria-selected': String(k === cur), onclick: () => A.space(k) }, s.name),
+        h(
+          'button',
+          { role: 'tab', 'aria-selected': String(k === cur), onclick: () => A.space(k) },
+          icon(s.icon),
+          s.name,
+        ),
       ),
     );
+  A.page = () => (mobile() ? '' : cur);
+  A.onPage = []; // called with the new page and the one before it
   A.space = k => {
+    const was = cur;
+    if (k !== 'edit' && k !== 'cut') A.closeSourceView?.();
     cur = k;
     keep({});
     apply();
     draw();
     A.S.tab = SPACES[k].left;
     A.S.itab = SPACES[k].right;
+    for (const f of A.onPage) f(k, was);
     P.update();
     requestAnimationFrame(() => {
       A.layout();
@@ -95,7 +111,7 @@ export function mount(A, P) {
   edge('vl', 'lw');
   edge('vr', 'rw');
   A.spaceHeight = px => keep({ tl: px / innerHeight });
-  A.spaceBar = () => (draw(), bar);
+  draw();
   addEventListener('resize', apply);
   A.S.tab = mobile() ? A.S.tab : SPACES[cur].left;
   A.S.itab = mobile() ? A.S.itab : SPACES[cur].right;

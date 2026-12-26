@@ -1131,13 +1131,9 @@ export function mount(A, P, kit) {
     );
     return h('div', null, st.scope && view, bar);
   };
-  Object.assign(kit.color, { hueUI, rangeUI, pixels, pick, waiting: () => wait });
-  const base = P.views.color;
-  P.views.color = b => {
-    A.C.matte = null;
-    base(b);
-    const c = A.gclip,
-      sc = b.querySelector('#scope');
+  // the scope with its zoom and clipping note
+  const dressScope = b => {
+    const sc = b.querySelector('#scope');
     if (sc) {
       sc.title = 'Click to zoom the vectorscope';
       sc.onclick = () => {
@@ -1147,6 +1143,15 @@ export function mount(A, P, kit) {
       };
       sc.nextElementSibling.after((clipNote = h('p', { class: 'note', style: { margin: '6px 0 10px' } })));
     }
+    return sc;
+  };
+  Object.assign(kit.color, { hueUI, rangeUI, pick, dressScope, studio });
+  const base = P.views.color;
+  P.views.color = b => {
+    A.C.matte = null;
+    base(b);
+    const c = A.gclip,
+      sc = dressScope(b);
     bar = b.querySelector(':scope > .bar');
     view = sc && [sc, sc.nextElementSibling, clipNote];
     if (!c || S.source) return;

@@ -103,8 +103,14 @@ export function mount(A, P) {
     jobs.splice(jobs.indexOf(j), 1);
     paint();
   };
-  P.exportQueue = () => {
-    if (view) return;
+  // stands in for dialog() when a page shows the same thing in one of its panels
+  const into = host => (title, body, foot, onclose) => {
+    const el = h('div', null, h('div', { class: 'dlg in' }, h('h2', null, title), body, foot && h('div', { class: 'end' }, foot)));
+    host.replaceChildren(el);
+    return { el, close: onclose };
+  };
+  P.exportQueue = host => {
+    if (view && !host) return;
     const rows = new Map(),
       list = h('div');
     const row = j => {
@@ -193,10 +199,10 @@ export function mount(A, P) {
           ? 'You can close this and keep editing. Changes you make now do not affect these exports. Keep the app open until they finish.'
           : 'Exports stay here until you close the app, so save the ones you need.';
     };
-    const d = dialog(
+    const d = (host ? into(host) : dialog)(
       'Exports',
       h('div', null, note, list),
-      [h('button', { class: 'b', onclick: () => d.close() }, 'Close')],
+      host ? null : [h('button', { class: 'b', onclick: () => d.close() }, 'Close')],
       () => {
         view = null;
         paint();
@@ -204,6 +210,7 @@ export function mount(A, P) {
     );
     view = { draw };
     paint();
+    return d;
   };
 
   // ---- files for other editors
@@ -238,7 +245,8 @@ export function mount(A, P) {
   };
 
   // ---- the export dialog
-  P.exportDialog = async () => {
+  // With `host` the settings are drawn inside it, for the Deliver page, and stay open after exporting.
+  P.exportDialog = async host => {
     const q = A.q,
       S = A.S,
       E = M.seqEnd(q),
@@ -522,6 +530,7 @@ export function mount(A, P) {
           class: 'go',
           onclick: () => {
             queue();
+            if (host) return;
             d.close();
             P.exportQueue();
           },
@@ -540,7 +549,7 @@ export function mount(A, P) {
         },
         'Add to queue',
       );
-    const d = dialog(
+    const d = (host ? into(host) : dialog)(
       'Export',
       h(
         'div',
@@ -590,7 +599,7 @@ export function mount(A, P) {
             {
               class: 'chk ' + i.lvl,
               onclick: () => {
-                d.close();
+                if (!host) d.close();
                 if (i.clip) A.select([i.clip]);
                 A.seek(i.f);
                 A.tl.follow();
@@ -627,7 +636,7 @@ export function mount(A, P) {
         ),
       ),
       [
-        jobs.length
+        jobs.length && !host
           ? h(
               'button',
               {
@@ -651,5 +660,6 @@ export function mount(A, P) {
     );
     d.el.querySelector('.dlg').classList.add('xd');
     pick([...PRESETS, ...own()].find(p => p.id === mem.pre) || PRESETS[0]);
+    return { close: d.close, show };
   };
 }

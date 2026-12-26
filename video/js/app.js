@@ -1238,8 +1238,6 @@ export const A = (window.latentVideo = {
           h('span', { class: 'ur only-d' }, this.tb.un, this.tb.re),
           h('span', { id: 'save' }),
           h('span', { class: 'sp' }),
-          this.spaceBar?.(),
-          h('span', { class: 'sp' }),
           btn('wand-sparkles', 'Assistant', () => this.panels.assistant(), { class: 'only-d', text: true }),
           btn('keyboard', 'Shortcuts', () => this.keys(), { class: 'only-d' }),
           btn('download', 'Export', () => this.exportDialog(), { class: 'go', text: true }),
@@ -2376,7 +2374,7 @@ async function boot() {
   sp.onpointerdown = e => {
     sp.setPointerCapture(e.pointerId);
     sp.onpointermove = m => {
-      const px = clamp(innerHeight - m.clientY, 150, innerHeight - 280);
+      const px = clamp($('#spaces').offsetTop - m.clientY, 150, innerHeight - 322);
       document.documentElement.style.setProperty('--tlh', px + 'px');
       A.spaceHeight?.(px);
     };
@@ -2396,6 +2394,7 @@ async function boot() {
       sm.onpointermove = null;
     };
   };
+  if (!mobile()) A.space(A.page());
   await A.open(p);
   await A.home();
   // Inside the shell's iframe the browser reports no safe area, so the top inset is measured in the

@@ -26,6 +26,7 @@ export function buildPhone(A, P) {
     curves: { t: 'Curves', tab: 'color', secs: ['curves'] },
     hsl: { t: 'Color mixer', tab: 'color', secs: ['hsl'] },
     finish: { t: 'Finish', tab: 'color', secs: ['finish'] },
+    nodes: { t: 'Color nodes', tab: 'color', secs: ['nodes'], full: 1 },
     speed: { t: 'Speed', tab: 'clip', secs: ['speed'] },
     motion: { t: 'Position and size', tab: 'clip', secs: ['motion'] },
     crop: { t: 'Crop', tab: 'clip', secs: ['crop'] },
@@ -168,6 +169,10 @@ export function buildPhone(A, P) {
       const src = P.colorBar?.();
       if (src) b.prepend(src);
     }
+    if (s.tab === 'color' && H.cur !== 'nodes') {
+      const n = P.kit.color.nodeChips?.(A.vclip);
+      if (n) b.prepend(n);
+    }
     for (const o of [...b.querySelectorAll('details.sec')]) {
       let d = o;
       if (s.full || s.side) o.open = true;
@@ -241,6 +246,7 @@ export function buildPhone(A, P) {
       vol: ['volume-2', 'Volume', () => H.open('vol')],
       looks: ['palette', 'Filters', () => H.open('looks')],
       adjust: ['sliders-horizontal', 'Adjust', () => H.open('adjust')],
+      nodes: ['share-2', 'Nodes', () => H.open('nodes')],
       crop: ['crop', 'Crop', () => H.open('crop')],
       motion: ['move', 'Transform', () => H.open('motion')],
       fx: ['wand-sparkles', 'Effects', () => H.open(A.vclip?.fx?.length ? 'fx' : 'effects')],
@@ -345,6 +351,7 @@ export function buildPhone(A, P) {
               a && 'vol',
               'looks',
               'adjust',
+              'nodes',
               c.type !== 'adjust' && 'crop',
               c.type !== 'adjust' && 'motion',
               c.type !== 'adjust' && 'anim',
