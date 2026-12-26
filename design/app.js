@@ -44,6 +44,7 @@ import {
   forget,
   History,
 } from './doc.js';
+import { readPsd, writePsd } from './psd.js';
 
 // Lucide icons (ISC licence) that the photo side does not already carry.
 Object.assign(ICONS, EXTRA_ICONS());
@@ -2046,82 +2047,34 @@ async function openBlob(blob, name, place = placing && doc) {
     j.done();
   }
 }
-const psdLib = async () => {
-  await loadScript(new URL('../vendor/ag-psd.js', import.meta.url).href);
-  return window.agPsd;
-};
-const PSD_BLEND = {
-  'source-over': 'normal',
-  darken: 'darken',
-  multiply: 'multiply',
-  'color-burn': 'color burn',
-  lighten: 'lighten',
-  screen: 'screen',
-  'color-dodge': 'color dodge',
-  lighter: 'linear dodge',
-  overlay: 'overlay',
-  'soft-light': 'soft light',
-  'hard-light': 'hard light',
-  difference: 'difference',
-  exclusion: 'exclusion',
-  hue: 'hue',
-  saturation: 'saturation',
-  color: 'color',
-  luminosity: 'luminosity',
-};
-const FROM_PSD = Object.fromEntries(Object.entries(PSD_BLEND).map(([a, b]) => [b, a]));
 async function openPSD(blob, name) {
-  const { readPsd } = await psdLib(),
-    psd = readPsd(await blob.arrayBuffer(), { skipThumbnail: true });
-  if (psd.width > MAXSIDE || psd.height > MAXSIDE || psd.width * psd.height > MAXAREA)
-    throw new Error(`It is ${psd.width} × ${psd.height}, more than this device can edit.`);
-  const layers = [];
-  let odd = 0;
-  const walk = (list, visible, opacity) => {
-    for (const p of list || []) {
-      if (p.children) {
-        walk(p.children, visible && !p.hidden, opacity * (p.opacity ?? 1));
-        continue;
-      }
-      if (p.adjustment || !p.canvas || !p.canvas.width) {
-        odd++;
-        continue;
-      }
-      const l = raster(p.name || 'Layer', p.canvas, (p.left || 0) + p.canvas.width / 2, (p.top || 0) + p.canvas.height / 2);
-      l.visible = visible && !p.hidden;
-      l.opacity = opacity * (p.opacity ?? 1);
-      l.blend = FROM_PSD[p.blendMode] || 'source-over';
-      if (p.blendMode && !FROM_PSD[p.blendMode] && p.blendMode !== 'pass through') odd++;
-      l.clip = !!p.clipping;
-      const m = p.mask;
-      if (m?.canvas?.width) {
-        // PSD masks are grayscale; ours use coverage.
-        const full = canvas(psd.width, psd.height),
-          x = ctx2d(full, { willReadFrequently: true });
-        x.fillStyle = m.defaultColor ? '#fff' : '#000';
-        x.fillRect(0, 0, psd.width, psd.height);
-        x.drawImage(m.canvas, m.left || 0, m.top || 0);
-        const im = x.getImageData(0, 0, psd.width, psd.height);
-        for (let i = 0; i < im.data.length; i += 4) im.data[i + 3] = im.data[i];
-        x.putImageData(im, 0, 0);
-        l.mask = full;
-        l.maskOff = !!m.disabled;
-      }
-      layers.push(l);
+  const psd = await readPsd(await blob.arrayBuffer(), (w, h2) => {
+    if (w > MAXSIDE || h2 > MAXSIDE || w * h2 > MAXAREA) throw new Error(`It is ${w} × ${h2}, more than this device can edit.`);
+  });
+  const layers = psd.layers.map((p) => {
+    const l = raster(p.name || 'Layer', p.canvas, p.left + p.canvas.width / 2, p.top + p.canvas.height / 2);
+    Object.assign(l, { visible: !p.hidden, opacity: p.opacity, blend: p.blend, clip: p.clip });
+    if (p.mask) {
+      // PSD masks are grayscale; ours use coverage.
+      const full = canvas(psd.w, psd.h),
+        x = ctx2d(full, { willReadFrequently: true });
+      x.fillStyle = p.mask.fill ? '#fff' : '#000';
+      x.fillRect(0, 0, psd.w, psd.h);
+      x.drawImage(p.mask.canvas, p.mask.left, p.mask.top);
+      const im = x.getImageData(0, 0, psd.w, psd.h);
+      for (let i = 0; i < im.data.length; i += 4) im.data[i + 3] = im.data[i];
+      x.putImageData(im, 0, 0);
+      l.mask = full;
+      l.maskOff = p.mask.disabled;
     }
-  };
-  walk(psd.children, true, 1);
-  if (!layers.length) {
-    if (!psd.canvas) throw new Error('It has no pictures that can be read.');
-    layers.push(raster('Background', psd.canvas));
-  }
-  start({ id: uid(), name: name.replace(/\.psd$/i, ''), w: psd.width, h: psd.height, layers, sel: null });
+    return l;
+  });
+  start({ id: uid(), name: name.replace(/\.psd$/i, ''), w: psd.w, h: psd.h, layers, sel: null });
   saveSoon();
-  if (odd) toast('Some Photoshop features in this file, such as adjustments or unusual blend modes, are not carried over.', 8000);
+  if (psd.skipped) toast('Some Photoshop features in this file, such as adjustments or unusual blend modes, are not carried over.', 8000);
 }
-async function makePSD() {
-  const { writePsd } = await psdLib();
-  const children = doc.layers.map((l, i) => {
+function makePSD() {
+  const layers = doc.layers.map((l, i) => {
     let c, mask;
     if (l.kind === 'adjust') {
       // Written as the picture it produces, so it looks the same everywhere.
@@ -2134,22 +2087,21 @@ async function makePSD() {
         x.fillStyle = '#000';
         x.fillRect(0, 0, doc.w, doc.h);
         x.drawImage(l.mask, l.mx, l.my);
-        mask = { canvas: g, left: 0, top: 0, defaultColor: 0, disabled: l.maskOff };
+        mask = { gray: g, disabled: l.maskOff };
       }
     }
+    const adj = l.kind === 'adjust';
     return {
-      name: l.kind === 'adjust' ? l.name + ' (applied)' : l.name,
-      left: 0,
-      top: 0,
+      name: adj ? l.name + ' (applied)' : l.name,
       canvas: c,
       mask,
       hidden: !l.visible,
-      opacity: l.kind === 'adjust' ? 1 : l.opacity,
-      blendMode: l.kind === 'adjust' ? 'normal' : PSD_BLEND[l.blend],
-      clipping: l.clip,
+      opacity: adj ? 1 : l.opacity,
+      blend: adj ? 'source-over' : l.blend,
+      clip: l.clip,
     };
   });
-  return new Blob([writePsd({ width: doc.w, height: doc.h, children, canvas: composite(doc, 1) })], { type: 'image/vnd.adobe.photoshop' });
+  return writePsd({ w: doc.w, h: doc.h, layers, merged: composite(doc, 1) });
 }
 const studio = () => (window.parent !== window ? window.parent.studio : null);
 async function saveFile(name, blob) {
@@ -2197,7 +2149,7 @@ function exportDlg() {
           const j = job('Exporting');
           try {
             let blob;
-            if (o.type === 'psd') blob = await makePSD();
+            if (o.type === 'psd') blob = makePSD();
             else {
               let c = composite(doc, o.scale / 100);
               if (o.type === 'jpeg') {

@@ -119,3 +119,40 @@ await f.waitForFunction(() => !document.querySelector('#jobs .job'), null, { tim
 await w(300);
 check('subject found', (await f.locator('#opts').getByRole('button', { name: 'Select menu' }).count()) === 1);
 await shot('design-4');
+
+// The PSD we wrote follows the format closely enough to be read back pixel for pixel.
+const same = await f.evaluate(async () => {
+  const { writePsd, readPsd } = await import('./psd.js');
+  const make = (seed) => {
+    const c = document.createElement('canvas');
+    c.width = 301;
+    c.height = 77;
+    const x = c.getContext('2d');
+    x.fillStyle = seed;
+    x.fillRect(10, 10, 200, 40);
+    x.fillStyle = '#0f08';
+    x.fillRect(100, 0, 90, 77);
+    return c;
+  };
+  const a = make('#f00'),
+    b = make('#00f');
+  const file = writePsd({
+    w: 301,
+    h: 77,
+    layers: [
+      { name: 'Bottom', canvas: a, opacity: 1, blend: 'source-over' },
+      { name: 'Üpper ☆', canvas: b, opacity: 0.6, blend: 'multiply', clip: true, hidden: true, mask: { gray: a, disabled: true } },
+    ],
+    merged: a,
+  });
+  const r = await readPsd(await file.arrayBuffer()),
+    px = (c) => c.getContext('2d').getImageData(0, 0, c.width, c.height).data.join();
+  const u = r.layers[1];
+  return [
+    r.layers.length === 2,
+    px(r.layers[0].canvas) === px(a),
+    px(u.canvas) === px(b),
+    u.name === 'Üpper ☆' && u.blend === 'multiply' && u.clip && u.hidden && Math.abs(u.opacity - 0.6) < 0.01 && u.mask.disabled,
+  ];
+});
+check('psd round trip: ' + same, same.every(Boolean));
