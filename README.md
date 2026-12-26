@@ -19,7 +19,8 @@ Then open http://localhost:8000. Any static web host works too.
 ## What the photo side does
 
 - **Edit:** light, color, curves, HSL, point color, grading, profiles, detail, optics, crop, geometry, lens blur, grain and vignette, with undo history and before/after.
-- **On-device AI:** subject, sky, people and depth masks, object removal, enlarging, face grouping and plain-word search.
+- **On-device AI:** subject, sky, people and depth masks, object removal, enlarging, face grouping, plain-word search and describing an edit in your own words.
+- **Checking a shot:** focus peaking, eye sharpness, and the focus point the camera recorded, for photos whose file says where it focused.
 - **Presets and looks:** 407 presets, 129 film looks and adaptive presets, previewed on your own photo. Reads Lightroom `.xmp`, `.lrtemplate`, `.zip` and phone presets shared as `.dng`, masks included, and `.cube` files. Exports presets for Lightroom.
 - **Library:** albums, folders, ratings, flags, labels, keywords, duplicates, stacks, virtual copies, batch edits, and one-file backup and restore.
 - **Merge:** HDR, panorama and focus stacking.
@@ -28,7 +29,9 @@ Then open http://localhost:8000. Any static web host works too.
 
 ## Optional AI key
 
-Under Settings > AI you can add your own Google, OpenAI or Anthropic key for generative fill and for describing an edit in words. The key is kept in your browser's local storage and is sent only to the provider you chose. Everything else works without a key.
+Everything works without a key, using free models and rules that run on your device. Describe an edit turns plain words such as "warmer", "fix the exposure" or "make the sky more dramatic" into slider moves on the device; in the version hosted on Claude it can use your Claude account instead.
+
+Under Settings > AI you can still add your own Google, OpenAI or Anthropic key, for generative fill and for describing edits with a larger model. The key is kept in your browser's local storage and is sent only to the provider you chose. A key does not work in the version hosted on Claude, because that page cannot contact outside services; it needs a copy on ordinary web hosting.
 
 ## Known limits
 

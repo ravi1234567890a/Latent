@@ -360,6 +360,7 @@ const moreDev = (e) =>
     { label: 'Soft proof for print', icon: 'printer', on: D.proof, fn: () => run('proof') },
     { label: 'Show faces and focus', icon: 'scan-face', on: D.faces, fn: () => run('faces') },
     { label: 'Focus peaking', icon: 'focus', on: D.focus, fn: () => run('peak') },
+    { label: 'Show focus point', icon: 'focus', on: D.af, fn: () => run('af') },
     { label: D.ref ? 'Close reference photo' : 'Reference photo', icon: 'image', on: !!D.ref, fn: () => run('reference') },
     '-',
     { label: 'Save snapshot', icon: 'bookmark', fn: () => run('snapshot') },
@@ -504,6 +505,15 @@ const CMD = {
     }),
   ],
   peak: ['Focus peaking', 'shift+p', dev(() => focusPeaking(!D.focus))],
+  af: [
+    'Show focus point',
+    'shift+o',
+    dev(() => {
+      D.af = !D.af;
+      D.afPt = null; // look again, so a photo without one says so each time
+      overlay();
+    }),
+  ],
   reference: [
     'Reference photo',
     'shift+r',

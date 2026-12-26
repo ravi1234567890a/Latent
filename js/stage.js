@@ -37,6 +37,7 @@ export const D = {
   lights: 0,
   faces: false,
   focus: false,
+  af: false, // show the camera's own focus point
   lbMap: false, // show what a lens blur leaves sharp
   lbBrush: null, // 'sharp' or 'blur' while touching up a lens blur
 };
@@ -695,6 +696,7 @@ export function overlay() {
           o.push(sv('rect', { x: a - 3, y: b - 3, width: 6, height: 6, fill: '#ff3b30', 'fill-opacity': 0.75 }));
         }
   }
+  if (D.af) afOverlay(o);
   if (D.live) {
     const L = Math.max(D.s.w, D.s.h);
     o.push(
@@ -710,6 +712,49 @@ export function overlay() {
     );
   }
   svg.replaceChildren(...o);
+}
+
+// The focus point the camera wrote into the file. Loaded once per photo, then drawn like the face boxes.
+function afOverlay(o) {
+  const id = D.rec.id;
+  if (D.afPt?.id !== id) {
+    D.afPt = { id };
+    import('./focus-point.js')
+      .then((m) => m.cameraFocus(D.rec))
+      .then((box) => {
+        if (D.afPt?.id !== id) return;
+        D.afPt.box = box;
+        if (!box) toast('This photo does not say where the camera focused.');
+        overlay();
+      });
+    return;
+  }
+  const b = D.afPt.box;
+  if (!b) return;
+  const [x0, y0] = toScr(b.x, b.y),
+    [x1, y1] = toScr(b.x + b.w, b.y + b.h),
+    x = Math.min(x0, x1),
+    y = Math.min(y0, y1),
+    w = Math.max(Math.abs(x1 - x0), 14),
+    hh = Math.max(Math.abs(y1 - y0), 14),
+    k = Math.min(w, hh) * 0.3,
+    corners = [
+      [x, y + k, x, y, x + k, y],
+      [x + w - k, y, x + w, y, x + w, y + k],
+      [x + w, y + hh - k, x + w, y + hh, x + w - k, y + hh],
+      [x + k, y + hh, x, y + hh, x, y + hh - k],
+    ]
+      .map((q) => `M${q[0]},${q[1]} L${q[2]},${q[3]} L${q[4]},${q[5]}`)
+      .join(' ');
+  o.push(
+    sv('path', { d: corners, fill: 'none', stroke: '#0009', 'stroke-width': 5, 'stroke-linecap': 'round' }),
+    sv('path', { d: corners, fill: 'none', stroke: '#5fd17a', 'stroke-width': 2.5, 'stroke-linecap': 'round', class: 'afpt' }),
+    sv(
+      'text',
+      { x, y: y + hh + 16, fill: '#fff', 'font-size': 12, style: 'paint-order:stroke;stroke:#000a;stroke-width:3px' },
+      'Camera focus point',
+    ),
+  );
 }
 
 // ---------- pointer ----------

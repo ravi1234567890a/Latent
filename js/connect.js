@@ -6,6 +6,7 @@ import { SLIDER, complete, defaults, maskDefaults } from './params.js';
 import { build } from './panels.js';
 import { refreshLib } from './library.js';
 import { h, btn, tbtn, toast, dialog, job, clone, uid, canvas, toBlob, clamp, debounce, confirmDlg } from './util.js';
+import { describeLocal } from './describe-local.js';
 
 const use = (n, ms = 20000) =>
   window.claude?.use
@@ -448,12 +449,12 @@ export function keyPanel() {
   return [
     h(
       'p',
-      'Everything in the app works without a key: masks, removal, denoise, lens blur and enlarging all run on your device for free. A key adds generative fill and another way to describe edits. It is kept in this browser and sent only to the provider you choose, who bills you.',
+      'Everything in the app works without a key: masks, removal, denoise, lens blur, enlarging and describing an edit in words all run on your device for free. A key adds generative fill and a model that understands more kinds of request when you describe an edit. It is kept in this browser and sent only to the provider you choose, who bills you.',
     ),
     hosted() &&
       h(
         'p.warn',
-        'This hosted page is not allowed to contact outside services, so a key only works in a copy of the app on ordinary web hosting. Describing an edit works here through your Claude account instead.',
+        'This hosted page is not allowed to contact outside services, so a key only works in a copy of the app on ordinary web hosting. Describing an edit works here through your Claude account, or on your device if you say no to that.',
       ),
     box,
   ];
@@ -596,32 +597,35 @@ export function assistant() {
     const w = add('ai', 'Looking at the photo');
     const base = clone(rec.p);
     try {
-      const c = await renderCanvas(rec, 1024),
-        img = await toBlob(c, 'image/jpeg', 0.85);
+      const photo = async () => toBlob(await renderCanvas(rec, 1024), 'image/jpeg', 0.85);
       const cur = Object.fromEntries(
         Object.keys(SLIDER)
           .filter((k) => rec.p[k] !== SLIDER[k].def)
           .map((k) => [k, rec.p[k]]),
       );
       const prompt = `You are a photo editor adjusting a photo with sliders. The photo as it looks now is attached.\nRequest: ${JSON.stringify(q)}\nSliders (key, name, range; 0 is neutral unless noted): ${KEYS()}.\nhue0-7, sat0-7, lum0-7 are red, orange, yellow, green, aqua, blue, purple, magenta. gsH/gsS, gmH/gmS, ghH/ghS are shadow, midtone and highlight tint hue in degrees and strength.\nCurrent non-neutral values: ${JSON.stringify(cur)}\nLocal areas you may adjust separately: ${AREAS.join(', ')}.\nReply with only JSON: {"say": one or two plain sentences on what you changed, "set": {key: final value}, "areas": [{"area": name, "set": {key: value}}]}. Give final values, not differences. Prefer restraint. Use "areas" only when the request or photo needs it. If the request is not possible with sliders, explain in "say" and leave "set" empty.`;
-      const smp = await use('sample', 8000);
-      let out;
-      const k = AIK();
-      if (smp && !(k.key && !hosted())) {
+      // A key the person added comes first, then Claude on the hosted page; with neither, it is worked out on this device.
+      const k = AIK(),
+        smp = k.key && !hosted() ? null : await use('sample', 8000);
+      let out, j;
+      if (k.key && !hosted()) out = await askKey(prompt, await photo());
+      else if (smp) {
         const lim = await smp.limits?.().catch(() => null);
-        const r = await smp(prompt, { ...(lim?.images ? { images: [img] } : {}), cache: false });
-        out = r.text;
-      } else if (k.key) out = await askKey(prompt, img);
-      else
-        throw new Error(
-          hosted() ? 'Claude is not available in this view.' : 'Add an API key in Settings to describe edits in this copy of the app.',
-        );
-      const j = JSON.parse(out.slice(out.indexOf('{'), out.lastIndexOf('}') + 1));
+        out = await smp(prompt, { ...(lim?.images ? { images: [await photo()] } : {}), cache: false })
+          .then((r) => r.text)
+          .catch((e) => {
+            if (e.code === 'not_granted') return null;
+            throw e;
+          });
+      }
+      if (out) j = JSON.parse(out.slice(out.indexOf('{'), out.lastIndexOf('}') + 1));
+      else j = describeLocal(q, rec.p, D.rec === rec ? D.s : null);
       const put = (o, set) => {
         for (const [key, v] of Object.entries(set || {}))
           if (SLIDER[key] && isFinite(v)) o[key] = clamp(+v, SLIDER[key].min, SLIDER[key].max);
       };
       const p = clone(rec.p);
+      if (!out && j.raw) Object.assign(p, j.raw);
       put(p, j.set);
       for (const a of (j.areas || []).slice(0, 5)) {
         if (!AREAS.includes(a.area)) continue;
