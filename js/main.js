@@ -76,12 +76,11 @@ import {
 const { L, selected, setAll } = Lib;
 const phone = () => innerWidth < 900;
 const V = {};
-let film, bar, strip, frame, researchFrame;
+let film, bar, strip, frame;
 
 // ---------- views ----------
 async function show(v, arg) {
   if (v === 'video') return openVideo();
-  if (v === 'research') return openResearch();
   if (v === 'design') return openDesign();
   if (app.view === 'develop' && v !== 'develop') {
     endPick();
@@ -200,25 +199,6 @@ function openVideo() {
   tabs('video');
   if (frame) frame.contentWindow.studioShown?.(); // after the layout change, because the editor measures the space above it
 }
-function openResearch() {
-  if (!researchFrame) {
-    const box = V.research;
-    const f = h('iframe', { title: 'Research Desk', allow: 'fullscreen; clipboard-write' });
-    box.replaceChildren(h('div.empty', h('p', 'Opening Latent Research Desk')));
-    fetch('research/index.html').then((r) => {
-      if (!r.ok) throw new Error('Research Desk could not be loaded.');
-      researchFrame = f;
-      f.src = 'research/index.html';
-      box.replaceChildren(f);
-    }).catch(() => box.replaceChildren(h('div.empty', h('p', 'Research Desk could not be loaded.'))));
-  }
-  app.view = 'research';
-  guardBack();
-  for (const k in V) V[k].hidden = k !== 'research';
-  document.body.dataset.view = 'research';
-  topbar();
-  tabs('research');
-}
 // The Design workspace: layered editing in its own page, like Video.
 let designFrame;
 function openDesign() {
@@ -297,7 +277,6 @@ function topbar() {
       ['photo', 'Photo'],
       ['design', 'Design'],
       ['video', 'Video'],
-      ['research', 'Research'],
     ].map(([k, l]) =>
       h(
         'button',
@@ -1311,9 +1290,8 @@ async function start() {
   V.develop = h('section.view.dev', { hidden: true }, st, film, pn, strip);
   V.other = h('section.view.oth', { hidden: true });
   V.video = h('section.view.vid', { hidden: true });
-  V.research = h('section.view.vid', { hidden: true });
   V.design = h('section.view.vid', { hidden: true });
-  root.replaceChildren(bar, V.library, V.develop, V.other, V.video, V.research, V.design);
+  root.replaceChildren(bar, V.library, V.develop, V.other, V.video, V.design);
   try {
     mountStage(st);
   } catch (e) {
