@@ -70,10 +70,134 @@ export const DEF = {
   dn: 0,
   vi: 0,
   es: 0,
+  sepV: 0,
+  sepB: 0,
+  stV: 0,
+  stD: 0,
+  stB: 0,
+  stO: 0,
+  pit: 0,
+  tune: 0,
   fadeIn: 0,
   fadeOut: 0,
   dk: 0,
 };
+// The sound studio's effects: [key, label, min, max, step, default, { unit, log }]. A clip, a track, a bus and the mix can
+// each carry a list `snd[]` of { id, type, off, p }. The processing is in dsp.worker.js under the same type names.
+const HZ = { unit: 'Hz', log: true },
+  MS = { unit: 'ms', log: true },
+  DB = { unit: 'dB' },
+  PC = { unit: '%' };
+export const SND = {
+  eq: {
+    name: 'Equalizer',
+    icon: 'chart-spline',
+    p: [
+      ['c1', 'Low cut', 0, 1, 1, 0],
+      ['f1', 'Low cut at', 20, 1000, 1, 80, HZ],
+      ['g2', 'Low shelf', -24, 24, 0.1, 0, DB],
+      ['f2', 'Low shelf at', 30, 1000, 1, 120, HZ],
+      ['g3', 'Band 1', -24, 24, 0.1, 0, DB],
+      ['f3', 'Band 1 at', 20, 20000, 1, 350, HZ],
+      ['q3', 'Band 1 width', 0.2, 12, 0.1, 1, { log: true }],
+      ['g4', 'Band 2', -24, 24, 0.1, 0, DB],
+      ['f4', 'Band 2 at', 20, 20000, 1, 1500, HZ],
+      ['q4', 'Band 2 width', 0.2, 12, 0.1, 1, { log: true }],
+      ['g5', 'Band 3', -24, 24, 0.1, 0, DB],
+      ['f5', 'Band 3 at', 20, 20000, 1, 4500, HZ],
+      ['q5', 'Band 3 width', 0.2, 12, 0.1, 1, { log: true }],
+      ['g6', 'High shelf', -24, 24, 0.1, 0, DB],
+      ['f6', 'High shelf at', 1000, 18000, 1, 9000, HZ],
+      ['c7', 'High cut', 0, 1, 1, 0],
+      ['f7', 'High cut at', 500, 20000, 1, 12000, HZ],
+      ['out', 'Output', -18, 18, 0.1, 0, DB],
+    ],
+  },
+  ess: {
+    name: 'De-esser',
+    icon: 'waves',
+    p: [
+      ['amt', 'Sensitivity', 0, 100, 1, 50, PC],
+      ['range', 'Most reduction', 1, 24, 0.5, 9, DB],
+      ['freq', 'S sounds above', 2500, 11000, 10, 5200, HZ],
+      ['hear', 'Hear only what is removed', 0, 1, 1, 0],
+    ],
+  },
+  comp: {
+    name: 'Compressor',
+    icon: 'fold-horizontal',
+    p: [
+      ['th', 'Threshold', -60, 0, 0.5, -22, DB],
+      ['ratio', 'Ratio', 1, 20, 0.1, 3, { unit: ':1', log: true }],
+      ['gain', 'Make-up gain', 0, 24, 0.5, 3, DB],
+      ['att', 'Attack', 0.1, 200, 0.1, 8, MS],
+      ['rel', 'Release', 10, 2000, 1, 140, MS],
+      ['knee', 'Knee', 0, 24, 1, 8, DB],
+      ['mix', 'Mix', 0, 100, 1, 100, PC],
+    ],
+  },
+  gate: {
+    name: 'Gate',
+    icon: 'volume-x',
+    p: [
+      ['th', 'Opens above', -80, 0, 0.5, -46, DB],
+      ['range', 'Reduction', 0, 80, 1, 24, DB],
+      ['att', 'Attack', 0.1, 100, 0.1, 2, MS],
+      ['hold', 'Hold', 1, 1000, 1, 90, MS],
+      ['rel', 'Release', 10, 2000, 1, 180, MS],
+    ],
+  },
+  lim: {
+    name: 'Limiter',
+    icon: 'gauge',
+    p: [
+      ['gain', 'Drive', 0, 24, 0.1, 0, DB],
+      ['ceil', 'Ceiling', -12, 0, 0.1, -1, DB],
+      ['rel', 'Release', 10, 1000, 1, 90, MS],
+    ],
+  },
+  verb: {
+    name: 'Reverb',
+    icon: 'house',
+    p: [
+      ['mix', 'Amount', 0, 100, 1, 25, PC],
+      ['decay', 'Decay', 0.2, 10, 0.1, 1.6, { unit: 's', log: true }],
+      ['size', 'Room size', 0, 100, 1, 45, PC],
+      ['pre', 'Pre-delay', 0, 200, 1, 15, { unit: 'ms' }],
+      ['damp', 'Softness', 0, 100, 1, 45, PC],
+      ['low', 'Low cut', 20, 800, 1, 140, HZ],
+    ],
+  },
+  delay: {
+    name: 'Delay',
+    icon: 'copy',
+    p: [
+      ['mix', 'Amount', 0, 100, 1, 30, PC],
+      ['time', 'Time', 10, 2000, 1, 350, MS],
+      ['fb', 'Repeats', 0, 92, 1, 35, PC],
+      ['tone', 'Tone', 500, 18000, 10, 5000, HZ],
+      ['ping', 'Side to side', 0, 1, 1, 0],
+    ],
+  },
+  wide: {
+    name: 'Stereo width',
+    icon: 'unfold-horizontal',
+    p: [
+      ['width', 'Width', 0, 200, 1, 130, PC],
+      ['mono', 'Keep bass centered below', 20, 400, 1, 120, HZ],
+    ],
+  },
+  warm: {
+    name: 'Warmth',
+    icon: 'sun',
+    p: [
+      ['drive', 'Drive', 0, 100, 1, 25, PC],
+      ['mix', 'Mix', 0, 100, 1, 100, PC],
+    ],
+  },
+};
+export const sndDef = t => Object.fromEntries(SND[t].p.map(a => [a[0], a[5]]));
+
 export const ANIM = new Set([
   'x',
   'y',

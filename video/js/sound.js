@@ -323,24 +323,32 @@ export function mount(A, P) {
   };
 
   // ---- mix loudness. The limiter bends the result, so it measures again until it lands.
+  // the main volume that brings a sequence to a loudness, and what it then measures
+  P.reach = async (q, goal, now) => {
+    const m = { ...q.master },
+      hear = async () => (await AI.loudness(A.p, { ...q, master: m }, 0, M.seqEnd(q) / q.fps)).lufs ?? -Infinity;
+    now ??= await hear();
+    for (let i = 0; i < 4 && now > -90 && Math.abs(goal - now) > 0.2; i++) {
+      const vol = clamp((m.vol || 0) + goal - now, -60, 24);
+      if (vol === m.vol) break;
+      m.vol = vol;
+      now = await hear();
+    }
+    return { vol: Math.round((m.vol || 0) * 10) / 10, now };
+  };
   P.mixTo = async (goal, now) => {
     const q = A.q,
-      pr = progress('Setting the loudness'),
-      m = { ...q.master };
+      pr = progress('Setting the loudness');
+    let vol;
     try {
-      for (let i = 0; i < 4 && Math.abs(goal - now) > 0.2; i++) {
-        const vol = clamp((m.vol || 0) + goal - now, -60, 24);
-        if (vol === m.vol) break;
-        m.vol = vol;
-        now = (await AI.loudness(A.p, { ...q, master: m }, 0, M.seqEnd(q) / q.fps)).lufs;
-      }
+      ({ vol, now } = await P.reach(q, goal, now));
     } catch (e) {
       pr.close();
       return toast(e.message);
     }
     pr.close();
     A.edit('Mix loudness', () => {
-      (q.master ??= {}).vol = Math.round(m.vol * 10) / 10;
+      (q.master ??= {}).vol = vol;
     });
     toast(
       Math.abs(goal - now) > 1

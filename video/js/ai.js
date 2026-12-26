@@ -83,6 +83,8 @@ export async function transcribeSeq(p, q, onp) {
       delete c.tin;
       delete c.tout;
     }
+  // effects would only make the words harder to hear
+  for (const o of [q.master, ...q.tracks, ...(q.buses || []), ...q.clips]) if (o) delete o.snd;
   const D = seqEnd(q) / q.fps,
     talk = q.clips.some(c => c.role === 'dialogue' && track(q, c.tr).kind === 'audio'),
     ch = await mixdown(p, q, 0, D, c => !talk || c.role === 'dialogue');
@@ -870,17 +872,35 @@ export const duckable = q =>
   q.clips.filter(c => (c.role === 'music' || c.role === 'ambience') && track(q, c.tr).kind === 'audio');
 export const loudness = async (p, q, a, b, only) => dsp('loud', { ch: await mixdown(p, q, a, b, only) });
 // Loudness of one clip by itself: no track, master, ducking or fades, and 12 dB down so the limiter never touches it
-export async function clipLoudness(p, q, c) {
+function alone(q, c) {
   const x = structuredClone(c),
-    t = { ...track(q, c.tr), vol: 0, pan: 0, mute: false, solo: false, comp: 0, eqL: 0, eqM: 0, eqH: 0 };
+    t = { ...track(q, c.tr), vol: 0, pan: 0, mute: false, solo: false, comp: 0, eqL: 0, eqM: 0, eqH: 0, snd: null, out: null };
   delete x.off;
   delete x.tin;
   delete x.tout;
   if (x.k) delete x.k.dk;
   Object.assign((x.p ??= {}), { fadeIn: 0, fadeOut: 0 });
   shiftVol(x, -12);
-  const r = await loudness(p, { ...q, tracks: [t], clips: [x], master: { vol: 0 } }, x.s / q.fps, end(x) / q.fps);
+  return { ...q, tracks: [t], clips: [x], master: { vol: 0 } };
+}
+export async function clipLoudness(p, q, c) {
+  const r = await loudness(p, alone(q, c), c.s / q.fps, end(c) / q.fps);
   return r === -Infinity ? r : r.lufs + 12 + 0.9;
+}
+// What a clip is. Clear words mean a voice, and the speech model finds almost none in music. Of the rest, sound
+// that came with a picture is background, a file of its own is music, and anything short is an effect.
+export async function soundKind(p, q, c) {
+  const a = c.s / q.fps,
+    ch = await mixdown(p, alone(q, c), a, Math.min(end(c) / q.fps, a + 60)),
+    r = await dsp('listen', { ch: ch.map(x => x.slice()) });
+  if (!r.full) return null;
+  const f = Math.round(r.at * RATE),
+    part = ch.map(x => x.slice(f, f + 15 * RATE)),
+    words = await transcribe(to16k(part)).catch(() => []);
+  if (words.length / Math.max(2, part[0].length / RATE) > 0.6) return 'dialogue';
+  if (c.role === 'music' || c.role === 'ambience' || c.role === 'sfx') return c.role;
+  const shot = c.link && q.clips.some(x => x !== c && x.id !== c.id && x.link === c.link);
+  return shot ? 'ambience' : c.d / q.fps < 5 ? 'sfx' : 'music';
 }
 export function shiftVol(c, by) {
   if (c.k?.vol?.length) for (const k of c.k.vol) k.v += by;

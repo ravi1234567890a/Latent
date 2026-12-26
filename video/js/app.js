@@ -142,6 +142,8 @@ export const A = (window.latentVideo = {
     for (const c of this.sel) this.au.mix?.update(c);
     if (this.au.mix) {
       for (const t of this.q.tracks) this.au.mix.setBus(t);
+      for (const b of this.q.buses || []) this.au.mix.setBus(b);
+      this.au.mix.rack.set(this.q.master);
       this.au.mix.master.gain.value = 10 ** ((this.q.master?.vol || 0) / 20);
     }
     this.request();
@@ -779,7 +781,10 @@ export const A = (window.latentVideo = {
                       ...(c.masks || []).filter(own),
                     ]);
                   }
-                  if (au && s.has('audio')) take(SOUND);
+                  if (au && s.has('audio')) {
+                    take(SOUND);
+                    for (const k of ['snd', 'key', 'scale']) src[k] == null ? delete c[k] : (c[k] = structuredClone(src[k]));
+                  }
                 }
               });
             },

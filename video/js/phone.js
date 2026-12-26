@@ -58,6 +58,8 @@ export function buildPhone(A, P) {
     },
     vol: { t: 'Volume', tab: 'sound', secs: ['lvl'] },
     clean: { t: 'Clean up sound', tab: 'sound', secs: ['voice'] },
+    rack: { t: 'Sound studio', tab: 'sound', secs: ['rack'], full: 1 },
+    parts: { t: 'Separate and tune', tab: 'sound', secs: ['parts'], full: 1 },
     mix: { t: 'Mixer', tab: 'sound', secs: ['mix'], full: 1 },
     history: { t: 'History', tab: 'history', full: 1 },
   };
@@ -67,7 +69,7 @@ export function buildPhone(A, P) {
   H.open = k => {
     const s = SHEETS[k];
     if (!s) return;
-    if (s.side !== 'left' && s.tab !== 'history' && k !== 'mix') {
+    if (s.side !== 'left' && s.tab !== 'history' && k !== 'mix' && k !== 'rack') {
       const au = s.tab === 'sound',
         has = au ? A.aclip : A.vclip;
       if (!has) {
@@ -301,6 +303,8 @@ export function buildPhone(A, P) {
         },
       ],
       clean: ['ear', 'Clean up', () => H.open('clean')],
+      studio: ['audio-lines', 'Studio', () => A.rack('clip')],
+      parts: ['split', 'Separate', () => H.open('parts')],
       duck: ['waves', 'Duck', () => P.duck()],
       beats: ['music', 'Beats', () => A.beats()],
       text: ['text-cursor-input', 'Edit', () => H.open('text')],
@@ -319,6 +323,7 @@ export function buildPhone(A, P) {
       ['sliders-horizontal', 'Adjust', () => H.open('adjust')],
       ['ratio', 'Format', e => A.formats(e)],
       ['mic', 'Voiceover', () => P.record()],
+      ['audio-lines', 'Studio', () => A.rack('master')],
       ['layers', 'Mixer', () => H.open('mix')],
       ['sparkles', 'Assistant', () => P.assistant()],
       ['history', 'History', () => H.open('history')],
@@ -379,6 +384,8 @@ export function buildPhone(A, P) {
         'fade',
         'rate',
         'clean',
+        'studio',
+        'parts',
         a.role === 'music' && 'duck',
         a.role === 'music' && 'beats',
         'dup',

@@ -41,6 +41,7 @@ const LT = [
     ['captions', 'Captions', 'captions'],
     ['audio', 'Audio', 'music'],
     ['stills', 'Stills', 'camera'],
+    ['mixer', 'Mixer', 'sliders-horizontal'],
   ],
   RT = [
     ['clip', 'Clip'],
@@ -1084,6 +1085,11 @@ export function buildPanels(A) {
       const v = get();
       if (document.activeElement !== n) n.value = rd(v);
       r.value = clamp(g(v), 0, 1) * 1000;
+      // the track is filled from the usual value to where the slider is
+      const at = clamp(g(v), 0, 1) * 100,
+        from = def == null ? 0 : clamp(g(def), 0, 1) * 100;
+      r.style.setProperty('--a', Math.min(at, from) + '%');
+      r.style.setProperty('--b', Math.max(at, from) + '%');
       key?.sync();
     };
     const put = v => {
@@ -2879,7 +2885,7 @@ h(
         ]),
       );
     } else
-      b.append(h('p', { class: 'note' }, 'Select a clip to shape its sound. The mixer below is for whole tracks.'));
+      b.append(h('p', { class: 'note' }, 'Select a clip to shape its sound, or choose a track in the mixer.'));
     const trackTone = () => {
       const t = q.tracks.find(t => t.id === V.tt && t.kind === 'audio');
       if (!t) return [h('p', { class: 'note' }, 'Tap a track name to shape the whole track.')];
@@ -2901,228 +2907,10 @@ h(
         sl('eqH', 'Treble dB', -18, 18, 0.5),
       ];
     };
-    const strip = (t, name, isM) => {
-      let bf;
-      const v = h('input', {
-          type: 'range',
-          min: -60,
-          max: 12,
-          step: 0.5,
-          value: t.vol || 0,
-          'aria-label': name + ' volume',
-          oninput: () => {
-            bf ??= A.view();
-            t.vol = +v.value;
-            n.value = t.vol;
-            A.live();
-          },
-          onchange: () => {
-            const b = bf || A.view();
-            bf = null;
-            A.commit(name + ' volume', b);
-          },
-        }),
-        n = h('input', {
-          type: 'number',
-          value: t.vol || 0,
-          step: 0.5,
-          'aria-label': name + ' volume in dB',
-          onchange: () =>
-            A.edit(name + ' volume', () => {
-              t.vol = clamp(+n.value || 0, -60, 12);
-            }),
-        });
-      return h(
-        'div',
-        { class: 'ch' },
-        isM
-          ? h('b', null, name)
-          : h(
-              'button',
-              {
-                class: 'nm',
-                title: 'Tone and evening out for ' + name,
-                'aria-pressed': String(V.tt === t.id),
-                onclick: () => {
-                  V.tt = V.tt === t.id ? null : t.id;
-                  right();
-                },
-              },
-              name,
-            ),
-        h('output', { 'data-pk': isM ? 'master' : t.id, 'aria-label': name + ' peak in dB' }, '-∞'),
-        h('div', { class: 'fd' }, v, h('canvas', { width: 18, height: 120, 'data-vu': isM ? 'master' : t.id })),
-        n,
-        isM
-          ? null
-          : h(
-              'div',
-              null,
-              h(
-                'button',
-                {
-                  class: t.mute ? 'on' : '',
-                  'aria-label': 'Mute ' + name,
-                  onclick: () =>
-                    A.edit('Mute', () => {
-                      t.mute = !t.mute;
-                    }),
-                },
-                'M',
-              ),
-              h(
-                'button',
-                {
-                  class: t.solo ? 'on' : '',
-                  'aria-label': 'Solo ' + name,
-                  onclick: () =>
-                    A.edit('Solo', () => {
-                      t.solo = !t.solo;
-                    }),
-                },
-                'S',
-              ),
-            ),
-        isM
-          ? null
-          : h('input', {
-              type: 'range',
-              min: -100,
-              max: 100,
-              value: t.pan || 0,
-              'aria-label': name + ' pan',
-              title: 'Pan',
-              style: { writingMode: 'horizontal-tb', direction: 'ltr', width: '100%', height: '24px' },
-              oninput: e => {
-                bf ??= A.view();
-                t.pan = Math.abs(e.target.value) < 6 ? 0 : +e.target.value;
-                A.live();
-              },
-              onchange: () => {
-                const b = bf || A.view();
-                bf = null;
-                A.commit(name + ' pan', b);
-              },
-            }),
-      );
-    };
-    b.append(
-      section(
-        'mix',
-        'Mixer',
-        [
-          h(
-            'div',
-            { class: 'strip' },
-            M.audioTracks(q).map(t => strip(t, t.name)),
-            strip((q.master ??= { vol: 0 }), 'Master', true),
-          ),
-          ...trackTone(),
-          h(
-            'div',
-            { class: 'bar', style: { marginTop: '10px' } },
-            h(
-              'button',
-              {
-                class: 'b',
-                onclick: async () => {
-                  const E = M.seqEnd(q);
-                  if (!E) return;
-                  const p = progress('Measuring the whole mix');
-                  try {
-                    const r = await AI.loudness(A.p, q, 0, E / q.fps);
-                    p.close();
-                    if (r === -Infinity) return toast('The mix is silent.');
-                    dialog(
-                      'Loudness',
-                      h(
-                        'div',
-                        null,
-                        h(
-                          'p',
-                          null,
-                          `The mix measures ${r.lufs.toFixed(1)} LUFS with true peaks at ${r.peak.toFixed(1)} dB.`,
-                        ),
-                        h(
-                          'p',
-                          { class: 'note' },
-                          'YouTube and Spotify play at about -14 LUFS. Broadcast in Europe uses -23.',
-                        ),
-                      ),
-                      [
-                        ['-14 for online', -14],
-                        ['-23 for broadcast', -23],
-                      ].map(([l, t]) =>
-                        h(
-                          'button',
-                          {
-                            class: 'b',
-                            onclick: e => {
-                              e.target.closest('.dlg').querySelector('[aria-label=Close]').click();
-                              P.mixTo(t, r.lufs);
-                            },
-                          },
-                          'Set to ' + l,
-                        ),
-                      ),
-                    );
-                  } catch (e) {
-                    p.close();
-                    toast(e.message);
-                  }
-                },
-              },
-              'Measure loudness',
-            ),
-            h(
-              'button',
-              {
-                class: 'b',
-                onclick: () =>
-                  A.edit('Add track', () => {
-                    M.addTrack(q, 'audio');
-                  }),
-              },
-              'Add audio track',
-            ),
-            h('button', { class: 'b', onclick: () => P.record() }, icon('mic'), 'Voiceover'),
-          ),
-        ],
-        null,
-        true,
-      ),
-    );
-  };
-  // Meters keep the highest peak since playback started, and turn red when a track reaches full scale.
-  const hold = {};
-  P.meters = L2 => {
-    const cs = R.querySelectorAll('canvas[data-vu]');
-    if (L2 && !hold.on) for (const k in hold) delete hold[k];
-    hold.on = !!L2;
-    for (const c of cs) {
-      const k = c.dataset.vu,
-        x = c.getContext('2d'),
-        v = L2 ? (k === 'master' ? L2.master : L2.tracks[k]) || [0, 0] : [0, 0],
-        top = (hold['p' + k] = Math.max(hold['p' + k] || 0, ...v)),
-        Y = a => clamp(1 + (20 * Math.log10(a || 1e-6)) / 60, 0, 1);
-      x.fillStyle = '#2f2f31';
-      x.fillRect(0, 0, 18, 120);
-      v.forEach((a, i) => {
-        const d = Y(a);
-        x.fillStyle = d > 0.93 ? '#ff5a3c' : d > 0.8 ? '#e0b34a' : '#8fae6b';
-        x.fillRect(1 + i * 9, 120 - d * 120, 7, d * 120);
-      });
-      if (top > 0.001) {
-        x.fillStyle = '#ededee';
-        x.fillRect(1, 119 - Y(top) * 119, 16, 1.5);
-      }
-      const o = R.querySelector(`[data-pk="${k}"]`),
-        dB = 20 * Math.log10(top || 1e-9);
-      if (o) {
-        o.textContent = dB < -60 ? '-∞' : dB.toFixed(1);
-        o.classList.toggle('hot', dB > -0.3);
-      }
-    }
+    // on the Audio page the mixer has a panel of its own
+    if (!(A.page?.() === 'audio' && S.tab === 'mixer'))
+      b.append(section('mix', 'Mixer', [P.strips(), ...trackTone(), P.mixBar(), P.loudBox()], null, true));
+    else if (V.tt) b.append(section('tone', 'Track tone', trackTone()));
   };
   V.history = b => {
     b.append(

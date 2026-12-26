@@ -8,11 +8,11 @@ const SPACES = {
   captions: { name: 'Text', icon: 'type', left: 'captions', right: 'clip', lw: 440, rw: 330, tl: 0.26 },
   effects: { name: 'Effects', icon: 'wand-sparkles', left: 'effects', right: 'clip', lw: 320, rw: 400, tl: 0.3 },
   color: { name: 'Color', icon: 'palette', left: 'stills', right: 'color', lw: 230, rw: 460, tl: 0.42 },
-  audio: { name: 'Audio', icon: 'audio-lines', left: 'audio', right: 'sound', lw: 300, rw: 390, tl: 0.5 },
+  audio: { name: 'Audio', icon: 'audio-lines', left: 'mixer', right: 'sound', lw: 620, rw: 400, tl: 0.34 },
   deliver: { name: 'Deliver', icon: 'upload', left: 'deliver', right: 'queue', lw: 600, rw: 330, tl: 0.2 },
 };
 const KEY = 'latent-video-pages';
-const BAR = 42; // height of the page bar at the bottom
+const BAR = 50; // height of the page bar at the bottom
 
 export function mount(A, P) {
   let saved = {};
