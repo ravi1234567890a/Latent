@@ -65,3 +65,8 @@ Models are converted to base64 JSON, and some are quantized. The LGPL libraries 
 ## Video editor
 
 The clips, music, sounds, models and software used by the video editor are credited in [video/CREDITS.md](video/CREDITS.md).
+
+## Design workspace
+
+- **PSD reading and writing** (`vendor/ag-psd.js`): [ag-psd](https://github.com/Agamnentzar/ag-psd) 34.4.0 by Agamnentzar (MIT), licence in [licenses/ag-psd.txt](licenses/ag-psd.txt).
+- Icons are [Lucide](https://lucide.dev) (ISC). Text fonts are the ones the video workspace carries, and Select subject, Remove objects and the fill use the models the photo workspace carries.
