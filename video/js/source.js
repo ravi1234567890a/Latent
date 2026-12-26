@@ -437,6 +437,8 @@ export function mount(A, P) {
     focus(true);
     V.draw();
   };
+  // what the source viewer has open, with its chosen part
+  A.sourceNow = () => V && { m: cur(V.m), span: span(cur(V.m)) };
   A.closeSourceView = () => {
     if (!V) return;
     V.close();

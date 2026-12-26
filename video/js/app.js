@@ -26,6 +26,7 @@ import {
   bytes,
 } from './ui.js';
 import * as X from './export.js';
+import { nodeView, takeGrade, putGrade } from './nodes.js';
 import { buildPanels } from './panels.js';
 import { saving, loadLast } from './projects.js';
 const { end, clamp, uid, val } = M,
@@ -71,6 +72,17 @@ export const A = (window.latentVideo = {
   get vclip() {
     return this.sel.find(c => M.track(this.q, c.tr)?.kind === 'video');
   },
+  // The clip as the color tools see it: through the chosen grade node (S.node, 0 is the clip's own grade).
+  graded(c, i = this.S.node || 0) {
+    return c && nodeView(c, i);
+  },
+  raw(c) {
+    return this.q.clips.find(x => x.id === c.id);
+  },
+  get gclip() {
+    const c = this.vclip;
+    return c && (this.graded(c) || c);
+  },
   get aclip() {
     return this.sel.find(c => M.track(this.q, c.tr)?.kind === 'audio');
   },
@@ -86,6 +98,7 @@ export const A = (window.latentVideo = {
     return r;
   },
   commit(label, before) {
+    this.S.node = Math.min(this.S.node || 0, this.vclip?.nodes?.length || 0);
     const ids = new Set(this.q.clips.map(c => c.id));
     for (const i of this.S.sel) if (!ids.has(i)) this.S.sel.delete(i);
     this.p.modified = Date.now();
@@ -110,6 +123,7 @@ export const A = (window.latentVideo = {
     const ids = new Set(this.q.clips.map(c => c.id));
     this.S.sel = new Set((r.view?.sel || []).filter(i => ids.has(i)));
     if (r.view?.f != null) this.S.f = r.view.f;
+    this.S.node = Math.min(this.S.node || 0, this.vclip?.nodes?.length || 0);
     this.tracks();
     this.save();
     this.refresh(true);
@@ -143,6 +157,7 @@ export const A = (window.latentVideo = {
   },
   select(ids) {
     this.S.sel = new Set(ids);
+    this.S.node = Math.min(this.S.node || 0, this.vclip?.nodes?.length || 0);
     this.S.mask = null;
     this.tl.draw();
     this.panels?.update();
@@ -754,13 +769,15 @@ export const A = (window.latentVideo = {
                   };
                   if (!au && s.has('motion')) take(MOTION);
                   if (!au && s.has('color')) {
-                    take(COLOR);
-                    for (const n of ['curves', 'hsl', 'huec', 'ranges', 'lut', 'colorOff'])
-                      src[n] !== undefined ? (c[n] = structuredClone(src[n])) : delete c[n];
+                    putGrade(c, takeGrade(src), { log: false });
                   }
                   if (!au && s.has('fx')) {
                     c.fx = structuredClone(src.fx || []);
-                    c.masks = structuredClone(src.masks || []);
+                    const own = m => m.to && m.to !== 'clip' && m.to !== 'fx';
+                    c.masks = structuredClone([
+                      ...(src.masks || []).filter(m => !own(m)),
+                      ...(c.masks || []).filter(own),
+                    ]);
                   }
                   if (au && s.has('audio')) take(SOUND);
                 }
@@ -1220,8 +1237,6 @@ export const A = (window.latentVideo = {
           nm,
           h('span', { class: 'ur only-d' }, this.tb.un, this.tb.re),
           h('span', { id: 'save' }),
-          h('span', { class: 'sp' }),
-          this.spaceBar?.(),
           h('span', { class: 'sp' }),
           btn('wand-sparkles', 'Assistant', () => this.panels.assistant(), { class: 'only-d', text: true }),
           btn('keyboard', 'Shortcuts', () => this.keys(), { class: 'only-d' }),
@@ -1701,6 +1716,12 @@ export const MOTION = [
     'gx',
     'gy',
     'gl',
+    'ox',
+    'oy',
+    'ol',
+    'hue',
+    'piv',
+    'nmix',
     'lutAmt',
     'vig',
     'vigMid',
@@ -2353,7 +2374,7 @@ async function boot() {
   sp.onpointerdown = e => {
     sp.setPointerCapture(e.pointerId);
     sp.onpointermove = m => {
-      const px = clamp(innerHeight - m.clientY, 150, innerHeight - 280);
+      const px = clamp($('#spaces').offsetTop - m.clientY, 150, innerHeight - 322);
       document.documentElement.style.setProperty('--tlh', px + 'px');
       A.spaceHeight?.(px);
     };
@@ -2373,6 +2394,7 @@ async function boot() {
       sm.onpointermove = null;
     };
   };
+  if (!mobile()) A.space(A.page());
   await A.open(p);
   await A.home();
   // Inside the shell's iframe the browser reports no safe area, so the top inset is measured in the

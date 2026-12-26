@@ -1,5 +1,7 @@
 // Color tools: camera log conversion, .cube looks, hue curves and color ranges. The math touches no DOM, so it also runs in Node for tests.
 import { clamp, val, uid, end, clipsOn, prevClip } from './model.js';
+import { NODE, RANGE, before as stepBefore } from './nodes.js';
+export { RANGE };
 import { $, h, btn, icon, toast, check, menu, mobile, progress } from './ui.js';
 
 // ---- camera log
@@ -294,10 +296,6 @@ export function huePoint(k, pts, x, y) {
 }
 
 // ---- color ranges
-export const RANGE = {
-  h: 0, hw: 180, hs: 15, s0: 0, s1: 100, ss: 10, l0: 0, l1: 100, ls: 10, blur: 4,
-  temp: 0, tint: 0, exp: 0, con: 0, sat: 100, hue: 0, amt: 100,
-}; // prettier-ignore
 const hsv = ([r, g, b]) => {
   const x = Math.max(r, g, b),
     d = x - Math.min(r, g, b);
@@ -552,11 +550,19 @@ const HUES = 'linear-gradient(90deg,#f33,#ff3 16.7%,#3f3 33.3%,#3ff 50%,#33f 66.
 export function mount(A, P, kit) {
   const S = A.S,
     st = { hc: 'hh', open: null, more: false, show: null },
-    find = id => A.q.clips.find(c => c.id === id);
+    raw = id => A.q.clips.find(c => c.id === id),
+    find = id => A.graded(raw(id)) || raw(id);
   let wait = null; // { c: clip id, go: rgb => {} }, while the next tap on the picture picks a color
 
   // The clip on its own, as it looks just before the given step.
   const pixels = (c, W, cut) => {
+    if (c[NODE]) {
+      const r = raw(c.id),
+        n = r.nodes[c[NODE] - 1],
+        b = stepBefore(r, c[NODE]);
+      c = { ...b, nodes: [...b.nodes, { ...n, ...cut, join: undefined, p: { ...n.p, vig: 0, grain: 0 } }] };
+      cut = {};
+    }
     const q = A.q,
       H = Math.max(2, Math.round((W * q.h) / q.w)),
       alone = {
@@ -634,10 +640,10 @@ export function mount(A, P, kit) {
         style: { aspectRatio: `${W}/${H}` },
       }),
       x = cv.getContext('2d'),
-      now = () => (A.vclip || c).huec?.[st.hc],
+      now = () => (A.gclip || c).huec?.[st.hc],
       note = h('p', { class: 'note', style: { margin: '6px 0 0' } }),
       put = p => {
-        for (const k of kit.kindSel(false)) (k.huec ??= {})[st.hc] = structuredClone(p);
+        for (const k of kit.gsel()) (k.huec ??= {})[st.hc] = structuredClone(p);
         A.live();
         draw();
       };
@@ -771,7 +777,7 @@ export function mount(A, P, kit) {
                   if (round(st.hc) && s < 0.05)
                     return toast('That spot is gray, so it has no hue. Tap a more colorful part.');
                   A.edit('Hue curve point', () => {
-                    for (const k of kit.kindSel(false))
+                    for (const k of kit.gsel())
                       (k.huec ??= {})[st.hc] = huePoint(st.hc, k.huec[st.hc], X, hueFn(st.hc, k.huec[st.hc])(X))[0];
                   });
                 },
@@ -789,7 +795,7 @@ export function mount(A, P, kit) {
           'Reset this hue curve',
           () =>
             A.edit('Reset hue curve', () => {
-              for (const k of kit.kindSel(false)) if (k.huec) delete k.huec[st.hc];
+              for (const k of kit.gsel()) if (k.huec) delete k.huec[st.hc];
             }),
           { class: 'b' },
         ),
@@ -1040,7 +1046,7 @@ export function mount(A, P, kit) {
       if (done.length)
         A.edit('Match color', () => {
           for (const [id, r] of done) {
-            const c = find(id);
+            const c = raw(id);
             if (!c) continue;
             c.curves = r.curves;
             (c.p ??= {}).sat = r.sat;
@@ -1066,8 +1072,9 @@ export function mount(A, P, kit) {
     }
     R?.close();
   };
-  P.matchButton = c =>
-    h(
+  P.matchButton = v => {
+    const c = raw(v.id) || v;
+    return h(
       'button',
       {
         class: 'b',
@@ -1101,6 +1108,7 @@ export function mount(A, P, kit) {
       icon('blend'),
       'Match',
     );
+  };
   // the phone's Adjust sheet takes the buttons from the top of the panel, and the scope when it is switched on
   let bar = null,
     view = null;
@@ -1123,12 +1131,9 @@ export function mount(A, P, kit) {
     );
     return h('div', null, st.scope && view, bar);
   };
-  const base = P.views.color;
-  P.views.color = b => {
-    A.C.matte = null;
-    base(b);
-    const c = A.vclip,
-      sc = b.querySelector('#scope');
+  // the scope with its zoom and clipping note
+  const dressScope = b => {
+    const sc = b.querySelector('#scope');
     if (sc) {
       sc.title = 'Click to zoom the vectorscope';
       sc.onclick = () => {
@@ -1138,6 +1143,15 @@ export function mount(A, P, kit) {
       };
       sc.nextElementSibling.after((clipNote = h('p', { class: 'note', style: { margin: '6px 0 10px' } })));
     }
+    return sc;
+  };
+  Object.assign(kit.color, { hueUI, rangeUI, pick, dressScope, studio });
+  const base = P.views.color;
+  P.views.color = b => {
+    A.C.matte = null;
+    base(b);
+    const c = A.gclip,
+      sc = dressScope(b);
     bar = b.querySelector(':scope > .bar');
     view = sc && [sc, sc.nextElementSibling, clipNote];
     if (!c || S.source) return;
