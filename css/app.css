@@ -111,6 +111,18 @@ small {
   color: var(--dim);
   font-size: 12px;
 }
+.boot::before,
+.loading::before {
+  content: '';
+  display: block;
+  width: 24px;
+  height: 24px;
+  margin: 0 auto 12px;
+  border: 2px solid var(--line);
+  border-top-color: var(--ink);
+  border-radius: 50%;
+  animation: sp 0.8s linear infinite;
+}
 .boot {
   padding: 40vh 16px;
   text-align: center;
@@ -249,6 +261,7 @@ input[type='search'],
 input[type='number'],
 input[type='password'],
 input[type='date'],
+input[type='datetime-local'],
 input:not([type]),
 textarea,
 select {
@@ -329,6 +342,27 @@ input[role='switch']:checked::after {
 }
 .empty p {
   max-width: 44ch;
+}
+.empty.loading {
+  gap: 0;
+}
+.loading::before {
+  flex: none;
+}
+/* An empty place says what it is, then what to do. */
+.empty .art {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background: var(--panel);
+  color: var(--dim);
+}
+.empty h3 {
+  font-size: 16px;
+  color: var(--ink);
+  margin-bottom: -8px;
 }
 .hint {
   color: var(--dim);
@@ -944,8 +978,10 @@ canvas.before {
   align-items: center;
   gap: 3px;
   font-size: 11px;
-  color: var(--dim);
-  padding: 3px 5px;
+  color: var(--ink);
+  padding: 3px 7px;
+  background: #000a;
+  border-radius: 4px;
 }
 .sec {
   margin: 0 -14px;
@@ -2121,6 +2157,9 @@ dialog.dlg.side {
     background: linear-gradient(#0000, #000b);
     color: #fff;
     padding: 0 5px;
+  }
+  .c .m:not(:has(:not(.sp))) {
+    background: none;
   }
   .c .m .sp ~ * {
     color: #fff;

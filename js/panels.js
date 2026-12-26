@@ -256,7 +256,7 @@ const BODY = {
     !inMask() && oldLightNote(),
     row(
       tbtn('Auto', auto, '', 'wand'),
-      !inMask() && tbtn('Auto one', autoOneMenu, '', 'sliders-horizontal'),
+      !inMask() && tbtn('Auto one slider', autoOneMenu, '', 'sliders-horizontal'),
       !inMask() &&
         tbtn(
           'Clipping',

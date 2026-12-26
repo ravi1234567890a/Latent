@@ -4,7 +4,7 @@ import { app, renderCanvas, batch, AI } from './core.js';
 import { lib, thumbURL, saveKV, savePhoto, on, emit } from './store.js';
 import { selected, go, analyze, L, setAll, faceCrop, mergePeople, personName } from './library.js';
 import { saveAll, save, nameFor, iccOf } from './export.js';
-import { h, icon, btn, tbtn, toast, dialog, canvas, toBlob, clamp, loadScript, loadJSON } from './util.js';
+import { emptyState, h, icon, btn, tbtn, toast, dialog, canvas, toBlob, clamp, loadScript, loadJSON } from './util.js';
 const back = () => btn('arrow-left', 'Back to library', () => emit('view', 'library'));
 
 // ---------- people ----------
@@ -137,10 +137,9 @@ export async function people(root) {
     ),
     list.length
       ? g
-      : h(
-          'div.empty',
-          h('p', un.length ? 'Faces are found and grouped on your device. Nothing is uploaded.' : 'No faces found in your photos.'),
-        ),
+      : un.length
+        ? emptyState('users', 'Find the people in your photos', 'Faces are found and grouped on your device. Nothing is uploaded.')
+        : emptyState('users', 'No faces found', 'None of your photos show a face that could be found.'),
   );
 }
 

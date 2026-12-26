@@ -6,6 +6,7 @@ import { pick, merge, isEdited, defaults, complete, changedGroups, effective, SL
 import { autoWB } from './recipes.js';
 import { autoLight } from './light-auto.js';
 import {
+  emptyState,
   h,
   icon,
   btn,
@@ -536,12 +537,14 @@ export function refreshLib() {
   grid.querySelector('.empty')?.remove();
   if (none)
     grid.append(
-      h(
-        'div.empty',
-        lib.photos.size
-          ? [h('p', 'No photos match.'), tbtn('Clear search and filters', clearFilters)]
-          : [h('p', 'Your library is empty.'), tbtn('Import photos', () => emit('import'), '.pri', 'image-plus')],
-      ),
+      lib.photos.size
+        ? emptyState('search', 'No photos match', 'Try other words, or remove a filter.', tbtn('Clear search and filters', clearFilters))
+        : emptyState(
+            'images',
+            'Your library is empty',
+            'Add photos from this device to start editing.',
+            tbtn('Import photos', () => emit('import'), '.pri', 'image-plus'),
+          ),
     );
   layout();
   drawGrid(true);
@@ -731,7 +734,7 @@ function buildHeader() {
   // The search box is made once, so typing never loses its place or closes the phone keyboard.
   input = h('input', {
     type: 'search',
-    placeholder: 'Search: sunset 5 stars, dogs last month',
+    placeholder: phone() ? 'Search photos' : 'Search: sunset 5 stars, dogs last month',
     value: L.q,
     'aria-label': 'Search photos',
     enterKeyHint: 'search',

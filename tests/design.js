@@ -3,9 +3,9 @@ await pg.click('.ws button[data-w="design"]');
 const f = await (await pg.waitForSelector('iframe[title="Design editor"]')).contentFrame();
 await f.waitForFunction('window.designReady');
 const tap = async (label) => f.locator(`[aria-label="${label}"]`).first().click();
-await tap('Menu');
-await f.getByRole('menuitem', { name: 'New' }).click();
-await f.getByRole('button', { name: /Square post/ }).click();
+check('the start page offers a new design', await f.locator('#empty').isVisible());
+await f.locator('#empty').getByRole('button', { name: /Square post/ }).click();
+check('the start page leaves once a design is open', !(await f.locator('#empty').isVisible()));
 await w(400);
 const box = await f.locator('#over').boundingBox();
 const at = (u, v) => {

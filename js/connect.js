@@ -5,7 +5,7 @@ import { lib, on, emit, dbPut, dbGet, saveKV, fileBlob } from './store.js';
 import { SLIDER, complete, defaults, maskDefaults } from './params.js';
 import { build } from './panels.js';
 import { refreshLib } from './library.js';
-import { h, btn, tbtn, toast, dialog, job, clone, uid, canvas, toBlob, clamp, debounce, confirmDlg } from './util.js';
+import { emptyState, h, btn, tbtn, toast, dialog, job, clone, uid, canvas, toBlob, clamp, debounce, confirmDlg } from './util.js';
 import { describeLocal } from './describe-local.js';
 import { localPanel } from './local-panel.js';
 import * as Local from './local-ai.js';
@@ -298,11 +298,11 @@ export async function shareAlbum(a) {
 }
 export async function sharedView(root) {
   const back = btn('arrow-left', 'Back to library', () => emit('view', 'library')),
-    b = h('div.shal', h('p.hint', 'Loading'));
+    b = h('div.shal', h('p.hint.loading', 'Loading'));
   root.replaceChildren(h('div.vh', back, h('b', 'Shared albums')), b);
   const c = await conn();
   if (!c) {
-    b.replaceChildren(h('div.empty', h('p', 'Shared albums appear here in the hosted version of the app.')));
+    b.replaceChildren(emptyState('share', 'Sharing needs the hosted app', 'Shared albums appear here in the hosted version of the app.'));
     return;
   }
   try {
@@ -335,10 +335,10 @@ export async function sharedView(root) {
               ),
             );
           })
-        : [h('div.empty', h('p', "Nothing shared yet. Open an album's menu and choose Share album."))]),
+        : [emptyState('share', 'Nothing shared yet', "Open an album's menu and choose Share album.")]),
     );
   } catch (e) {
-    b.replaceChildren(h('p.hint', e.message));
+    b.replaceChildren(emptyState('triangle-alert', 'Shared albums could not load', e.message, tbtn('Try again', () => sharedView(root))));
   }
 }
 

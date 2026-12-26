@@ -358,3 +358,7 @@ export const hash = (s) => {
   for (let i = 0; i < s.length; i++) a = ((a * 33) ^ s.charCodeAt(i)) >>> 0;
   return a.toString(36);
 };
+
+// The one look for a place with nothing in it yet: icon, what it is, what to do.
+export const emptyState = (name, title, text, ...actions) =>
+  h('div.empty', h('span.art', icon(name, 28)), h('h3', title), text && h('p', text), actions);

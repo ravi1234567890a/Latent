@@ -2302,63 +2302,90 @@ const SIZES = [
   ['A4 print', 2480, 3508],
   ['Logo', 1000, 1000, true],
 ];
+async function savedDocs() {
+  try {
+    return (await tx('readonly', (s) => s.getAll())).sort((a, b) => b.updated - a.updated);
+  } catch {
+    return [];
+  }
+}
+const sizeButtons = (close) =>
+  h(
+    'div.sizes',
+    SIZES.map(([n, w, h2, clear]) =>
+      h(
+        'button',
+        { type: 'button', onclick: () => (close(), newDoc(w, h2, clear ? null : '#ffffff', n)) },
+        h('b', n),
+        h('small', `${w} × ${h2}`),
+      ),
+    ),
+  );
+const savedList = (docs, close) =>
+  h(
+    'div.saved',
+    docs.map((r) => {
+      const item = h(
+        'div',
+        h(
+          'button.pic',
+          { type: 'button', onclick: async () => (close(), await load(r)) },
+          h('img', { src: r.thumb, alt: '' }),
+          h('span', r.name),
+        ),
+        btn('trash-2', 'Delete ' + r.name, async () => {
+          if (!(await confirmDlg('Delete design?', `"${r.name}" will be removed from this device.`))) return;
+          await tx('readwrite', (s) => s.delete(r.id));
+          item.remove();
+          if (doc?.id === r.id) {
+            doc = null;
+            document.body.classList.remove('has');
+            renderTop();
+            renderSide();
+            renderOpts();
+            draw();
+          }
+          if (!doc) renderStart();
+        }),
+      );
+      return item;
+    }),
+  );
 async function home() {
   await saveNow();
-  let docs = [];
-  try {
-    docs = (await tx('readonly', (s) => s.getAll())).sort((a, b) => b.updated - a.updated);
-  } catch {}
+  const docs = await savedDocs();
   const d = dialog(
     'Designs',
     [
-      h(
-        'div.go',
-        tbtn('Open a picture or PSD', () => (d.close(), fileIn.click()), '.pri', 'folder-open'),
-      ),
+      h('div.go', tbtn('Open a picture or PSD', () => (d.close(), fileIn.click()), '.pri', 'folder-open')),
       h('h3', 'New'),
-      h(
-        'div.sizes',
-        SIZES.map(([n, w, h2, clear]) =>
-          h(
-            'button',
-            { type: 'button', onclick: () => (d.close(), newDoc(w, h2, clear ? null : '#ffffff', n)) },
-            h('b', n),
-            h('small', `${w} × ${h2}`),
-          ),
-        ),
-      ),
+      sizeButtons(() => d.close()),
       docs.length > 0 && h('h3', 'Saved on this device'),
-      h(
-        'div.saved',
-        docs.map((r) => {
-          const item = h(
-            'div',
-            h(
-              'button.pic',
-              { type: 'button', onclick: async () => (d.close(), await load(r)) },
-              h('img', { src: r.thumb, alt: '' }),
-              h('span', r.name),
-            ),
-            btn('trash-2', 'Delete ' + r.name, async () => {
-              if (!(await confirmDlg('Delete design?', `"${r.name}" will be removed from this device.`))) return;
-              await tx('readwrite', (s) => s.delete(r.id));
-              item.remove();
-              if (doc?.id === r.id) {
-                doc = null;
-                document.body.classList.remove('has');
-                renderTop();
-                renderSide();
-                renderOpts();
-                draw();
-              }
-            }),
-          );
-          return item;
-        }),
-      ),
+      savedList(docs, () => d.close()),
     ],
     [],
     { wide: true },
+  );
+}
+
+// What shows while no design is open: the same kind of start page as the video editor's.
+const startPage = h('main#empty', { 'aria-label': 'Start a design' });
+async function renderStart() {
+  const docs = await savedDocs();
+  startPage.replaceChildren(
+    h(
+      'div.start',
+      h(
+        'button.hero',
+        { type: 'button', onclick: () => fileIn.click() },
+        h('i', icon('folder-open', 24)),
+        h('span', h('b', 'Open a picture or PSD'), h('span', 'Edit it with layers, masks, brushes and text. It stays on this device.')),
+      ),
+      h('h2', 'Start a new design'),
+      sizeButtons(() => {}),
+      docs.length > 0 && h('h2', 'Saved on this device'),
+      docs.length > 0 && savedList(docs, () => {}),
+    ),
   );
 }
 
@@ -2425,7 +2452,7 @@ root.replaceChildren(
   opts,
   stage,
   side,
-  h('div#empty', h('h2', 'Design'), h('p', 'Layers, masks, brushes, text and PSD files.'), tbtn('New or open', home, '.pri', 'plus')),
+  startPage,
   fileIn,
 );
 fileIn.onchange = async () => {
@@ -2488,7 +2515,11 @@ const ready = (async () => {
   }
 })();
 // The app shell calls this each time the workspace is shown.
-window.studioShown = () => takePhoto();
+window.studioShown = () => {
+  if (!doc) renderStart();
+  takePhoto();
+};
+renderStart();
 ready.then(takePhoto);
 window.designReady = true;
 

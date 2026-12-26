@@ -53,6 +53,7 @@ import { startSync, cloudPanel, keyPanel, shareAlbum, sharedView, assistant, gen
 import { save, zip } from './export.js';
 import { complete } from './params.js';
 import {
+  emptyState,
   $,
   $$,
   h,
@@ -101,9 +102,10 @@ async function show(v, arg) {
       await { people, map, compare: (r) => compare(r, arg || selected()), duplicates, shared: sharedView }[v](V.other, arg);
     } catch (e) {
       V.other.replaceChildren(
-        h(
-          'div.empty',
-          h('p', e.message),
+        emptyState(
+          'triangle-alert',
+          'This page could not open',
+          e.message,
           tbtn('Back to library', () => show('library')),
         ),
       );
@@ -172,7 +174,7 @@ function openVideo() {
   if (!frame) {
     const box = V.video,
       f = h('iframe', { title: 'Video editor', allow: 'microphone; fullscreen; autoplay; screen-wake-lock; clipboard-write' });
-    box.replaceChildren(h('div.empty', h('p', 'Opening the video editor')));
+    box.replaceChildren(h('div.empty.loading', h('p', 'Opening the video editor')));
     fetch('video/index.html')
       .then((r) => {
         if (!r.ok) throw 0;
