@@ -743,7 +743,7 @@ export class Timeline {
     if (!w || !q) return;
     const hw = this.hw,
       F = '"Geist Variable",Geist,sans-serif';
-    x.fillStyle = '#1b1b1c';
+    x.fillStyle = '#161617';
     x.fillRect(0, 0, w, h);
     const R = this.rows(),
       E = M.seqEnd(q);
@@ -752,10 +752,10 @@ export class Timeline {
     x.rect(hw, 0, w - hw, h);
     x.clip();
     for (const r of R) {
-      x.fillStyle = r.t.lock ? '#19191a' : '#202021';
+      x.fillStyle = r.t.lock ? '#151516' : '#1c1c1e';
       x.fillRect(hw, r.y, w - hw, r.h);
       if (r.t.lock) {
-        x.strokeStyle = '#2b2b2d';
+        x.strokeStyle = '#0f0f10';
         x.lineWidth = 1;
         x.beginPath();
         for (let i = hw - r.h; i < w; i += 9) {
@@ -801,7 +801,7 @@ export class Timeline {
     }
     if (q.caps.items.length) {
       const y = RULER;
-      x.fillStyle = '#1b1b1c';
+      x.fillStyle = '#161617';
       x.fillRect(hw, y, w - hw, CAPH);
       x.font = '11px ' + F;
       x.textBaseline = 'middle';
@@ -832,7 +832,7 @@ export class Timeline {
       x.fillRect(this.X(g.f), r.y, Math.max(6, g.d * this.ppf), r.h);
     }
     // ruler
-    x.fillStyle = '#242425';
+    x.fillStyle = '#202022';
     x.fillRect(hw, 0, w - hw, RULER);
     if (S.in != null || S.out != null) {
       x.fillStyle = '#5a5a5e';
@@ -928,7 +928,7 @@ export class Timeline {
     x.fill();
     x.restore();
     // headers
-    x.fillStyle = '#242425';
+    x.fillStyle = '#202022';
     x.fillRect(0, 0, hw, h);
     x.fillStyle = '#3b3b3e';
     x.fillRect(hw - 1, 0, 1, h);

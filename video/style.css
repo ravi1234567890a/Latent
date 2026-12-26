@@ -6,14 +6,14 @@
 }
 :root {
   color-scheme: dark;
-  --bg: #1b1b1c;
-  --panel: #242425;
-  --raise: #2f2f31;
-  --line: #3b3b3e;
-  --ink: #ededee;
+  --bg: #161617;
+  --panel: #202022;
+  --raise: #2c2c2f;
+  --line: #35353a;
+  --ink: #e9e9eb;
   --dim: #a5a5a9;
   --accent: #ff5a3c;
-  --r: 6px;
+  --r: 5px;
   --tlh: 300px;
   --sab: env(safe-area-inset-bottom, 0px);
   --sat: env(safe-area-inset-top, 0px);

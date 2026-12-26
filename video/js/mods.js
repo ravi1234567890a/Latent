@@ -9,6 +9,7 @@ import * as source from './source.js';
 import * as titles from './titles.js';
 import * as captions from './captions.js';
 import * as sound from './sound.js';
+import * as studio from './studio.js';
 import * as timelineTools from './timeline-tools.js';
 import * as color from './color.js';
 import * as colorPage from './color-page.js';
@@ -23,6 +24,7 @@ export const MODS = [
   titles.mount,
   captions.mount,
   sound.mount,
+  studio.mount,
   timelineTools.mount,
   exporting.mount,
   color.mount,

@@ -26,7 +26,8 @@ Chrome, Edge, or Safari 26 and later. Format with `prettier --print-width 120 --
 | `js/media.js` | Decoding, frame cache, filmstrips, waveforms, storage |
 | `js/projects.js` | Autosave, crash recovery, undo across reloads, versions, clean-up |
 | `js/source.js` | Source viewer, in and out points, subclips, missing files, light copies |
-| `js/audio.js`, `js/dsp.worker.js` | Live mix, offline mix, processing |
+| `js/audio.js`, `js/dsp.worker.js` | Live mix, offline mix, processing. `dsp.worker.js` is loaded twice: as a worker for whole clips, and as an audio worklet that runs the effect chains and the loudness meter |
+| `js/studio.js` | Sound studio: effect chains (`snd[]` of `{ id, type, off, p }` on a clip, a track, a bus in `seq.buses[]` or `seq.master`; settings are listed in `SND` in `model.js`), console, meters, Balance the mix (tests in `tests/studio.mjs` and `tests/studio-dsp.mjs`) |
 | `js/text.js` | Titles and captions |
 | `js/ai.js`, `js/asr.worker.js` | On-device speech, people, faces, stabilizer, tracking |
 | `js/base64.js` | Reads model files stored as base64 JSON (the hosted page refuses .bin, .tflite and .binarypb) |
@@ -43,7 +44,7 @@ Wrap every edit in `A.edit('Label', () => {})`, which records undo and autosaves
 
 A section made with `kit.section(key, title, children)` gets `data-k="c-<key>"`. The phone sheets show sections by
 that key, and turn several `.row` sliders in one section into chips with one large slider, so keep the existing keys:
-`basic looks curves wheels hsl finish` (color), `text motion op speed stab crop trans masks fx keys` (clip), `lvl voice mix` (sound).
+`basic looks curves wheels hsl finish` (color), `text motion op speed stab crop trans masks fx keys` (clip), `lvl voice rack parts mix` (sound).
 
 ## Tests
 

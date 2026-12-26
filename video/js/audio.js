@@ -1,5 +1,5 @@
 // Sound engine. One chain per clip, used the same way for playback and export.
-import { val, volAt, sourceAdvance, srcSpan, end, track, prevClip, nextClip, seqEnd, clamp } from './model.js';
+import { SND, sndDef, val, volAt, sourceAdvance, srcSpan, end, track, prevClip, nextClip, seqEnd, clamp } from './model.js';
 import { RATE, BLOCK, audioBlock, pcm, missing } from './media.js';
 import { toast } from './ui.js';
 let W,
@@ -30,7 +30,7 @@ export function dsp(op, d, tr = []) {
   });
 }
 export const db = v => (v <= -60 ? 0 : 10 ** (v / 20));
-const CLEAN = ['dn', 'vi', 'es', 'hum'], // clean-up that needs the whole clip at once
+const CLEAN = ['dn', 'vi', 'es', 'hum', 'sepV', 'sepB', 'stV', 'stD', 'stB', 'stO', 'pit', 'tune'], // clean-up that needs the whole clip at once
   special = c => (c.p?.sp ?? 1) !== 1 || c.k?.sp?.length || c.reverse || CLEAN.some(k => c.p?.[k]);
 
 // All audible clips, with nested sequences flattened into the parent timeline.
@@ -73,7 +73,7 @@ export function audible(p, q, depth = 0) {
 const procCache = new Map();
 function processed(m, c, fps) {
   // whole-clip buffer for speed, ramps, reverse and noise reduction
-  const key = JSON.stringify([m.id, c.in, c.d, fps, c.p?.sp, c.k?.sp, c.reverse, ...CLEAN.map(k => c.p?.[k])]);
+  const key = JSON.stringify([m.id, c.in, c.d, fps, c.p?.sp, c.k?.sp, c.reverse, ...CLEAN.map(k => c.p?.[k]), c.key, c.scale]);
   let r = procCache.get(key);
   if (r) return r;
   r = (async () => {
@@ -97,6 +97,14 @@ function processed(m, c, fps) {
         vi: (c.p?.vi || 0) / 100,
         es: (c.p?.es || 0) / 100,
         hum: c.p?.hum,
+        sep: (c.p?.sepV || c.p?.sepB) && [db(c.p.sepV || 0), db(c.p.sepB || 0)],
+        stems:
+          (c.p?.stV || c.p?.stD || c.p?.stB || c.p?.stO) &&
+          Object.fromEntries(['V', 'D', 'B', 'O'].map(k => [k.toLowerCase(), db(c.p['st' + k] || 0)])),
+        pit: c.p?.pit,
+        tune: (c.p?.tune || 0) / 100,
+        key: c.key,
+        scale: c.scale,
         reverse: c.reverse,
         map,
         n: Math.round(d * RATE),
@@ -128,6 +136,67 @@ const impulse = ctx => {
   return ir;
 };
 
+// The studio's effects run in an audio worklet, live and in exports alike.
+const ready = new WeakMap();
+const studio = ctx => {
+  let r = ready.get(ctx);
+  if (!r) {
+    r = ctx.audioWorklet
+      ? ctx.audioWorklet.addModule(new URL('./dsp.worker.js', import.meta.url)).then(() => true)
+      : Promise.reject(new Error('no audio worklet'));
+    r = r.catch(e => {
+      console.warn(e);
+      return false;
+    });
+    ready.set(ctx, r);
+  }
+  return r.then(ok => (ctx.studio = ok));
+};
+export const chainOf = o =>
+  o?.sndOff ? [] : (o?.snd || []).filter(e => !e.off && SND[e.type]).map(e => ({ id: e.id, type: e.type, p: { ...sndDef(e.type), ...e.p } }));
+const usesStudio = (p, q) =>
+  p.seqs.concat(q).some(s => [s.master, ...s.tracks, ...(s.buses || []), ...s.clips].some(o => chainOf(o).length));
+let warned = false;
+const noStudio = () => {
+  if (!warned) toast('This browser cannot run the studio effects, so they are left out.');
+  warned = true;
+};
+// an effect chain that sits between two nodes and gets out of the way when it is empty
+class Rack {
+  constructor(ctx, a, b, live) {
+    Object.assign(this, { ctx, a, b, live, gr: {} });
+    a.connect(b);
+  }
+  set(o) {
+    const l = chainOf(o),
+      sig = JSON.stringify(l);
+    if (sig === this.sig || !this.ctx.studio) return;
+    this.sig = sig;
+    if (!l.length) {
+      if (!this.n) return;
+      this.a.disconnect(this.n);
+      this.a.connect(this.b);
+      this.end();
+      return;
+    }
+    if (this.n) return this.n.port.postMessage(l);
+    this.n = new AudioWorkletNode(this.ctx, 'latent-chain', {
+      outputChannelCount: [2],
+      processorOptions: { list: l, live: this.live },
+    });
+    this.n.port.onmessage = e => (this.gr = Object.fromEntries(e.data));
+    this.a.disconnect(this.b);
+    this.a.connect(this.n).connect(this.b);
+  }
+  end() {
+    if (!this.n) return;
+    this.n.port.postMessage('end');
+    this.n.disconnect();
+    this.n = null;
+    this.gr = {};
+  }
+}
+
 export class Mixer {
   // tracks -> master, either live or offline
   constructor(ctx, q, live) {
@@ -145,11 +214,18 @@ export class Mixer {
     lim.release.value = 0.08;
     const trim = ctx.createGain();
     trim.gain.value = 10 ** (-0.9 / 20);
-    g.connect(lim).connect(trim);
+    this.rack = new Rack(ctx, g, lim, !!live);
+    this.rack.set(q.master);
+    lim.connect(trim);
     this.out = trim;
     trim.connect(live?.dest || ctx.destination);
     if (live) {
       this.meter = this.split(trim);
+      if (ctx.studio) {
+        this.loud = new AudioWorkletNode(ctx, 'latent-loud', { numberOfOutputs: 1 });
+        this.loud.port.onmessage = e => (this.reading = e.data);
+        trim.connect(this.loud).connect(ctx.destination); // it plays nothing, but a node has to lead somewhere to run
+      }
     }
     this.live = !!live;
   }
@@ -184,16 +260,43 @@ export class Mixer {
       let last = g;
       for (const n of eq) last = last.connect(n);
       if (t.comp > 0) last = this.squeeze(last, t.comp);
-      last.connect(p).connect(this.master);
-      b = { g, p, eq, meter: this.live ? this.split(p) : null };
+      const rack = new Rack(c, last, p, this.live);
+      const to = this.into(q, t);
+      p.connect(to);
+      b = { g, p, eq, rack, q, to, meter: this.live ? this.split(p) : null };
       this.bus.set(t.id, b);
       this.setBus(t);
     }
     return b;
   }
+  // where a track goes: one of the sequence's buses, or straight to the mix
+  into(q, t) {
+    const o = t.out && q.buses?.find(x => x.id === t.out);
+    if (!o) return this.master;
+    let b = this.bus.get(o.id);
+    if (!b) {
+      const g = this.ctx.createGain(),
+        p = this.ctx.createStereoPanner();
+      b = { g, p, rack: new Rack(this.ctx, g, p, this.live), meter: this.live ? this.split(p) : null };
+      p.connect(this.master);
+      this.bus.set(o.id, b);
+      this.setBus(o);
+    }
+    return b.g;
+  }
   setBus(t) {
     const b = this.bus.get(t.id);
-    if (b) {
+    if (b && !b.eq) {
+      b.g.gain.value = t.mute ? 0 : db(t.vol || 0);
+      b.p.pan.value = (t.pan || 0) / 100;
+      b.rack.set(t);
+    } else if (b) {
+      b.rack.set(t);
+      const to = this.into(b.q, t);
+      if (to !== b.to) {
+        b.p.disconnect(b.to);
+        b.p.connect((b.to = to));
+      }
       b.g.gain.value = db(t.vol || 0);
       b.p.pan.value = (t.pan || 0) / 100;
       ['eqL', 'eqM', 'eqH'].forEach((k, i) => (b.eq[i].gain.value = t[k] || 0));
@@ -238,7 +341,9 @@ export class Mixer {
     if (p('comp') > 0) last = this.squeeze(last, p('comp'));
     n.gain = x.createGain();
     n.gain.gain.value = 0;
-    go(n.gain);
+    n.rack = new Rack(x, last, n.gain, this.live);
+    n.rack.set(c);
+    last = n.gain;
     n.pan = x.createStereoPanner();
     go(n.pan);
     const outs = [last];
@@ -356,6 +461,7 @@ export class Mixer {
         v.c = c;
         if (n.hp) n.hp.frequency.value = p.hp || 20;
         if (n.lp) n.lp.frequency.value = p.lp || 20000;
+        n.rack.set(c);
         n.eqL.gain.value = p.eqL || 0;
         n.eqM.gain.value = p.eqM || 0;
         n.eqH.gain.value = p.eqH || 0;
@@ -367,7 +473,27 @@ export class Mixer {
         n.pan.pan.value = (p.pan || 0) / 100;
       }
   }
+  // how much an effect turns the sound down right now, in dB
+  gr(on, id) {
+    const r = on === 'master' ? this.rack : this.bus.get(on)?.rack || [...this.voices.values()].find(v => v.c.id === on && v.n)?.n.rack;
+    return r?.gr[id] || 0;
+  }
+  // a finer analyser for the picture behind the equalizer, on a track, a bus or the mix
+  tap(k) {
+    const n = k === 'master' ? this.out : this.bus.get(k)?.p;
+    if (!n) return null;
+    if (this.tapped !== n) {
+      this.an?.disconnect();
+      this.an = this.ctx.createAnalyser();
+      this.an.fftSize = 4096;
+      n.connect(this.an);
+      this.tapped = n;
+    }
+    return this.an;
+  }
   kill() {
+    for (const r of [this.rack, ...[...this.bus.values()].map(b => b.rack), ...[...this.voices.values()].map(v => v.n?.rack)]) r?.end();
+    this.loud?.port.postMessage('end');
     for (const v of this.voices.values())
       for (const s of v.src || [])
         try {
@@ -389,6 +515,8 @@ export class LiveAudio {
     this.ctx ??= new AudioContext({ sampleRate: RATE, latencyHint: 'interactive' });
     if (this.ctx.state !== 'running') await Promise.race([this.ctx.resume(), new Promise(r => setTimeout(r, 400))]);
     const gen = this.gen;
+    if (!(await studio(this.ctx)) && usesStudio(p, q)) noStudio();
+    if (gen !== this.gen) return false;
     this.p = p;
     this.q = q;
     this.mix = new Mixer(this.ctx, q, {});
@@ -463,6 +591,7 @@ export class LiveAudio {
     if (!this.mix) return null;
     return {
       master: f(this.mix.meter),
+      loud: this.mix.reading,
       tracks: Object.fromEntries([...this.mix.bus].filter(b => b[1].meter).map(([k, b]) => [k, f(b.meter)])),
     };
   }
@@ -486,15 +615,17 @@ export class LiveAudio {
 }
 // Offline mix in 30 s pieces with a run-in, so long programs do not need one huge buffer.
 export async function* renderMix(p, q, a, b, only) {
-  const S = 30,
-    PRE = 2.5;
-  const vs = audible(p, q).filter(v => !only || only(v.c));
+  const vs = audible(p, q).filter(v => !only || only(v.c)),
+    fx = usesStudio(p, q),
+    S = 30,
+    PRE = fx ? 8 : 2.5; // long enough for echoes and levels to settle before the part that is kept
   for (let t = a; t < b - 1e-6; t += S) {
     const z = Math.min(b, t + S),
       from = Math.max(a, t - PRE),
       n = Math.round((z - from) * RATE),
-      ctx = new OfflineAudioContext(2, n, RATE),
-      mx = new Mixer(ctx, q, null);
+      ctx = new OfflineAudioContext(2, n, RATE);
+    if (fx && !(await studio(ctx))) noStudio();
+    const mx = new Mixer(ctx, q, null);
     for (const v0 of vs) {
       const v = { ...v0, n: null },
         x = Math.max(from, v.a),
