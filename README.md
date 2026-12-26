@@ -27,11 +27,19 @@ Then open http://localhost:8000. Any static web host works too.
 - **Files:** opens JPEG, PNG, WebP, TIFF, HEIC, DNG and camera RAW. Exports JPEG, HDR JPEG, PNG, WebP, TIFF and DNG, plus print PDF, book PDF and web gallery.
 - **Wide color:** RAW photos and pictures with a wide color profile (iPhone HEIC, Display P3, Adobe RGB, 10-bit and HDR HEIF) are edited in Display P3. Everything else stays sRGB.
 
-## Optional AI key
+## Where the AI runs
 
-Everything works without a key, using free models and rules that run on your device. Describe an edit turns plain words such as "warmer", "fix the exposure" or "make the sky more dramatic" into slider moves on the device; in the version hosted on Claude it can use your Claude account instead.
+On your own hardware first. Masks, removal, denoise, enlarging, face grouping, search and captions run in the browser. So do described edits for common wording, on both the photo and video side.
 
-Under Settings > AI you can still add your own Google, OpenAI or Anthropic key, for generative fill and for describing edits with a larger model. The key is kept in your browser's local storage and is sent only to the provider you chose. A key does not work in the version hosted on Claude, because that page cannot contact outside services; it needs a copy on ordinary web hosting.
+Under Settings > AI you can add bigger local models:
+
+- **In this browser:** download a small language model (about 500 MB) that understands freer wording in photo edits.
+- **On your computer:** Ollama, LM Studio or llama.cpp for described edits, including a model that can see the photo. For Ollama, set `OLLAMA_ORIGINS` to the app's address.
+- **Generative fill:** Stable Diffusion WebUI (AUTOMATIC1111 or Forge), started with `--api --cors-allow-origins=<the app's address>`.
+
+A paid key (Google, OpenAI or Anthropic) is only a fallback for what nothing local can do. It stays in your browser and goes only to that provider.
+
+The version hosted on Claude cannot contact other addresses, so downloads, local servers and keys need a copy on ordinary web hosting or on your computer.
 
 ## Known limits
 

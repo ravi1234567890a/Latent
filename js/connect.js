@@ -7,6 +7,8 @@ import { build } from './panels.js';
 import { refreshLib } from './library.js';
 import { h, btn, tbtn, toast, dialog, job, clone, uid, canvas, toBlob, clamp, debounce, confirmDlg } from './util.js';
 import { describeLocal } from './describe-local.js';
+import { localPanel } from './local-panel.js';
+import * as Local from './local-ai.js';
 
 const use = (n, ms = 20000) =>
   window.claude?.use
@@ -449,13 +451,12 @@ export function keyPanel() {
   return [
     h(
       'p',
-      'Everything in the app works without a key: masks, removal, denoise, lens blur, enlarging and describing an edit in words all run on your device for free. A key adds generative fill and a model that understands more kinds of request when you describe an edit. It is kept in this browser and sent only to the provider you choose, who bills you.',
+      'Masks, removal, denoise, lens blur, enlarging, captions and describing an edit all run on your own device for free. Nothing below is needed for them.',
     ),
-    hosted() &&
-      h(
-        'p.warn',
-        'This hosted page is not allowed to contact outside services, so a key only works in a copy of the app on ordinary web hosting. Describing an edit works here through your Claude account, or on your device if you say no to that.',
-      ),
+    ...localPanel(),
+    h('h3', 'Paid AI, only as a fallback'),
+    h('p.hint', 'Your key is used only when nothing on your device or computer can do the job. It stays in this browser and goes only to the provider you pick.'),
+    hosted() && h('p.warn', 'This hosted page cannot contact outside services, so a key only works in a copy of the app on ordinary web hosting.'),
     box,
   ];
 }
@@ -547,6 +548,31 @@ async function askKey(prompt, img) {
 }
 
 // ---------- describe an edit ----------
+const dataURL = async (b) => `data:${b.type};base64,${await b64(b)}`;
+// A half-gigabyte model cannot handle forty sliders, so it picks from a short list in steps of -2..2.
+const SMALL = {
+  exposure: 0.4, contrast: 18, highlights: 25, shadows: 25, temp: 18, tint: 10, saturation: 15, vibrance: 18,
+  clarity: 12, dehaze: 12, grain: 18, vig: 18,
+};
+const smallPrompt = (q) => [
+  {
+    role: 'system',
+    content: `You turn a photo editing request into JSON. Keys you may use: ${Object.keys(SMALL).join(', ')}. Each value is -2, -1, 1 or 2. exposure is brightness. temp is warmth (negative is bluer). vig negative darkens the corners. Answer with JSON only.`,
+  },
+  { role: 'user', content: 'a cold winter morning' },
+  { role: 'assistant', content: '{"temp":-2,"exposure":1,"contrast":-1}' },
+  { role: 'user', content: 'like an old horror film' },
+  { role: 'assistant', content: '{"saturation":-2,"contrast":2,"grain":2,"vig":-2,"exposure":-1}' },
+  { role: 'user', content: q },
+];
+function fromSmall(text, p) {
+  const o = Local.readJSON(text),
+    set = {};
+  for (const [k, v] of Object.entries(o || {}))
+    if (SMALL[k] && SLIDER[k] && isFinite(v) && +v)
+      set[k] = clamp((p[k] ?? SLIDER[k].def) + clamp(+v, -2, 2) * SMALL[k], SLIDER[k].min, SLIDER[k].max);
+  return Object.keys(set).length ? { say: 'Adjusted to match.', set, areas: [] } : null;
+}
 const KEYS = () =>
   Object.values(SLIDER)
     .filter((s) => !/^(gX|gY|gProj|dist|lvig|caR|caB|cSh|cR|cG|cB|bw)/.test(s.key))
@@ -604,29 +630,78 @@ export function assistant() {
           .map((k) => [k, rec.p[k]]),
       );
       const prompt = `You are a photo editor adjusting a photo with sliders. The photo as it looks now is attached.\nRequest: ${JSON.stringify(q)}\nSliders (key, name, range; 0 is neutral unless noted): ${KEYS()}.\nhue0-7, sat0-7, lum0-7 are red, orange, yellow, green, aqua, blue, purple, magenta. gsH/gsS, gmH/gmS, ghH/ghS are shadow, midtone and highlight tint hue in degrees and strength.\nCurrent non-neutral values: ${JSON.stringify(cur)}\nLocal areas you may adjust separately: ${AREAS.join(', ')}.\nReply with only JSON: {"say": one or two plain sentences on what you changed, "set": {key: final value}, "areas": [{"area": name, "set": {key: value}}]}. Give final values, not differences. Prefer restraint. Use "areas" only when the request or photo needs it. If the request is not possible with sliders, explain in "say" and leave "set" empty.`;
-      // A key the person added comes first, then Claude on the hosted page; with neither, it is worked out on this device.
-      const k = AIK(),
-        smp = k.key && !hosted() ? null : await use('sample', 8000);
-      let out, j;
-      if (k.key && !hosted()) out = await askKey(prompt, await photo());
-      else if (smp) {
-        const lim = await smp.limits?.().catch(() => null);
-        out = await smp(prompt, { ...(lim?.images ? { images: [await photo()] } : {}), cache: false })
-          .then((r) => r.text)
-          .catch((e) => {
-            if (e.code === 'not_granted') return null;
-            throw e;
-          });
+      let j = null,
+        by = '';
+      const local = () => describeLocal(q, rec.p, D.rec === rec ? D.s : null);
+      const understood = (x) => x && (Object.keys(x.set || {}).length || x.areas?.length);
+      // 1. A model on their own computer, which can look at the photo.
+      if (Local.computerReady()) {
+        w.textContent = 'Asking the model on your computer';
+        try {
+          const url = await dataURL(await photo()),
+            r = await Local.askComputer(prompt, url);
+          j = Local.readJSON(r.text);
+          if (understood(j)) by = r.saw ? 'Done on your computer.' : 'Done on your computer, without seeing the photo.';
+          else j = null;
+        } catch (e) {
+          add('ai', e.message + ' Using the built-in words instead.');
+          log.append(w);
+        }
       }
-      if (out) j = JSON.parse(out.slice(out.indexOf('{'), out.lastIndexOf('}') + 1));
-      else j = describeLocal(q, rec.p, D.rec === rec ? D.s : null);
+      // 2. The built-in word list: instant and predictable.
+      let rules = null;
+      if (!j) {
+        rules = local();
+        if (understood(rules)) j = rules;
+      }
+      // 3. The small model in the browser, for wording the list does not know.
+      if (!j && Local.browserReady()) {
+        w.textContent = 'Thinking on this device';
+        try {
+          j = fromSmall(await Local.askBrowser(smallPrompt(q), 200), rec.p);
+          if (j) by = 'Worked out by the model in your browser.';
+        } catch (e) {
+          console.warn(e);
+        }
+      }
+      // 4. Paid AI, only when nothing on the device understood: their key, or their Claude account on the hosted page.
+      if (!j) {
+        const k = AIK();
+        let out = null;
+        if (k.key && k.text && !hosted()) {
+          w.textContent = 'Asking your AI provider';
+          out = await askKey(prompt, await photo());
+          by = 'Done with your API key, because nothing on this device understood the request.';
+        } else {
+          const smp = await use('sample', 8000);
+          if (smp) {
+            const lim = await smp.limits?.().catch(() => null);
+            out = await smp(prompt, { ...(lim?.images ? { images: [await photo()] } : {}), cache: false })
+              .then((r) => r.text)
+              .catch((e) => {
+                if (e.code === 'not_granted') return null;
+                throw e;
+              });
+            if (out) by = 'Done with your Claude account, because nothing on this device understood the request.';
+          }
+        }
+        if (out) {
+          j = Local.readJSON(out);
+          if (!j) throw new SyntaxError('unreadable');
+        }
+      }
+      if (!j) j = rules;
       const put = (o, set) => {
         for (const [key, v] of Object.entries(set || {}))
           if (SLIDER[key] && isFinite(v)) o[key] = clamp(+v, SLIDER[key].min, SLIDER[key].max);
       };
       const p = clone(rec.p);
-      if (!out && j.raw) Object.assign(p, j.raw);
+      if (j === rules && j.raw) Object.assign(p, j.raw);
       put(p, j.set);
+      if (!Object.keys(j.set || {}).length && !j.areas?.length) {
+        w.textContent = String(j.say);
+        return;
+      }
       for (const a of (j.areas || []).slice(0, 5)) {
         if (!AREAS.includes(a.area)) continue;
         const m = {
@@ -651,7 +726,7 @@ export function assistant() {
       }
       await commit(rec, 'Described edit');
       w.replaceChildren(
-        h('span', String(j.say || 'Done.')),
+        h('span', String(j.say || 'Done.') + (by ? ' ' + by : '')),
         tbtn(
           'Undo this',
           async () => {
@@ -697,18 +772,19 @@ export function assistant() {
 // ---------- generative fill ----------
 export async function generative({ pts, r }) {
   const k = AIK(),
-    P = PROV[k.p];
-  if (!k.key || !P?.image)
+    P = PROV[k.p],
+    mine = Local.fillReady(),
+    paid = !!(k.key && P?.image && !hosted());
+  if (!mine && !paid)
     return dialog(
-      'Generative fill needs a key',
+      'Generative fill needs an image model',
       [
         h(
           'p',
-          'Making new image content needs a large AI model, which is not free to run. Add your own Google or OpenAI key in Settings to use it.',
+          'Making new picture content needs a large model. Run Stable Diffusion WebUI on your own computer for free, or add your own Google or OpenAI key, both in Settings.',
         ),
-        hosted() &&
-          h('p.warn', 'This hosted page cannot contact those services, so it only works in a copy of the app on ordinary web hosting.'),
-        h('p', 'Remove works right now, for free, and rebuilds the area from the rest of the photo.'),
+        hosted() && h('p.warn', 'This hosted page cannot contact either one, so it only works in a copy of the app on ordinary web hosting.'),
+        h('p', 'Remove works right now, on this device, and rebuilds the area from the rest of the photo.'),
       ],
       [
         {
@@ -731,7 +807,7 @@ export async function generative({ pts, r }) {
     placeholder: 'What should be there? Leave empty to just remove',
     'aria-label': 'What should be there',
   });
-  dialog('Generative fill', t, [
+  dialog('Generative fill', [t, h('p.hint', mine ? 'Runs on your computer.' : `Sends this part of the photo to ${P.n} using your key.`)], [
     { label: 'Cancel' },
     {
       label: 'Generate',
@@ -742,7 +818,7 @@ export async function generative({ pts, r }) {
     },
   ]);
   t.focus();
-  async function run(what) {
+  async function run(what, usePaid = !mine) {
     const rec = D.rec,
       s = D.s,
       E = engine(),
@@ -777,7 +853,14 @@ export async function generative({ pts, r }) {
       const w = (R / S) * N * 2;
       let out;
       const want = what ? `Fill it with: ${what}.` : 'Remove what is there and continue the background naturally.';
-      if (k.p === 'openai') {
+      if (!usePaid) {
+        const m = canvas(N, N),
+          y = m.getContext('2d');
+        y.fillStyle = '#000';
+        y.fillRect(0, 0, N, N);
+        stroke(y, '#fff', w * 1.1);
+        out = await Local.localFill({ image: c.toDataURL('image/png'), mask: m.toDataURL('image/png'), prompt: what, size: N });
+      } else if (k.p === 'openai') {
         const m = canvas(N, N),
           y = m.getContext('2d');
         y.fillRect(0, 0, N, N);
@@ -832,6 +915,13 @@ export async function generative({ pts, r }) {
       build();
       draw();
     } catch (e) {
+      // Never send the photo to a paid service without being asked.
+      if (!usePaid && paid) {
+        j.done();
+        if (await confirmDlg('Use your API key instead?', `${e.message} You can send this part of the photo to ${P.n}.`, 'Send it'))
+          run(what, true);
+        return;
+      }
       toast(e.message, 7000);
     }
     j.done();
