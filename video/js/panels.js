@@ -28,6 +28,8 @@ import { setParam, finishPath, COLOR } from './app.js';
 import { LOGS, parseCube, saveCube, loadCube, lookAt } from './color.js';
 import { dsp } from './audio.js';
 import { buildPhone } from './phone.js';
+import { sayLocal } from './say-local.js';
+import * as Local from '../../js/local-ai.js';
 import { MODS } from './mods.js';
 const { end, val, uid, clamp, DEF, ANIM } = M;
 const LT = [
@@ -3374,7 +3376,7 @@ export function buildPanels(A) {
     );
   };
 
-  // ----- assistant: plain-language edits, through Claude in the hosted app or the person's own key elsewhere
+  // ----- assistant: plain-language edits. Their own computer or built-in commands first; paid AI only as a fallback
   const useClaude = async () => {
     for (const c of [
       window.claude,
@@ -3392,7 +3394,7 @@ export function buildPanels(A) {
       }
     return null;
   };
-  const TOOLS = `Reply with JSON only: {"say": "one short sentence", "do": [actions]}. Times are seconds on the timeline. Actions: {"a":"split","t":3.2} {"a":"cut","from":1,"to":2} (removes the range on all tracks and closes the gap) {"a":"delete","clip":"id"} {"a":"set","clip":"id","param":"name","value":0} with params op(0-100) scale(100) x y rot temp tint con hi sh sat(100) vib exp(-4..4) vig grain fade sharp vol(dB) pan fadeIn fadeOut comp dn eqL eqM eqH {"a":"speed","clip":"id","value":2} {"a":"title","text":"..","t":0,"dur":3,"style":0} styles: ${TITLES.map((t, i) => i + '=' + t[0]).join(', ')} {"a":"transition","clip":"id","name":"Fade"} (into that clip) {"a":"effect","clip":"id","name":"key"} keys: ${Object.keys(FX).join(' ')} {"a":"marker","t":2,"name":".."} {"a":"rename","clip":"id","name":".."} {"a":"add","media":"id","t":0,"in":0,"out":4} {"a":"captions","style":"${CAPSTYLES.map(c => c[0]).join('|')}"} {"a":"run","tool":"transcribe|pauses|duck|auto_color|scene_cuts"}. If the request is a question, answer in say and leave do empty.`;
+  const TOOLS = `Reply with JSON only: {"say": "one short sentence", "do": [actions]}. Times are seconds on the timeline. Actions: {"a":"split","t":3.2} {"a":"cut","from":1,"to":2} (removes the range on all tracks and closes the gap) {"a":"delete","clip":"id"} {"a":"set","clip":"id","param":"name","value":0} with params op(0-100) scale(100) x y rot temp tint con hi sh sat(100) vib exp(-4..4) vig grain fade sharp vol(dB) pan fadeIn fadeOut comp dn eqL eqM eqH {"a":"speed","clip":"id","value":2} {"a":"title","text":"..","t":0,"dur":3,"style":0} styles: ${TITLES.map((t, i) => i + '=' + t[0]).join(', ')} {"a":"transition","clip":"id","name":"Fade"} (into that clip; add "out":true to fade it out at its end) {"a":"effect","clip":"id","name":"key"} keys: ${Object.keys(FX).join(' ')} {"a":"marker","t":2,"name":".."} {"a":"rename","clip":"id","name":".."} {"a":"add","media":"id","t":0,"in":0,"out":4} {"a":"captions","style":"${CAPSTYLES.map(c => c[0]).join('|')}"} {"a":"run","tool":"transcribe|pauses|duck|auto_color|scene_cuts"}. If the request is a question, answer in say and leave do empty.`;
   P.assistant = async () => {
     const log = h('div'),
       inp = h('textarea', {
@@ -3416,14 +3418,12 @@ export function buildPanels(A) {
         h(
           'p',
           { class: 'note' },
-          'Claude is not connected here. You can use your own Anthropic API key instead. It stays in this tab and is not saved. Pages published on claude.ai block outside requests, so a key only works in a copy you host yourself.',
+          'Optional fallback: your own Anthropic API key, used only for requests nothing on your device understands. It stays in this tab and is not saved. Pages published on claude.ai block outside requests, so a key only works in a copy you host yourself.',
         ),
         key,
       );
     const claude = useClaude();
-    claude.then(s => {
-      kb.hidden = !!s;
-    });
+
     const go = h(
       'button',
       {
@@ -3443,6 +3443,7 @@ export function buildPanels(A) {
                   name: c.name,
                   type: c.type,
                   role: c.role,
+                  kind: M.track(q, c.tr).kind,
                   start: +(c.s / q.fps).toFixed(2),
                   dur: +(c.d / q.fps).toFixed(2),
                   selected: S.sel.has(c.id) || undefined,
@@ -3453,35 +3454,63 @@ export function buildPanels(A) {
                 captions: q.caps.items.slice(0, 200).map(i => [+i.s.toFixed(1), i.text]),
               },
               msg = `You edit a video timeline.\n${TOOLS}\n\nProject:\n${JSON.stringify(ctx)}\n\nRequest: ${t}`;
-            const s = await claude;
-            let out;
-            if (s) out = (await s([{ role: 'user', content: msg }])).text;
-            else {
-              if (!V.key) throw new Error('Enter an API key first.');
-              const r = await fetch('https://api.anthropic.com/v1/messages', {
-                method: 'POST',
-                headers: {
-                  'content-type': 'application/json',
-                  'x-api-key': V.key,
-                  'anthropic-version': '2023-06-01',
-                  'anthropic-dangerous-direct-browser-access': 'true',
-                },
-                body: JSON.stringify({
-                  model: 'claude-sonnet-5-6',
-                  max_tokens: 4000,
-                  messages: [{ role: 'user', content: msg }],
-                }),
-              }).catch(() => {
-                throw new Error('This page is not allowed to contact the service. Host your own copy to use a key.');
-              });
-              const j = await r.json();
-              if (!r.ok) throw new Error(j.error?.message || 'The service refused the request.');
-              out = j.content.map(c => c.text || '').join('');
+            let j = null,
+              by = '';
+            // 1. A model on their own computer.
+            if (Local.computerReady()) {
+              try {
+                j = Local.readJSON((await Local.askComputer(msg)).text);
+                if (j) by = 'Done on your computer.';
+              } catch (e) {
+                by = e.message;
+              }
             }
-            const j = JSON.parse(out.slice(out.indexOf('{'), out.lastIndexOf('}') + 1));
+            // 2. Built-in commands, on this device.
+            if (!j) {
+              j = sayLocal(t, { clips: ctx.clips, ...ctx.sequence });
+              if (j) by = 'Worked out on this device.';
+            }
+            // 3. Paid AI, only when nothing on the device understood.
+            if (!j) {
+              const s = await claude;
+              let out;
+              if (s) out = (await s([{ role: 'user', content: msg }])).text;
+              else {
+                if (!V.key) {
+                  kb.hidden = false;
+                  throw new Error(
+                    (by ? by + ' ' : '') +
+                      'I did not understand that on this device. Try words like "fade out the music", "warm up every shot" or "add a title that says Day One", connect a model on your computer in the photo side\'s Settings > AI, or add a key below.',
+                  );
+                }
+                const r = await fetch('https://api.anthropic.com/v1/messages', {
+                  method: 'POST',
+                  headers: {
+                    'content-type': 'application/json',
+                    'x-api-key': V.key,
+                    'anthropic-version': '2023-06-01',
+                    'anthropic-dangerous-direct-browser-access': 'true',
+                  },
+                  body: JSON.stringify({
+                    model: 'claude-sonnet-5-6',
+                    max_tokens: 4000,
+                    messages: [{ role: 'user', content: msg }],
+                  }),
+                }).catch(() => {
+                  throw new Error('This page is not allowed to contact the service. Host your own copy to use a key.');
+                });
+                const body = await r.json();
+                if (!r.ok) throw new Error(body.error?.message || 'The service refused the request.');
+                out = body.content.map(c => c.text || '').join('');
+              }
+              j = Local.readJSON(out);
+              if (!j) throw new SyntaxError('unreadable');
+              by = 'Used your paid AI, because nothing on this device understood the request.';
+            }
             const n = P.run(j.do || []);
             log.replaceChildren(
               h('p', null, j.say || 'Done.'),
+              h('p', { class: 'note' }, by),
               n ? h('p', { class: 'note' }, `${n} change${n > 1 ? 's' : ''} made. One undo takes them all back.`) : '',
             );
             inp.value = '';
@@ -3567,7 +3596,7 @@ export function buildPanels(A) {
               p: { x: X, y: Y },
             });
           } else if (x.a === 'transition' && c && A.trans.some(t => t.name === x.name))
-            c.tin = { type: x.name, d: Math.min(c.d, Math.round(q.fps * 0.8)) };
+            c[x.out ? 'tout' : 'tin'] = { type: x.name, d: Math.min(c.d, Math.round(q.fps * (+x.dur || 0.8))) };
           else if (x.a === 'effect' && c && FX[x.name]) (c.fx ??= []).push({ id: uid(), type: x.name, p: {} });
           else if (x.a === 'marker') q.markers.push({ id: uid(), f: F(x.t), name: String(x.name || '') });
           else if (x.a === 'rename' && c) c.name = String(x.name);
