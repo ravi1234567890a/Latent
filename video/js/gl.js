@@ -1,6 +1,7 @@
 // WebGL2 compositor. Preview, scopes, thumbnails and export all go through render(), so they always match.
 import { val, srcTime, end, videoTracks, clipsOn, prevClip, nextClip, seqEnd, clamp } from './model.js';
 import { LOGS, LOGN, logTable, curveFn, isId, hueTable, bent, RANGE } from './color.js';
+import { hasNodes, stepsOf, windowsOf, KEYDEF } from './nodes.js';
 export { curveFn };
 
 const VS = `#version 300 es
@@ -25,7 +26,7 @@ void main(){ vec2 q=(vec2(uv.x,1.-uv.y)-.5)*seq-pos; float c=cos(-rot),s=sin(-ro
 const COLOR =
   HEAD +
   `uniform sampler2D t,curve,logT,hue; uniform sampler3D lut; uniform bool hasLut,hasCurve,hasHsl,hasLog,hasHue; uniform vec3 logM[3],lutLo,lutHi; uniform vec2 px; uniform float seed;
-uniform float temp,tint,ex,con,hi,sh,wh,bl,sat,vib,fade,sharp,clar,lutAmt,lutN,vig,vigMid,vigF,grain; uniform vec3 lift,gam,gain; uniform vec3 hsl[8];
+uniform float temp,tint,ex,con,hi,sh,wh,bl,sat,vib,fade,sharp,clar,lutAmt,lutN,vig,vigMid,vigF,grain; uniform float piv,hrot; uniform vec3 lift,gam,gain,offs; uniform vec3 hsl[8];
 float lg(float v){return texture(logT,vec2(v*(1.-1./LOGN)+.5/LOGN,.5)).r;}
 // Camera log goes to scene light, takes the exposure there, then the Rec.709 colors, and rolls bright light off toward white.
 vec3 un(vec4 s){ vec3 c=s.a>0.?s.rgb/s.a:vec3(0.); if(!hasLog)return c; c=clamp(c,0.,1.); c=vec3(lg(c.r),lg(c.g),lg(c.b))*exp2(ex); c=vec3(dot(logM[0],c),dot(logM[1],c),dot(logM[2],c));
@@ -36,10 +37,13 @@ void main(){ vec4 s=texture(t,uv); if(s.a<=0.){o=s;return;} vec3 c=un(s);
  if(ex!=0.&&!hasLog) c=pow(pow(max(c,0.),vec3(2.2))*exp2(ex),vec3(1./2.2));
  float L=luma(c); float mh=smoothstep(.35,.95,L), ms=1.-smoothstep(.05,.6,L);
  c+=c*mh*hi*(hi<0.?.45:.35); c+=ms*sh*(.28*(c+.12)); c+=smoothstep(.55,1.,L)*wh*.25; c+=(1.-smoothstep(0.,.4,L))*bl*.2;
+ float pg=con!=0.&&abs(piv-.5)>.004?log(.5)/log(clamp(piv,.05,.95)):1.; if(pg!=1.)c=pow(max(c,0.),vec3(pg));
  c=con>=0.?mix(c,smoothstep(vec3(0.),vec3(1.),c),con*.9):mix(c,vec3(.45)+(c-.45)*.35,-con);
- c=max(c+lift*(1.-c),0.); c=pow(c,1./max(vec3(.1),1.+gam)); c*=1.+gain;
+ if(pg!=1.)c=pow(max(c,0.),vec3(1./pg));
+ c=max(c+offs,0.); c=max(c+lift*(1.-c),0.); c=pow(c,1./max(vec3(.1),1.+gam)); c*=1.+gain;
  if(hasCurve){ c=clamp(c,0.,1.); c=vec3(texture(curve,vec2(c.r*.99902+.00049,.5)).r,texture(curve,vec2(c.g*.99902+.00049,.5)).g,texture(curve,vec2(c.b*.99902+.00049,.5)).b); }
  L=luma(c); float mx=max(c.r,max(c.g,c.b)), mn=min(c.r,min(c.g,c.b)); float S=mx>0.?(mx-mn)/mx:0.; c=mix(vec3(L),c,sat*(1.+vib*(1.-S)*(vib>0.?1.:.8)));
+ if(hrot!=0.){ float Y=luma(c); vec3 h=rgb2hsv(clamp(c,0.,1.)); h.x=fract(h.x+hrot+1.); c=hsv2rgb(h); c+=Y-luma(c); }
  if(hasHsl){ vec3 h=rgb2hsv(clamp(c,0.,1.)); float w=0.; vec3 a=vec3(0.); float H=h.x*360.; float ce[8]=float[8](0.,30.,60.,120.,180.,220.,275.,320.); float wd[8]=float[8](28.,28.,38.,52.,42.,42.,42.,36.);
   for(int i=0;i<8;i++){ float d=abs(H-ce[i]); d=min(d,360.-d); float k=max(0.,1.-d/wd[i]); w+=k; a+=hsl[i]*k; } if(w>0.)a/=max(w,1.); float g=smoothstep(.04,.2,h.y); h.x=fract(h.x+a.x*g/12.); h.y=clamp(h.y*(1.+a.y*g),0.,1.); c=hsv2rgb(h); c*=1.+a.z*g*.6; }
  if(hasHue){ vec3 h=rgb2hsv(clamp(c,0.,1.)); float g=smoothstep(.03,.15,h.y); vec3 a=texture(hue,vec2(h.x*.998+.001,.25)).rgb; float ls=texture(hue,vec2(clamp(luma(c),0.,1.)*.998+.001,.75)).r, ss=texture(hue,vec2(h.y*.998+.001,.75)).g;
@@ -62,6 +66,17 @@ const FIX =
  c=con>=0.?mix(c,smoothstep(vec3(0.),vec3(1.),c),con*.9):mix(c,vec3(.45)+(c-.45)*.35,-con);
  if(hue!=0.){ vec3 h=rgb2hsv(clamp(c,0.,1.)); float Y=luma(c); h.x=fract(h.x+hue+1.); c=hsv2rgb(h); c*=Y/max(luma(c),1e-3); }
  float Y=luma(c); c=Y+(c-Y)*sat; c=clamp(mix(b,c,k*amt),0.,1.); if(show) c=mix(vec3(.12+luma(b)*.35),c,k); o=vec4(c*s.a,s.a); }`;
+// Grade nodes. MATTE joins a node's color key (t) and its windows (m). JOIN puts the node's result (t) back: over the
+// result so far (a), or, for parallel nodes, as the change it made to its input (s). SEE shows what a node touches.
+const MATTE =
+  HEAD +
+  `uniform sampler2D t,m; uniform bool hasK,hasM; uniform float lo,hi; void main(){ float k=1.; if(hasK)k=clamp((texture(t,uv).r-lo)/max(.01,1.-lo-hi),0.,1.); if(hasM)k*=texture(m,uv).r; o=vec4(k,k,k,1.); }`;
+const JOIN =
+  HEAD +
+  `uniform sampler2D t,a,s,m; uniform bool hasM,add; uniform float amt; void main(){ vec4 x=texture(t,uv),y=texture(a,uv); float k=amt*(hasM?texture(m,uv).r:1.); o=add?clamp(y+(x-texture(s,uv))*k,0.,1.):mix(y,x,k); }`;
+const SEE =
+  HEAD +
+  `uniform sampler2D t,m; uniform bool hasM,bw; void main(){ vec4 s=texture(t,uv); float k=hasM?texture(m,uv).r:1.; vec3 c=s.a>0.?s.rgb/s.a:vec3(0.); o=vec4(bw?vec3(k)*s.a:mix(vec3(.12+luma(c)*.35),c,k)*s.a,s.a); }`;
 const BLUR =
   HEAD +
   `uniform sampler2D t; uniform vec2 dir; uniform float r; void main(){ vec4 s=vec4(0.); float w=0.; float n=min(r,24.); float st=max(1.,r/24.); for(float i=-n;i<=n;i++){ float k=exp(-4.5*(i*i)/(n*n+.01)); s+=texture(t,uv+dir*i*st)*k; w+=k; } o=s/w; }`;
@@ -982,7 +997,8 @@ export class Compositor {
         L = n;
       }
     };
-    step(s => this.color(c, lt, s, f), by('color'));
+    if (!c.colorOff && hasNodes(c)) step(s => this.nodes(q, c, lt, s, f), []);
+    else step(s => this.color(c, lt, s, f), by('color'));
     const fm = by('fx');
     for (const e of c.fx || []) if (!e.off) step(s => this.effect(e, lt, s, q, env, geo), fm);
     const cm = by('clip');
@@ -1009,6 +1025,110 @@ export class Compositor {
     this.rel(g);
     this.rel(acc);
     return n;
+  }
+  // Works through the grade node by node. `see` is set by the panel: { id, bw } shows what one node touches.
+  nodes(q, c, lt, s, f) {
+    const see = this.see?.();
+    let L = s,
+      steps = stepsOf(c);
+    const next = o => {
+      if (L !== s && L !== o) this.rel(L);
+      L = o;
+    };
+    if (c.log) {
+      next(this.color({ log: c.log }, lt, L, f));
+      steps[0].of[0] = { ...steps[0].of[0], n: { ...c, log: undefined } };
+    }
+    for (const { kind, of } of steps) {
+      let out = null;
+      for (const d of of) {
+        if (d.off) continue;
+        const o = this.color(d.n, lt, L, f),
+          m = this.matteFor(q, c, d, lt, L),
+          amt = val(d.n, 'nmix', lt) / 100;
+        if (see?.id === d.id) {
+          const r = this.fbo();
+          this.draw(this.prog('see', SEE), r, { t: o.t, m: m?.t, hasM: m ? 1 : 0, bw: see.bw ? 1 : 0 });
+          this.rel(m);
+          this.rel(out);
+          if (o !== L) this.rel(o);
+          next(r);
+          return L;
+        }
+        const under = out || L;
+        let r;
+        if (kind === 'lay' && d.blend && out) {
+          r = this.fbo();
+          this.draw(this.prog('blend', BLEND), r, {
+            t: o.t,
+            d: under.t,
+            m: m?.t,
+            hasMask: m ? 1 : 0,
+            op: amt,
+            mode: d.blend,
+          });
+        } else if (m || amt < 1 || kind === 'par') {
+          r = this.fbo();
+          this.draw(this.prog('join', JOIN), r, {
+            t: o.t,
+            a: under.t,
+            s: L.t,
+            m: m?.t,
+            hasM: m ? 1 : 0,
+            add: kind === 'par' ? 1 : 0,
+            amt,
+          });
+        } else r = o;
+        this.rel(m);
+        if (o !== L && o !== r) this.rel(o);
+        if (out && out !== r && out !== L) this.rel(out);
+        out = r;
+      }
+      if (out && out !== L) next(out);
+    }
+    return L;
+  }
+  matteFor(q, c, d, lt, input) {
+    const ms = windowsOf(c, d.id).filter(m => !m.off && !(m.draw && m.pts.length < 3)),
+      win = ms.length ? this.mask(q, ms, lt) : null,
+      y = d.key && !d.key.off ? d.key : null;
+    if (!y) return win;
+    const v = n => val(y, n, lt, KEYDEF[n]),
+      z = n => v(n) / 100,
+      a = this.keyTex(y, v, input),
+      o = this.fbo();
+    this.draw(this.prog('matte', MATTE), o, {
+      t: a.t,
+      m: win?.t,
+      hasK: 1,
+      hasM: win ? 1 : 0,
+      lo: z('clo') * 0.95,
+      hi: z('chi') * 0.95,
+    });
+    this.rel(a);
+    this.rel(win);
+    return o;
+  }
+  // the colors a range or a key picks out, with its edge softened
+  keyTex(r, v, L) {
+    const z = n => v(n) / 100,
+      a = this.fbo(),
+      d = (v('blur') / 1080) * Math.min(this.w, this.h);
+    this.draw(this.prog('key', KEY), a, {
+      t: L.t,
+      H: [((v('h') % 360) + 360) % 360, v('hw'), v('hs')],
+      S: [z('s0'), z('s1'), z('ss')],
+      V: [z('l0'), z('l1'), z('ls')],
+      inv: r.inv ? 1 : 0,
+    });
+    if (d > 0.3) {
+      const b = this.fbo(),
+        B = this.prog('blur', BLUR);
+      this.draw(B, b, { t: a.t, dir: [1 / this.w, 0], r: d });
+      this.draw(B, a, { t: b.t, dir: [0, 1 / this.h], r: d });
+      this.rel(b);
+    }
+    return a;
   }
   color(c, lt, s, f) {
     const cam = LOGS[c.log?.id];
@@ -1054,6 +1174,10 @@ export class Compositor {
       'gx',
       'gy',
       'gl',
+      'ox',
+      'oy',
+      'ol',
+      'hue',
     ];
     if (c.colorOff) return s;
     if (!cam && !lut && !cv && !hs && !hc && v('sat') === 100 && nm.every(n => !v(n))) return this.ranges(rs, s, lt);
@@ -1082,6 +1206,9 @@ export class Compositor {
       tint: z('tint'),
       ex: v('exp'),
       con: z('con'),
+      piv: z('piv'),
+      hrot: v('hue') / 360,
+      offs: wheel('o').map(x => x * 0.3),
       hi: z('hi'),
       sh: z('sh'),
       wh: z('wh'),
@@ -1122,22 +1249,8 @@ export class Compositor {
     for (const r of rs) {
       const v = n => val(r, n, lt, RANGE[n]),
         z = n => v(n) / 100,
-        a = this.fbo(),
-        b = this.fbo(),
-        o = this.fbo(),
-        d = (v('blur') / 1080) * Math.min(this.w, this.h),
-        B = this.prog('blur', BLUR);
-      this.draw(this.prog('key', KEY), a, {
-        t: L.t,
-        H: [((v('h') % 360) + 360) % 360, v('hw'), v('hs')],
-        S: [z('s0'), z('s1'), z('ss')],
-        V: [z('l0'), z('l1'), z('ls')],
-        inv: r.inv ? 1 : 0,
-      });
-      if (d > 0.3) {
-        this.draw(B, b, { t: a.t, dir: [1 / this.w, 0], r: d });
-        this.draw(B, a, { t: b.t, dir: [0, 1 / this.h], r: d });
-      }
+        a = this.keyTex(r, v, L),
+        o = this.fbo();
       this.draw(this.prog('fix', FIX), o, {
         t: L.t,
         m: a.t,
@@ -1151,7 +1264,6 @@ export class Compositor {
         show: show === r.id ? 1 : 0,
       });
       this.rel(a);
-      this.rel(b);
       if (L !== s) this.rel(L);
       L = o;
     }

@@ -26,6 +26,7 @@ import { TITLE, TITLES, ANIMS_IN, ANIMS_OUT, KEEPS, UNITS, CAPS, CAPSTYLES, font
 import * as AI from './ai.js';
 import { setParam, finishPath, COLOR } from './app.js';
 import { LOGS, parseCube, saveCube, loadCube, lookAt } from './color.js';
+import { NODE, before, takeGrade, putGrade } from './nodes.js';
 import { dsp } from './audio.js';
 import { buildPhone } from './phone.js';
 import { sayLocal } from './say-local.js';
@@ -1202,15 +1203,17 @@ export function buildPanels(A) {
       },
     };
   };
+  // the selected clips as the color tools should change them: each seen as its chosen node
+  const gsel = () => kindSel(false).map(c => A.graded(c)).filter(Boolean);
   const kindSel = au => A.sel.filter(c => (M.track(A.q, c.tr).kind === 'audio') === au);
   const param = (c, name, label, min, max, step = 1, o = {}) => {
     const au = M.track(A.q, c.tr).kind === 'audio',
-      cur = () => A.q.clips.find(x => x.id === c.id) || c;
+      cur = () => A.graded(A.raw(c), c[NODE] || 0) || c;
     return slider(
       label,
       () => val(cur(), name, A.local(cur())),
       v => {
-        for (const x of kindSel(au)) setParam(x, name, v, A.local(cur()));
+        for (const x of c[NODE] ? gsel() : kindSel(au)) setParam(x, name, v, A.local(cur()));
       },
       min,
       max,
@@ -1219,8 +1222,19 @@ export function buildPanels(A) {
       { ...o, key: ANIM.has(name) && o.key !== false ? keyBtn(c, name, c, label) : null },
     );
   };
+  // builds controls outside the inspector and returns what keeps their values fresh
+  P.collect = f => {
+    const o = vals;
+    vals = [];
+    f();
+    const r = vals;
+    vals = o;
+    return r;
+  };
+  P.more = [];
   P.values = () => {
     for (const f of vals) f();
+    for (const f of P.more) f();
     if (mobile()) ph.sync();
   };
   P.time = () => {
@@ -1257,7 +1271,7 @@ export function buildPanels(A) {
   const reset = (c, names, l) =>
     btn('rotate-ccw', 'Reset ' + l, () =>
       A.edit('Reset ' + l, () => {
-        for (const x of kindSel(false))
+        for (const x of c[NODE] ? gsel() : kindSel(false))
           for (const n of names) {
             if (x.p) delete x.p[n];
             if (x.k) delete x.k[n];
@@ -1686,7 +1700,8 @@ export function buildPanels(A) {
                   A.edit('Preset ' + p.name, () => {
                     for (const x of kindSel(false)) {
                       for (const e of p.fx) (x.fx ??= []).push({ ...structuredClone(e), id: uid() });
-                      Object.assign((x.p ??= {}), p.p);
+                      if (p.grade) putGrade(x, p.grade, { log: false });
+                      else Object.assign((x.p ??= {}), p.p);
                       for (const k of ['curves', 'hsl', 'huec', 'ranges', 'lut'])
                         if (p[k]) x[k] = structuredClone(p[k]);
                     }
@@ -1698,6 +1713,7 @@ export function buildPanels(A) {
     );
   };
   P.savePreset = async c => {
+    c = A.raw(c);
     const n = await ask('Preset name', 'My preset');
     if (!n) return;
     const p = {
@@ -1706,6 +1722,7 @@ export function buildPanels(A) {
       p: Object.fromEntries(COLOR.filter(k => c.p?.[k] !== undefined).map(k => [k, c.p[k]])),
     };
     for (const k of ['curves', 'hsl', 'huec', 'ranges', 'lut']) if (c[k]) p[k] = structuredClone(c[k]);
+    if (c.nodes || c.key) p.grade = takeGrade(c);
     V.presets.push(p);
     try {
       localStorage.setItem('latent-video-presets', JSON.stringify(V.presets));
@@ -1830,7 +1847,8 @@ export function buildPanels(A) {
         select(
           [
             ['clip', 'Whole clip'],
-            ['color', 'Color only'],
+            ['color', c.nodes?.length ? 'Color node 1' : 'Color only'],
+            ...(c.nodes || []).map((n, j) => [n.id, 'Color node ' + (j + 2)]),
             ['fx', 'Effects only'],
           ],
           m.to || 'clip',
@@ -2081,10 +2099,10 @@ export function buildPanels(A) {
   // ----- color: everything in one panel
   const setAll = (l, f) =>
     A.edit(l, () => {
-      for (const x of kindSel(false)) f(x);
+      for (const x of gsel()) f(x);
     });
   V.color = b => {
-    const c = A.vclip;
+    const c = A.gclip;
     b.append(
       h('canvas', { class: 'scope', id: 'scope', width: 560, height: 295, 'aria-label': 'Video scope' }),
       h(
@@ -2150,7 +2168,7 @@ export function buildPanels(A) {
                 if (x.p) delete x.p[n];
                 if (x.k) delete x.k[n];
               }
-              for (const k of ['curves', 'hsl', 'huec', 'ranges', 'lut', 'colorOff', 'log']) delete x[k];
+              for (const k of ['curves', 'hsl', 'huec', 'ranges', 'lut', 'key', ...(x[NODE] ? [] : ['colorOff', 'log'])]) delete x[k];
             }),
           { class: 'b' },
         ),
@@ -2167,14 +2185,16 @@ export function buildPanels(A) {
           p('tint', 'Tint'),
           p('exp', 'Exposure', -4, 4, 0.01),
           p('con', 'Contrast'),
+          p('piv', 'Contrast pivot', 5, 95),
           p('hi', 'Highlights'),
           p('sh', 'Shadows'),
           p('wh', 'Whites'),
           p('bl', 'Blacks'),
           p('sat', 'Saturation', 0, 200),
           p('vib', 'Vibrance'),
+          p('hue', 'Hue shift', -180, 180),
         ],
-        [reset(c, ['temp', 'tint', 'exp', 'con', 'hi', 'sh', 'wh', 'bl', 'sat', 'vib'], 'light and color')],
+        [reset(c, ['temp', 'tint', 'exp', 'con', 'piv', 'hue', 'hi', 'sh', 'wh', 'bl', 'sat', 'vib'], 'light and color')],
       ),
     );
     b.append(section('looks', 'Film looks', looks(c), null, true));
@@ -2184,7 +2204,7 @@ export function buildPanels(A) {
         'wheels',
         'Color wheels',
         wheels(c),
-        [reset(c, ['lx', 'ly', 'll', 'mx', 'my', 'ml', 'gx', 'gy', 'gl'], 'wheels')],
+        [reset(c, ['lx', 'ly', 'll', 'mx', 'my', 'ml', 'gx', 'gy', 'gl', 'ox', 'oy', 'ol'], 'wheels')],
         false,
       ),
     );
@@ -2245,6 +2265,17 @@ export function buildPanels(A) {
   const clipPixels = c => {
     const o = A.C.last;
     void o;
+    if (c[NODE]) {
+      // what goes into this node, from the steps before it
+      const r = A.raw(c),
+        q = { ...A.q, clips: A.q.clips.map(x => (x === r ? before(r, c[NODE]) : x)) };
+      try {
+        A.C.render(q, S.f, A.env, 384, Math.round((384 * q.h) / q.w));
+        return A.C.read(192, 108).px.slice();
+      } finally {
+        A.request();
+      }
+    }
     const keep = { off: c.colorOff };
     c.colorOff = true;
     try {
@@ -2301,7 +2332,7 @@ export function buildPanels(A) {
     const ids = new Set(
       p.seqs
         .flatMap(s => s.clips)
-        .map(c => c.lut)
+        .flatMap(c => [c.lut, ...(c.nodes || []).map(n => n.lut)])
         .filter(Boolean),
     );
     for (const id of ids) {
@@ -2328,7 +2359,7 @@ export function buildPanels(A) {
     useLut({ id, ...l });
     A.edit('Import look', () => {
       (A.p.cubes ??= {})[id] = saveCube(l);
-      for (const c of kindSel(false)) c.lut = id;
+      for (const c of gsel()) c.lut = id;
     });
     toast('Look added: ' + id.slice(3));
   };
@@ -2435,7 +2466,7 @@ export function buildPanels(A) {
       at = -1,
       bf = null;
     const get = () => {
-        const k = A.vclip || c;
+        const k = A.gclip || c;
         return (
           k.curves?.[ch] || [
             [0, 0],
@@ -2444,7 +2475,7 @@ export function buildPanels(A) {
         );
       },
       put = p => {
-        for (const k of kindSel(false)) {
+        for (const k of gsel()) {
           k.curves ??= {};
           k.curves[ch] = p;
         }
@@ -2467,7 +2498,7 @@ export function buildPanels(A) {
       x.lineTo(W, 0);
       x.stroke();
       for (const [k, , col] of chs) {
-        const p = (A.vclip || c).curves?.[k];
+        const p = (A.gclip || c).curves?.[k];
         if (k !== ch && !p) continue;
         const f = curveFn(k === ch ? get() : p);
         x.globalAlpha = k === ch ? 1 : 0.35;
@@ -2565,13 +2596,14 @@ export function buildPanels(A) {
       'div',
       { class: 'wheels' },
       [
-        ['l', 'Shadows'],
-        ['m', 'Midtones'],
-        ['g', 'Highlights'],
-      ].map(([w, l]) => {
+        ['l', 'Shadows', 'Lift'],
+        ['m', 'Midtones', 'Gamma'],
+        ['g', 'Highlights', 'Gain'],
+        ['o', 'Everything', 'Offset'],
+      ].map(([w, l, t]) => {
         const cv = h('canvas', { width: 180, height: 180, 'aria-label': l + ' color' }),
           x = cv.getContext('2d'),
-          g = n => val(A.vclip || c, w + n, A.local(c));
+          g = n => val(A.gclip || c, w + n, A.local(c));
         const draw = () => {
           x.clearRect(0, 0, 180, 180);
           const cg = x.createConicGradient(0, 90, 90);
@@ -2608,7 +2640,7 @@ export function buildPanels(A) {
             a *= 100 / m;
             b *= 100 / m;
           }
-          for (const k of kindSel(false)) {
+          for (const k of gsel()) {
             setParam(k, w + 'x', Math.round(a), A.local(c));
             setParam(k, w + 'y', Math.round(b), A.local(c));
           }
@@ -2630,14 +2662,17 @@ export function buildPanels(A) {
         };
         cv.ondblclick = () =>
           setAll('Reset wheel', k => {
-            for (const n of 'xyl') if (k.p) delete k.p[w + n];
+            for (const n of 'xyl') {
+              if (k.p) delete k.p[w + n];
+              if (k.k) delete k.k[w + n];
+            }
           });
         draw();
         vals.push(draw);
         return h(
           'div',
           null,
-          h('label', null, l),
+          h('label', { title: t }, l),
           cv,
           (() => {
             let before;
@@ -2649,7 +2684,7 @@ export function buildPanels(A) {
               'aria-label': l + ' brightness',
               oninput: () => {
                 before ??= A.view();
-                for (const k of kindSel(false)) setParam(k, w + 'l', +r.value, A.local(c));
+                for (const k of gsel()) setParam(k, w + 'l', +r.value, A.local(c));
                 A.live();
               },
               onchange: () => {
@@ -2699,9 +2734,9 @@ export function buildPanels(A) {
           ...['Hue', 'Saturation', 'Brightness'].map((l, n) =>
             slider(
               HN[i] + ' ' + l.toLowerCase(),
-              () => (A.vclip || c).hsl?.[i]?.[n] || 0,
+              () => (A.gclip || c).hsl?.[i]?.[n] || 0,
               v => {
-                for (const k of kindSel(false)) {
+                for (const k of gsel()) {
                   k.hsl ??= Array.from({ length: 8 }, () => [0, 0, 0]);
                   (k.hsl[i] ??= [0, 0, 0])[n] = v;
                 }
@@ -3644,6 +3679,7 @@ export function buildPanels(A) {
       keepScroll(L, left);
       keepScroll(R, right);
     }
+    P.after?.();
     P.time();
   };
   P.left = left;
@@ -3674,6 +3710,9 @@ export function buildPanels(A) {
     cardFor,
     clipPixels,
     setParam,
+    gsel,
+    maskRow,
+    color: { looks, curves, wheels, hslUI, logField },
     vals: () => vals,
   };
   for (const mount of MODS) mount(A, P, P.kit);

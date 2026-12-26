@@ -47,6 +47,12 @@ export const DEF = {
   gx: 0,
   gy: 0,
   gl: 0,
+  ox: 0,
+  oy: 0,
+  ol: 0,
+  hue: 0,
+  piv: 50,
+  nmix: 100,
   lutAmt: 100,
   vig: 0,
   vigMid: 50,
@@ -109,6 +115,11 @@ export const ANIM = new Set([
   'gx',
   'gy',
   'gl',
+  'ox',
+  'oy',
+  'ol',
+  'hue',
+  'nmix',
 ]);
 
 const EASE = {
@@ -163,8 +174,9 @@ export function setKey(o, name, t, v, e = 'ease') {
 }
 const keyed = c => {
   const r = [];
-  for (const o of [c, ...(c.fx || []), ...(c.masks || []), ...(c.ranges || [])])
-    if (o.k) for (const n in o.k) r.push([o, n]);
+  const grades = [c, ...(c.nodes || [])].flatMap(o => [o, o.key, ...(o.ranges || [])]);
+  for (const o of [...grades, ...(c.fx || []), ...(c.masks || [])])
+    if (o?.k) for (const n in o.k) r.push([o, n]);
   return r;
 };
 function shiftKeys(c, dt) {
