@@ -27,6 +27,17 @@ Then open http://localhost:8000. Any static web host works too.
 - **Files:** opens JPEG, PNG, WebP, TIFF, HEIC, DNG and camera RAW. Exports JPEG, HDR JPEG, PNG, WebP, TIFF and DNG, plus print PDF, book PDF and web gallery.
 - **Wide color:** RAW photos and pictures with a wide color profile (iPhone HEIC, Display P3, Adobe RGB, 10-bit and HDR HEIF) are edited in Display P3. Everything else stays sRGB.
 
+## What the Design side does
+
+Layered editing for the jobs people use Photoshop for, in `design/`.
+
+- **Layers:** pictures, text, shapes and adjustment layers, blend modes, opacity, masks, clipping masks, and layer styles (shadow, glow, stroke, color overlay).
+- **Nothing is baked in:** resizing and turning keep the original pixels, filters stay editable, and designs are saved on the device as you work.
+- **Selections and painting:** rectangle, ellipse, lasso, magic wand and Select subject, brush, eraser, clone stamp, fill, gradient and content-aware removal.
+- **Files:** opens pictures and PSD, exports PNG, JPEG, WebP and PSD with layers, and trades pictures with the photo library.
+
+Not there yet: pen and vector paths, smart objects, CMYK and 16-bit color, warp and perspective transforms, and layer groups (PSD groups open flattened into their layers).
+
 ## Where the AI runs
 
 On your own hardware first. Masks, removal, denoise, enlarging, face grouping, search and captions run in the browser. So do described edits for common wording, on both the photo and video side.

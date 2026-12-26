@@ -1,5 +1,5 @@
 // App shell: views, toolbar, shortcuts, settings, backup and the Video workspace.
-import { app, engine, undo, redo, snapshot, virtualCopy, hist, AI } from './core.js';
+import { app, engine, undo, redo, snapshot, virtualCopy, hist, AI, renderCanvas } from './core.js';
 import {
   lib,
   on,
@@ -14,6 +14,7 @@ import {
   dbPut,
   dbKeys,
   shelfAll,
+  shelfPut,
   wipe,
 } from './store.js';
 import {
@@ -69,6 +70,7 @@ import {
   loadJSON,
   loadScript,
   job,
+  toBlob,
 } from './util.js';
 
 const { L, selected, setAll } = Lib;
@@ -80,6 +82,7 @@ let film, bar, strip, frame, researchFrame;
 async function show(v, arg) {
   if (v === 'video') return openVideo();
   if (v === 'research') return openResearch();
+  if (v === 'design') return openDesign();
   if (app.view === 'develop' && v !== 'develop') {
     endPick();
     D.before = false;
@@ -216,6 +219,43 @@ function openResearch() {
   topbar();
   tabs('research');
 }
+// The Design workspace: layered editing in its own page, like Video.
+let designFrame;
+function openDesign() {
+  if (!designFrame) {
+    designFrame = h('iframe', { title: 'Design editor', allow: 'fullscreen; clipboard-write', src: 'design/index.html' });
+    designFrame.onload = () => designFrame.contentWindow.studioShown?.();
+    V.design.replaceChildren(designFrame);
+  }
+  app.view = 'design';
+  guardBack();
+  for (const k in V) V[k].hidden = k !== 'design';
+  document.body.dataset.view = 'design';
+  topbar();
+  tabs('design');
+  designFrame.contentWindow?.studioShown?.();
+}
+async function toDesign() {
+  const rec = D.rec;
+  if (!rec) return;
+  const j = job('Preparing the photo for Design');
+  try {
+    const c = await renderCanvas(rec, 4096);
+    await shelfPut({
+      id: 'for-design',
+      kind: 'image',
+      name: rec.name.replace(/\.\w+$/, '') + '.png',
+      blob: await toBlob(c, 'image/png'),
+      source: 'for-design',
+      createdAt: Date.now(),
+    });
+    openDesign();
+  } catch (e) {
+    toast('Could not send the photo: ' + e.message, 6000);
+  } finally {
+    j.done();
+  }
+}
 window.studio = {
   save: (n, b) => save(n, b),
   goto: (v) => {
@@ -229,15 +269,15 @@ window.studio = {
 async function fromShelf() {
   try {
     const seen = new Set(lib.settings.shelfSeen || []);
-    const l = (await shelfAll()).filter((x) => x.source === 'video' && x.kind === 'image' && x.blob && !seen.has(x.id));
+    const l = (await shelfAll()).filter((x) => (x.source === 'video' || x.source === 'design') && x.kind === 'image' && x.blob && !seen.has(x.id));
     for (const x of l) {
-      await addResult(x.blob, x.name || 'Video still.jpg', null, { folder: 'From video' });
+      await addResult(x.blob, x.name || 'Video still.jpg', null, { folder: x.source === 'design' ? 'From design' : 'From video' });
       seen.add(x.id);
     }
     if (l.length) {
       lib.settings.shelfSeen = [...seen];
       saveKV('settings');
-      toast(`${l.length} still${l.length > 1 ? 's' : ''} from the Video workspace added to your library.`);
+      toast(`${l.length} picture${l.length > 1 ? 's' : ''} added to your library.`);
     }
   } catch {
     /* the shelf is optional */
@@ -255,6 +295,7 @@ function topbar() {
     { role: 'group', 'aria-label': 'Workspace' },
     [
       ['photo', 'Photo'],
+      ['design', 'Design'],
       ['video', 'Video'],
       ['research', 'Research'],
     ].map(([k, l]) =>
@@ -262,8 +303,8 @@ function topbar() {
         'button',
         {
           data: { w: k },
-          'aria-pressed': k === 'research' ? app.view === 'research' : k === 'video' ? app.view === 'video' : ['library', 'develop'].includes(app.view),
-          onclick: () => (k === 'video' ? openVideo() : k === 'research' ? openResearch() : show('library')),
+          'aria-pressed': k === 'photo' ? ['library', 'develop'].includes(app.view) : app.view === k,
+          onclick: () => show(k === 'photo' ? 'library' : k),
         },
         l,
       ),
@@ -363,6 +404,7 @@ const moreDev = (e) =>
     { label: 'Show focus point', icon: 'focus', on: D.af, fn: () => run('af') },
     { label: D.ref ? 'Close reference photo' : 'Reference photo', icon: 'image', on: !!D.ref, fn: () => run('reference') },
     '-',
+    { label: 'Open in Design', icon: 'layers', fn: toDesign },
     { label: 'Save snapshot', icon: 'bookmark', fn: () => run('snapshot') },
     { label: 'Virtual copy', icon: 'copy-plus', fn: () => run('vcopy') },
     { label: 'Copy edits', icon: 'copy', fn: () => Lib.copyEdits() },
@@ -673,7 +715,7 @@ const pretty = (k) =>
     )
     .join(' ');
 addEventListener('keydown', (e) => {
-  if (e.defaultPrevented || $('dialog[open]') || app.view === 'video') return;
+  if (e.defaultPrevented || $('dialog[open]') || app.view === 'video' || app.view === 'design') return;
   const t = e.target,
     typing = t.matches?.('textarea,select,input:not([type=range]):not([type=checkbox])');
   if (e.key === 'Escape') {
@@ -1270,7 +1312,8 @@ async function start() {
   V.other = h('section.view.oth', { hidden: true });
   V.video = h('section.view.vid', { hidden: true });
   V.research = h('section.view.vid', { hidden: true });
-  root.replaceChildren(bar, V.library, V.develop, V.other, V.video, V.research);
+  V.design = h('section.view.vid', { hidden: true });
+  root.replaceChildren(bar, V.library, V.develop, V.other, V.video, V.research, V.design);
   try {
     mountStage(st);
   } catch (e) {

@@ -27,6 +27,7 @@ The photo owner merges everything outside `video/`. The video owner merges `vide
 | Library and search | `js/library.js`, `js/views.js` | `compare`, `duplicates` in `dialogs.js` |
 | Import, export and sharing | `js/export.js`, `js/connect.js` | import and export dialogs in `dialogs.js` |
 | Phone layout and design | `css/app.css`, `index.html`, `js/icons.js` | top bar, tool strip and view switching in `main.js`; buttons, menus, dialogs and toasts in `util.js`; small layout and touch edits in `panels.js`, `stage.js` and `library.js` |
+| Design (layers) | `design/`, `tests/design*.js` | `openDesign` and `toDesign` in `main.js` |
 | Speed and reliability | `js/store.js`, `js/core.js` | render scheduling in `engine.js` and `stage.js` |
 
 Ask the photo owner before you:
