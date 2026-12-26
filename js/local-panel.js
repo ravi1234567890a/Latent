@@ -11,7 +11,7 @@ export function localPanel() {
         'This page hosted on Claude is not allowed to contact your computer or download models. Open the app from ordinary web hosting, or run it on your computer, to use them.',
       ),
     ];
-  const out = [h('h3', 'In this browser')];
+  const out = [h('h3', 'In this browser (experimental)')];
   const browser = h('div');
   const drawBrowser = () => {
     const have = L.browserReady(),

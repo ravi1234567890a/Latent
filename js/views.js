@@ -1,4 +1,5 @@
 // People, map, slideshow, PDF print and book, and web galleries.
+import { slideshowVideo } from './slideshow.js';
 import { app, renderCanvas, batch, AI } from './core.js';
 import { lib, thumbURL, saveKV, savePhoto, on, emit } from './store.js';
 import { selected, go, analyze, L, setAll, faceCrop, mergePeople, personName } from './library.js';
@@ -988,6 +989,7 @@ export function outputs() {
       'div.qa',
       [
         ['Slideshow', 'play', () => slideshow(rs)],
+        ['Slideshow as video, with music', 'clapperboard', () => slideshowVideo(rs)],
         ['Print or contact sheet', 'printer', () => printDlg(rs)],
         ['Photo book', 'book-open', () => bookDlg(rs)],
         ['Web gallery', 'globe', () => galleryDlg(rs)],
