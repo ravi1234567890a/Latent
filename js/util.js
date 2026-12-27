@@ -265,7 +265,9 @@ export function menu(anchor, items) {
             ),
     ),
   );
-  const outside = (e) => m.contains(e.target) || e.target === scrim || m.remove();
+  // A tap that was already under way when the menu opened (the one that opened it) does not close it.
+  const opened = performance.now();
+  const outside = (e) => e.timeStamp <= opened || m.contains(e.target) || e.target === scrim || m.remove();
   m.remove = () => {
     removeEventListener('pointerdown', outside, true);
     const had = m.contains(document.activeElement);
@@ -299,7 +301,8 @@ export function menu(anchor, items) {
     anchor.setAttribute('aria-expanded', 'true');
   }
   $('button:enabled', m)?.focus({ preventScroll: true });
-  setTimeout(() => m.isConnected && addEventListener('pointerdown', outside, true));
+  // Listen straight away: a timer here can run late on a busy page, and a quick tap outside was then ignored.
+  addEventListener('pointerdown', outside, true);
   return m;
 }
 // Height of the on-screen keyboard, so sheets and messages can sit above it.

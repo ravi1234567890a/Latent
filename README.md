@@ -50,13 +50,13 @@ Under Settings > AI you can add bigger local models:
 
 A paid key (Google, OpenAI or Anthropic) is only a fallback for what nothing local can do. It stays in your browser and goes only to that provider.
 
-The version hosted on Claude cannot contact other addresses, so downloads, local servers and keys need a copy on ordinary web hosting or on your computer.
+Latent can also be opened as a Claude artifact, a page published on claude.ai that runs while you are signed in to Claude. That copy is not allowed to contact any other address, so model downloads, local AI servers and paid keys only work in a copy you run yourself, on ordinary web hosting or on your computer.
 
 ## Known limits
 
 - No camera tethering, Adobe camera profiles or Adobe plug-ins.
 - Some RAW files cannot be decoded and fall back to the preview embedded in the file.
-- Cloud sync and shared albums only work in the version hosted on Claude, because they use its storage.
+- Cloud sync and shared albums use the storage Claude gives to artifacts, so they only work when Latent is opened as a Claude artifact. A copy you run from this repository keeps your library in the browser on your device, and you can move it with a one-file backup.
 - The "open closed eyes" tool and real phones have not been tested yet.
 
 ## Layout
@@ -72,4 +72,8 @@ The version hosted on Claude cannot contact other addresses, so downloads, local
 | `models/`, `looks/` | AI models and film looks, stored as base64 JSON |
 | `data/`, `photos/`, `vendor/`, `fonts/` | Lens and map data, sample photos, libraries, typeface |
 
-To work on the code, read [CONTRIBUTING.md](CONTRIBUTING.md). Credits and licences for third-party material are in [CREDITS.md](CREDITS.md).
+To work on the code, read [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+Latent's own code is released under the [MIT License](LICENSE). The photos, film looks, presets, lens data, AI models, fonts and libraries that come from other people keep their own licences, which are listed in [CREDITS.md](CREDITS.md).
