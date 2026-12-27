@@ -4,6 +4,8 @@ A free photo and video studio that runs entirely in the browser. The Photo side 
 
 There is no build step and no server code. It is plain JavaScript modules, WebGL shaders and AI models that run on your own device.
 
+Code written by Claude. Directed and published by Ravi.
+
 ## Run it
 
 The app must be served over HTTP. Opening `index.html` straight from disk will not work.

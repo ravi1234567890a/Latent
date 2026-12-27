@@ -25,11 +25,26 @@ const ramp = (recipes) =>
       return o;
     });
   }, recipes);
+// Counts places where a brighter input tone comes out darker than a darker one.
+// The ramp is 8-bit, so each input tone covers about four pixels. Highlights and Shadows work on the
+// large-scale light, which rises smoothly across those flat steps, so the output dips a fraction of a
+// level inside a step (local contrast, not a reversal). That dip reached 0.75 of a level against the
+// old per-pixel limit of 0.8, close enough to fail on other graphics hardware. Comparing each tone's
+// average skips the dip and still catches a real reversal.
 const falls = (a) => {
+  const sum = new Float64Array(256),
+    cnt = new Float64Array(256);
+  a.forEach((v, i) => {
+    const t = ((i / 1023) * 255) | 0;
+    sum[t] += v;
+    cnt[t]++;
+  });
   let top = 0,
     n = 0;
-  for (const v of a) {
-    if (v < top - 0.8) n++;
+  for (let t = 0; t < 256; t++) {
+    if (!cnt[t]) continue;
+    const v = sum[t] / cnt[t];
+    if (v < top - 0.3) n++;
     top = Math.max(top, v);
   }
   return n;

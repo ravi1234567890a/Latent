@@ -76,7 +76,8 @@ export const LIGHT_GLSL = `
 // GLSL for the last pass. HDR photos carry light above 1. This folds it into a normal screen's range.
 // peak: brightest light in the photo. sd: brightness, highlights and contrast of the standard version, -1 to 1.
 export const SDR_GLSL = `
-  vec3 toSdr(vec3 v,float peak,vec3 sd){ vec3 c=dec(v)*exp2(sd.x*1.5); float P=enc1(peak*exp2(sd.x*1.5)), m=max(max(c.r,c.g),c.b), x=enc1(m), k=.6+.28*sd.y;
+  vec3 toSdr(vec3 v,float peak,vec3 sd){ if(peak<=1.&&sd==vec3(0.)) return v; // nothing to fold: skip the decode and encode, whose rounding differs between graphics chips
+   vec3 c=dec(v)*exp2(sd.x*1.5); float P=enc1(peak*exp2(sd.x*1.5)), m=max(max(c.r,c.g),c.b), x=enc1(m), k=.6+.28*sd.y;
    if(P>1.001&&x>k){ float r=((P-k)/(1.-k)-1.)/(P-k), l=dec(vec3(k+(x-k)/(1.+(x-k)*r))).x; c=mix(c*l/m,vec3(l),smoothstep(1.,P*1.1,x)*.4); }
    v=enc(c); if(sd.z!=0.){ vec3 z=clamp(v,0.,1.); v+=sd.z*.9*z*(1.-z)*(2.*z-1.); } return v; }
   // One color per stop above white, over a gray picture.

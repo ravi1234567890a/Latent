@@ -72,6 +72,8 @@ const info = await ev(async () => {
   return o;
 });
 log(info);
+// With nothing past white the last pass now leaves the picture untouched (toSdr in light-tone.js returns early).
+// Before, it decoded and re-encoded every pixel, and that rounding can move a pixel by one level on some graphics chips.
 check('HDR on changes nothing in a photo with no light past white', info.same === 0);
 check('without HDR, linear export is unchanged', info.dng === 0);
 check('light passes white only in HDR', info.sdrTop <= 1.001 && info.hdrTop > 3.5);
